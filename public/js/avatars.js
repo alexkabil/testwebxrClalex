@@ -1,0 +1,163 @@
+// Avatars distants : tête, mains/rayons (dans la couleur de l'utilisateur), étiquette de nom.
+import * as THREE from 'three';
+
+function labelSprite(name, color) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(10,12,20,0.78)';
+  g.beginPath(); g.roundRect(8, 16, 496, 96, 40); g.fill();
+  g.fillStyle = color;
+  g.beginPath(); g.arc(64, 64, 22, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#fff';
+  g.font = '600 52px system-ui, sans-serif';
+  g.textBaseline = 'middle';
+  g.fillText(name, 104, 66, 380);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sp.scale.set(0.5, 0.125, 1);
+  return sp;
+}
+
+class Avatar {
+  constructor(user) {
+    this.user = user;
+    this.group = new THREE.Group();
+    this.color = new THREE.Color(user.color);
+    this.headTarget = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+    this.hasPose = false;
+
+    const mat = new THREE.MeshStandardMaterial({ color: this.color, roughness: 0.4, emissive: this.color, emissiveIntensity: 0.25 });
+    this.head = new THREE.Group();
+    this.head.add(new THREE.Mesh(new THREE.SphereGeometry(0.11, 24, 16), mat));
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.07, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0x0b0d14, roughness: 0.2, metalness: 0.6 }),
+    );
+    visor.position.set(0, 0.01, -0.09);
+    this.head.add(visor);
+    this.group.add(this.head);
+
+    this.label = labelSprite(user.name, user.color);
+    this.group.add(this.label);
+
+    this.handMat = mat;
+    this.rayMat = new THREE.LineBasicMaterial({ color: this.color });
+    this.hands = [];
+    this.nameCache = user.name;
+  }
+
+  ensureHand(i) {
+    if (this.hands[i]) return this.hands[i];
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.13), this.handMat);
+    body.position.z = 0.02;
+    g.add(body);
+    const rayGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+    const ray = new THREE.Line(rayGeo, this.rayMat);
+    g.add(ray);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), new THREE.MeshBasicMaterial({ color: this.color }));
+    g.add(tip);
+    this.group.parent?.add(g); // ajoutés à la scène (poses en repère monde)
+    const h = { g, ray, tip, target: { p: new THREE.Vector3(), q: new THREE.Quaternion(), d: 1 }, init: false };
+    this.hands[i] = h;
+    return h;
+  }
+
+  setPose(pose) {
+    const h = pose.h;
+    this.headTarget.p.set(h[0], h[1], h[2]);
+    this.headTarget.q.set(h[3], h[4], h[5], h[6]);
+    if (!this.hasPose) {
+      this.head.position.copy(this.headTarget.p);
+      this.head.quaternion.copy(this.headTarget.q);
+      this.hasPose = true;
+      this.group.visible = true;
+    }
+    const n = pose.c.length;
+    for (let i = 0; i < n; i++) {
+      const c = pose.c[i];
+      const hand = this.ensureHand(i);
+      hand.target.p.set(c[0], c[1], c[2]);
+      hand.target.q.set(c[3], c[4], c[5], c[6]);
+      hand.target.d = c[7];
+      hand.g.visible = true;
+      if (!hand.init) { hand.g.position.copy(hand.target.p); hand.g.quaternion.copy(hand.target.q); hand.init = true; }
+    }
+    for (let i = n; i < this.hands.length; i++) if (this.hands[i]) this.hands[i].g.visible = false;
+  }
+
+  update(k) {
+    if (!this.hasPose) return;
+    this.head.position.lerp(this.headTarget.p, k);
+    this.head.quaternion.slerp(this.headTarget.q, k);
+    this.label.position.set(this.head.position.x, this.head.position.y + 0.3, this.head.position.z);
+    for (const h of this.hands) {
+      if (!h || !h.g.visible) continue;
+      h.g.position.lerp(h.target.p, k);
+      h.g.quaternion.slerp(h.target.q, k);
+      h.ray.scale.z = h.target.d;
+      h.tip.position.z = -h.target.d;
+    }
+  }
+
+  dispose(scene) {
+    scene.remove(this.group);
+    for (const h of this.hands) if (h) scene.remove(h.g);
+    this.group.traverse((o) => {
+      o.geometry?.dispose();
+      if (o.material) { o.material.map?.dispose(); o.material.dispose(); }
+    });
+    for (const h of this.hands) h?.g.traverse((o) => { o.geometry?.dispose(); });
+  }
+}
+
+export class RemoteUsers {
+  constructor(scene) {
+    this.scene = scene;
+    this.avatars = new Map();
+    this.users = new Map(); // id -> {id,name,color,device} (inclut soi-même via setSelf)
+  }
+
+  add(user) {
+    this.users.set(user.id, user);
+    if (this.avatars.has(user.id)) this.remove(user.id, true);
+    const a = new Avatar(user);
+    a.group.visible = false; // jusqu'à la première pose
+    this.scene.add(a.group);
+    this.avatars.set(user.id, a);
+  }
+
+  /** Mise à jour du nom / mode : on reconstruit l'étiquette si le nom a changé. */
+  update(user) {
+    const prev = this.users.get(user.id);
+    this.users.set(user.id, user);
+    const a = this.avatars.get(user.id);
+    if (a && prev && prev.name !== user.name) {
+      a.group.remove(a.label);
+      a.label.material.map.dispose(); a.label.material.dispose();
+      a.label = labelSprite(user.name, user.color);
+      a.group.add(a.label);
+    }
+  }
+
+  remove(id, keepUser = false) {
+    this.avatars.get(id)?.dispose(this.scene);
+    this.avatars.delete(id);
+    if (!keepUser) this.users.delete(id);
+  }
+
+  clear() { for (const id of [...this.avatars.keys()]) this.remove(id); }
+
+  poses(map) {
+    for (const [id, pose] of Object.entries(map)) this.avatars.get(id)?.setPose(pose);
+  }
+
+  tick(dt) {
+    const k = 1 - Math.exp(-dt * 16);
+    for (const a of this.avatars.values()) a.update(k);
+  }
+
+  get count() { return this.avatars.size; }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "xr-multi",
+  "version": "1.0.0",
+  "description": "Serveur local + client WebXR multi-utilisateurs (Quest 3, Pico 4 Ultra, desktop)",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "selfsigned": "^5.5.0",
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
+  }
+}
