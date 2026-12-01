@@ -51,6 +51,7 @@ export function installErrorHooks() {
     log('error', 'js', `${ev.message}${where}`, { data: ev.error?.stack?.slice(0, 600) });
   });
   window.addEventListener('unhandledrejection', (ev) => {
+    if (ev.reason == null) { ev.preventDefault(); log('warn', 'js', 'Promesse rejetée sans motif (ignorée)'); return; }
     log('error', 'js', `Promesse rejetée: ${fmtArg(ev.reason)}`, { data: ev.reason?.stack?.slice(0, 600) });
   });
   for (const level of ['error', 'warn']) {

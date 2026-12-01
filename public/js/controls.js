@@ -205,8 +205,11 @@ export class Controls {
     if (!gp) return;
     try {
       const act = gp.hapticActuators?.[0];
-      if (act?.pulse) act.pulse(strength, ms);
-      else gp.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: strength, weakMagnitude: strength });
+      // pulse()/playEffect() renvoient une promesse, parfois rejetée (ex. Pico) : on l'ignore
+      let p;
+      if (act?.pulse) p = act.pulse(strength, ms);
+      else p = gp.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: strength, weakMagnitude: strength });
+      p?.catch?.(() => {});
     } catch { /* haptique indisponible */ }
   }
 
