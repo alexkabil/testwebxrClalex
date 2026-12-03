@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>XR Multi</title>
+<style>
+  :root {
+    --bg: #0b0e16; --panel: rgba(14, 18, 30, .88); --line: #243049; --text: #e8ecf6; --dim: #8b96ad;
+    --ok: #4ade80; --warn: #fbbf24; --err: #f87171; --me: #888;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  #app, #app canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .hidden { display: none !important; }
+
+  #overlay { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: radial-gradient(ellipse at 50% 20%, rgba(40,60,120,.45), rgba(8,10,18,.92)); z-index: 10; overflow: auto; }
+  .card { width: min(520px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 24px; backdrop-filter: blur(8px); }
+  h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -.01em; }
+  .sub { color: var(--dim); margin: 0 0 18px; }
+  label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin-bottom: 6px; }
+  input { width: 100%; padding: 11px 13px; border-radius: 10px; border: 1px solid var(--line); background: #0a0d17; color: var(--text); font: inherit; }
+  input:focus { outline: 2px solid var(--me); outline-offset: 1px; }
+  .me { display: flex; align-items: center; gap: 10px; margin: 14px 0 18px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 10px; }
+  #swatch { width: 18px; height: 18px; border-radius: 50%; background: var(--me); box-shadow: 0 0 12px var(--me); }
+  .me .grow { flex: 1; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .err { color: var(--err); }
+  .btns { display: grid; gap: 10px; }
+  button { font: inherit; font-weight: 600; padding: 13px 16px; border-radius: 12px; border: 1px solid var(--line); background: #151b2d; color: var(--text); cursor: pointer; }
+  button.primary { background: var(--me); color: #0a0c14; border-color: transparent; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button:not(:disabled):hover { filter: brightness(1.12); }
+  #settings { margin: 0 0 4px; color: var(--text); }
+  #settings input[type=range] { padding: 0; accent-color: var(--me); }
+  #swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  #swatches .sw { width: 100%; aspect-ratio: 1; padding: 0; border-radius: 10px; border: 2px solid transparent; position: relative; }
+  #swatches .sw.current { border-color: #fff; box-shadow: 0 0 0 2px #000 inset; }
+  #swatches .sw:disabled { opacity: .35; cursor: not-allowed; }
+  #swatches .sw:disabled::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 1px), #000 calc(50% - 1px), #000 calc(50% + 1px), transparent calc(50% + 1px)); }
+  #status { min-height: 1.4em; margin: 12px 0 0; font-size: 13px; }
+  details { margin-top: 16px; color: var(--dim); font-size: 13px; }
+  summary { cursor: pointer; color: var(--text); }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; }
+  td { padding: 4px 0; vertical-align: top; } td:first-child { width: 42%; color: var(--text); }
+  kbd { background: #1b2336; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; font: 12px ui-monospace, monospace; }
+
+  #hud { position: fixed; top: 12px; left: 12px; z-index: 5; display: flex; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 8px 6px 12px; font-size: 13px; }
+  #hud i { width: 12px; height: 12px; border-radius: 50%; background: var(--me); box-shadow: 0 0 8px var(--me); }
+  #hud button { padding: 4px 11px; font-size: 12px; border-radius: 999px; }
+  #hint { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 4; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 12px; color: var(--dim); white-space: nowrap; max-width: 96vw; overflow: hidden; text-overflow: ellipsis; }
+
+  #log { position: fixed; left: 12px; bottom: 54px; z-index: 5; width: min(520px, calc(100vw - 24px)); max-height: 34vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; font: 12px/1.5 ui-monospace, "Cascadia Mono", monospace; }
+  .l { white-space: pre-wrap; word-break: break-word; }
+  .l time { color: #6b7690; } .l b { color: #9fd4ff; font-weight: 500; } .l em { color: var(--dim); font-style: normal; }
+  .l i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  .l.warn { color: var(--warn); } .l.error { color: var(--err); } .l.debug { color: #8a94a8; }
+</style>
+<script>
+  // Filet de sécurité : affiche une erreur de chargement (module, three.js introuvable…) avant que le journal existe.
+  addEventListener('error', function (e) {
+    var s = document.getElementById('status');
+    if (s) { s.className = 'err'; s.textContent = 'Erreur de chargement : ' + e.message; }
+  });
+</script>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="app" tabindex="-1"></div>
+
+<div id="hud"><i></i><span id="me-name"></span><span id="hud-info" style="color:var(--dim)"></span><button id="btn-menu">Menu</button></div>
+<div id="hint">Clic : sélectionner / se téléporter · glisser : regarder · ZQSD/WASD : marcher · L : journal</div>
+<div id="log"></div>
+
+<div id="overlay">
+  <div class="card">
+    <h1>XR Multi</h1>
+    <p class="sub">Espace partagé temps réel — casque (Quest, Pico…) ou navigateur.</p>
+
+    <label for="name">Votre pseudo</label>
+    <input id="name" maxlength="20" placeholder="Joueur" autocomplete="off">
+
+    <div class="me"><span id="swatch"></span><span class="grow">Votre couleur · <b id="me-name2"></b></span><span id="conn" class="warn">connexion…</span></div>
+
+    <details id="settings" open>
+      <summary>Réglages</summary>
+      <label for="speed" style="margin-top:10px">Vitesse de déplacement · <output id="speed-out"></output></label>
+      <input id="speed" type="range" min="0.8" max="6" step="0.2" value="2.4">
+      <label style="margin-top:12px">Couleur (les pastilles barrées sont déjà prises)</label>
+      <div id="swatches"></div>
+    </details>
+
+    <div class="btns" style="margin-top:16px">
+      <button id="btn-vr" class="primary" disabled>Entrer en VR</button>
+      <button id="btn-ar" disabled hidden>Entrer en AR (passthrough)</button>
+      <button id="btn-desktop">Continuer sur écran (clavier / souris)</button>
+    </div>
+    <p id="status"></p>
+
+    <details>
+      <summary>Commandes</summary>
+      <table>
+        <tr><td>Gâchette</td><td>Sélectionner / désélectionner l'objet visé</td></tr>
+        <tr><td>Stick gauche</td><td>Se déplacer</td></tr>
+        <tr><td>Stick droit ←/→</td><td>Tourner par crans de 30°</td></tr>
+        <tr><td>Stick droit ↑ ou grip (relâcher)</td><td>Téléportation (arc)</td></tr>
+        <tr><td>X / Y</td><td>Afficher / masquer le journal</td></tr>
+        <tr><td><kbd>Z Q S D</kbd> / <kbd>W A S D</kbd></td><td>Se déplacer (<kbd>Maj</kbd> = vite) · <kbd>E</kbd>/<kbd>R</kbd> tourner</td></tr>
+        <tr><td>Clic / glisser</td><td>Sélectionner ou se téléporter / regarder</td></tr>
+        <tr><td><kbd>L</kbd></td><td>Journal</td></tr>
+      </table>
+    </details>
+  </div>
+</div>
+
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,296 @@
+diff --git a/public/js/controls.js b/public/js/controls.js
+index 3aed94e..3c5f252 100644
+--- a/public/js/controls.js
++++ b/public/js/controls.js
+@@ -168,7 +168,8 @@ export class Controls {
+   toggleObject(id) {
+     const it = this.objects.items.get(id);
+     if (!it) return;
+-    this.net.send({ t: it.sel === this.me.id ? 'deselect' : 'select', id });
++    // `sel` est un tableau : « est-ce que JE fais partie des sélectionneurs ? »
++    this.net.send({ t: it.sel.includes(this.me.id) ? 'deselect' : 'select', id });
+   }
+ 
+   teleportTo(x, z, via) {
+diff --git a/public/js/monitor.js b/public/js/monitor.js
+index e9cbca4..289626d 100644
+--- a/public/js/monitor.js
++++ b/public/js/monitor.js
+@@ -70,12 +70,14 @@ function renderState() {
+     }).join('')}</tbody></table>` : '<div class="empty">Aucun client connecté</div>';
+ 
+   const byId = new Map(s.users.map((u) => [u.id, u]));
+-  const taken = s.objects.filter((o) => o.sel);
++  // EXERCICE 2 : `o.sel` est un tableau (un tableau vide est « truthy » en JS : il faut tester .length !)
++  const taken = s.objects.filter((o) => o.sel.length);
+   $('objects').innerHTML = `<div style="padding:10px 14px" class="chips">${
+     s.objects.map((o) => {
+-      const u = o.sel && byId.get(o.sel);
+-      const c = u ? u.color : '#3a4566';
+-      return `<span class="chip" style="border-color:${esc(c)};${u ? `color:${esc(c)}` : 'color:var(--dim)'}" title="${esc(o.id)}">${esc(o.label)}${u ? ` · ${esc(u.name)}` : ''}</span>`;
++      const owners = o.sel.map((id) => byId.get(id)).filter(Boolean);
++      const c = owners[0]?.color ?? '#3a4566';
++      const dots = owners.map((u) => sw(u.color)).join('');
++      return `<span class="chip" style="border-color:${esc(c)};${owners.length ? '' : 'color:var(--dim)'}" title="${esc(o.id)}">${esc(o.label)}${owners.length ? ` · ${dots}${owners.map((u) => esc(u.name)).join(' + ')}` : ''}</span>`;
+     }).join('')}</div><div style="padding:0 14px 10px;color:var(--dim);font-size:12px">${taken.length}/${s.objects.length} sélectionnés</div>`;
+ 
+   drawMap();
+@@ -97,10 +99,11 @@ function drawMap() {
+ 
+   const byId = new Map(state.users.map((u) => [u.id, u]));
+   for (const o of state.objects) {
+-    const u = o.sel && byId.get(o.sel), x = px(o.p[0]), z = pz(o.p[2]), r = 3 + o.s * 9;
+-    g.fillStyle = u ? u.color : '#8892ad';
++    const owners = o.sel.map((id) => byId.get(id)).filter(Boolean), x = px(o.p[0]), z = pz(o.p[2]), r = 3 + o.s * 9;
++    g.fillStyle = owners[0]?.color ?? '#8892ad';
+     g.fillRect(x - r, z - r, r * 2, r * 2);
+-    if (u) { g.strokeStyle = u.color; g.lineWidth = 2.5; g.beginPath(); g.arc(x, z, r + 6, 0, 7); g.stroke(); }
++    // un anneau par propriétaire, concentriques : on lit « qui » même quand ils sont plusieurs
++    owners.forEach((u, i) => { g.strokeStyle = u.color; g.lineWidth = 2.5; g.beginPath(); g.arc(x, z, r + 6 + i * 5, 0, 7); g.stroke(); });
+   }
+   for (const u of state.users) {
+     if (!u.head) continue;
+diff --git a/public/js/scene.js b/public/js/scene.js
+index 1c35a1b..5fa9e9c 100644
+--- a/public/js/scene.js
++++ b/public/js/scene.js
+@@ -4,6 +4,22 @@ import * as THREE from 'three';
+ 
+ export const FLOOR_HALF = 18; // demi-côté de la zone navigable (m)
+ 
++// EXERCICE 2 — que se passe-t-il quand plusieurs joueurs tiennent le même objet ?
++//   'additive' : on additionne les couleurs comme des lumières (rouge + vert = jaune), plafonné à 1
++//   'average'  : moyenne des couleurs (ne sature jamais, mais ternit)
++//   'rings'    : un halo par joueur (aucun mélange : on voit chaque couleur)
++export const MIX_MODE = 'additive';
++
++/** Mélange une liste de couleurs CSS ('#ff3b30'…) en une THREE.Color. Fonction pure, testable seule. */
++export function mixColors(hexes, mode = 'additive') {
++  const c = new THREE.Color(0, 0, 0);
++  if (!hexes.length) return c;
++  for (const hex of hexes) c.add(new THREE.Color(hex));
++  if (mode === 'average') c.multiplyScalar(1 / hexes.length);
++  else { c.r = Math.min(c.r, 1); c.g = Math.min(c.g, 1); c.b = Math.min(c.b, 1); }   // additive : on plafonne à 1
++  return c;
++}
++
+ function geometryFor(shape, s) {
+   switch (shape) {
+     case 'sphere': return new THREE.SphereGeometry(s * 0.95, 32, 20);
+@@ -51,12 +67,14 @@ export class SceneObjects {
+     this.meshes = [];
+     this.colorOf = () => '#ffffff'; // résolu par main.js (userId -> couleur)
+     this._tmp = new THREE.Color();
++    this.mixMode = MIX_MODE;        // modifiable à chaud : __xr.objects.mixMode = 'rings'; __xr.objects.refreshAll()
+   }
+ 
+   load(defs) {
+     for (const it of this.items.values()) {
+       this.group.remove(it.mesh);
+-      it.mesh.geometry.dispose(); it.mesh.material.dispose(); it.halo.material.dispose();
++      it.mesh.geometry.dispose(); it.mesh.material.dispose();
++      for (const h of it.halos) h.material.dispose();
+     }
+     this.items.clear();
+     this.meshes.length = 0;
+@@ -66,25 +84,34 @@ export class SceneObjects {
+       const mesh = new THREE.Mesh(geo, mat);
+       mesh.position.set(...def.p);
+       mesh.userData.id = def.id;
+-      // Halo : coque légèrement agrandie, rendue à l'envers, couleur de l'utilisateur
+-      const halo = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0.95 }));
+-      halo.scale.setScalar(1.14);
+-      halo.visible = false;
+-      mesh.add(halo);
+       this.group.add(mesh);
+       this.meshes.push(mesh);
+-      this.items.set(def.id, {
+-        def, mesh, halo, sel: def.sel ?? null, hover: new Map(),
++      const it = {
++        def, mesh, halos: [], sel: [...(def.sel ?? [])], hover: new Map(),
+         spin: 0.15 + Math.random() * 0.25, phase: Math.random() * 6.28, baseY: def.p[1],
+-      });
++      };
++      this.items.set(def.id, it);
++      this.ensureHalos(it, 1);
+       this.refresh(def.id);
+     }
+   }
+ 
+-  setSelected(id, userId) {
++  /** Halo = coque légèrement agrandie, rendue à l'envers. En mode « rings » il en faut un par sélectionneur. */
++  ensureHalos(it, n) {
++    while (it.halos.length < n) {
++      const h = new THREE.Mesh(it.mesh.geometry, new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0.95 }));
++      h.visible = false;
++      h.userData.base = 1.12;
++      it.mesh.add(h);
++      it.halos.push(h);
++    }
++  }
++
++  /** @param {string[]|null} userIds état FINAL de l'objet (tous ses sélectionneurs), tel que décidé par le serveur */
++  setSelected(id, userIds) {
+     const it = this.items.get(id);
+     if (!it) return;
+-    it.sel = userId;
++    it.sel = Array.isArray(userIds) ? [...userIds] : userIds ? [userIds] : [];
+     this.refresh(id);
+   }
+ 
+@@ -100,16 +127,28 @@ export class SceneObjects {
+     const it = this.items.get(id);
+     if (!it) return;
+     const m = it.mesh.material;
+-    if (it.sel) {
+-      const c = this.colorOf(it.sel);
+-      it.halo.visible = true;
+-      it.halo.material.color.set(c);
+-      m.emissive.set(c).multiplyScalar(0.35);
+-    } else {
+-      it.halo.visible = false;
+-      if (it.hoverColor) m.emissive.set(it.hoverColor).multiplyScalar(0.22);
+-      else m.emissive.setRGB(0, 0, 0);
+-    }
++    for (const h of it.halos) h.visible = false;
++    if (it.sel.length) {
++      const colors = it.sel.map((uid) => this.colorOf(uid));
++      const mixed = mixColors(colors, this.mixMode === 'rings' ? 'additive' : this.mixMode);
++      if (this.mixMode === 'rings') {
++        // un halo par joueur, de plus en plus grand : on voit CHAQUE couleur
++        this.ensureHalos(it, colors.length);
++        colors.forEach((c, i) => {
++          const h = it.halos[i];
++          h.visible = true;
++          h.material.color.set(c);
++          h.userData.base = 1.10 + 0.07 * i;   // le premier sélectionneur est le plus proche de l'objet
++        });
++      } else {
++        const h = it.halos[0];
++        h.visible = true;
++        h.material.color.copy(mixed);
++        h.userData.base = 1.12;
++      }
++      m.emissive.copy(mixed).multiplyScalar(0.35);
++    } else if (it.hoverColor) m.emissive.set(it.hoverColor).multiplyScalar(0.22);
++    else m.emissive.setRGB(0, 0, 0);
+   }
+ 
+   refreshAll() { for (const id of this.items.keys()) this.refresh(id); }
+@@ -118,7 +157,7 @@ export class SceneObjects {
+     for (const it of this.items.values()) {
+       it.mesh.rotation.y = t * it.spin + it.phase;
+       it.mesh.position.y = it.baseY + Math.sin(t * 0.8 + it.phase) * 0.04;
+-      if (it.sel) it.halo.scale.setScalar(1.12 + Math.sin(t * 5) * 0.025);
++      if (it.sel.length) for (const h of it.halos) if (h.visible) h.scale.setScalar(h.userData.base + Math.sin(t * 5) * 0.025);
+     }
+   }
+ }
+diff --git a/server/index.js b/server/index.js
+index e57b453..cd37f85 100644
+--- a/server/index.js
++++ b/server/index.js
+@@ -84,7 +84,7 @@ function snapshot() {
+     ...world.publicUser(u),
+     ip: u.conn.ip, rtt: u.rtt, fps: u.fps, xr: u.xr, mode: u.mode, ua: u.ua,
+     head: u.pose?.h ?? null, hands: u.pose?.c ?? [],
+-    sel: [...world.objects.values()].filter((o) => o.sel === u.id).map((o) => o.id),
++    sel: [...world.objects.values()].filter((o) => o.sel.includes(u.id)).map((o) => o.id),
+     connectedAt: u.connectedAt, msgIn: u.conn.msgIn, msgOut: u.conn.msgOut, errors: u.errors,
+   }));
+   return {
+@@ -139,8 +139,10 @@ function handleClientMessage(conn, msg) {
+       const o = world.objects.get(msg.id);
+       const r = world.select(user.id, msg.id);
+       if (r.ok) {
+-        broadcast({ t: 'sel', id: msg.id, by: user.id });
+-        slog('info', 'interaction', `${user.name} sélectionne ${o.label}`, user, { pub: true });
++        // `by` = ÉTAT FINAL (tous les sélectionneurs) : le client n'a rien à déduire, il remplace son état.
++        broadcast({ t: 'sel', id: msg.id, by: r.sel });
++        const others = r.sel.filter((x) => x !== user.id).map((x) => world.users.get(x)?.name).filter(Boolean);
++        slog('info', 'interaction', `${user.name} sélectionne ${o.label}${others.length ? ` (avec ${others.join(', ')})` : ''}`, user, { pub: true });
+       } else {
+         send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null });
+         const owner = r.owner && world.users.get(r.owner)?.name;
+@@ -152,8 +154,9 @@ function handleClientMessage(conn, msg) {
+       const o = world.objects.get(msg.id);
+       const r = world.deselect(user.id, msg.id);
+       if (r.ok) {
+-        broadcast({ t: 'sel', id: msg.id, by: null });
+-        slog('info', 'interaction', `${user.name} désélectionne ${o.label}`, user, { pub: true });
++        broadcast({ t: 'sel', id: msg.id, by: r.sel });
++        const rest = r.sel.map((x) => world.users.get(x)?.name).filter(Boolean);
++        slog('info', 'interaction', `${user.name} désélectionne ${o.label}${rest.length ? ` (reste : ${rest.join(', ')})` : ''}`, user, { pub: true });
+       } else {
+         send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null });
+         slog('warn', 'interaction', `Désélection de ${o?.label ?? msg.id} refusée (${r.reason})`, user, { to: user });
+@@ -206,7 +209,8 @@ function handleClose(conn) {
+   const user = conn.user;
+   if (!user) return;
+   const released = world.removeUser(user.id);
+-  for (const id of released) broadcast({ t: 'sel', id, by: null });
++  // l'objet n'est pas forcément libre : d'autres joueurs peuvent encore le tenir -> on envoie l'état restant
++  for (const id of released) broadcast({ t: 'sel', id, by: [...world.objects.get(id).sel] });
+   broadcast({ t: 'leave', id: user.id });
+   slog('info', 'net', `${user.name} déconnecté${released.length ? ` (${released.length} objet(s) libéré(s))` : ''}`, user, { pub: true });
+ }
+diff --git a/server/world.js b/server/world.js
+index ecff58a..66add6a 100644
+--- a/server/world.js
++++ b/server/world.js
+@@ -58,7 +58,8 @@ function buildObjects() {
+ 
+ export class World {
+   constructor() {
+-    this.objects = new Map(buildObjects().map((o) => [o.id, { ...o, sel: null }]));
++    // EXERCICE 2 : `sel` est désormais un TABLEAU d'ids de joueurs ([] = libre), dans l'ordre des sélections.
++    this.objects = new Map(buildObjects().map((o) => [o.id, { ...o, sel: [] }]));
+     this.users = new Map(); // id -> user
+     this.nextId = 1;
+     this.tokenColor = new Map(); // token -> couleur (reconnexion = même couleur si libre)
+@@ -85,7 +86,8 @@ export class World {
+   removeUser(id) {
+     const released = [];
+     for (const o of this.objects.values()) {
+-      if (o.sel === id) { o.sel = null; released.push(o.id); }
++      const i = o.sel.indexOf(id);
++      if (i >= 0) { o.sel.splice(i, 1); released.push(o.id); }   // les AUTRES sélectionneurs restent
+     }
+     this.users.delete(id);
+     return released;
+@@ -96,24 +98,26 @@ export class World {
+   }
+ 
+   publicObjects() {
+-    return [...this.objects.values()].map(({ id, label, shape, p, s, sel }) => ({ id, label, shape, p, s, sel }));
++    // COPIE du tableau `sel` : ne jamais exposer l'état interne (le JSON la copie de toute façon, mais pas un appelant local)
++    return [...this.objects.values()].map(({ id, label, shape, p, s, sel }) => ({ id, label, shape, p, s, sel: [...sel] }));
+   }
+ 
+-  /** @returns {{ok:boolean, reason?:string, owner?:string}} */
++  /** Plusieurs joueurs peuvent tenir le même objet : plus de refus « busy ».
++   *  @returns {{ok:boolean, reason?:string, sel?:string[]}} `sel` = état final de l'objet */
+   select(userId, objId) {
+     const o = this.objects.get(objId);
+     if (!o) return { ok: false, reason: 'unknown-object' };
+-    if (o.sel === userId) return { ok: false, reason: 'already-selected' };
+-    if (o.sel) return { ok: false, reason: 'busy', owner: o.sel };
+-    o.sel = userId;
+-    return { ok: true };
++    if (o.sel.includes(userId)) return { ok: false, reason: 'already-selected' };
++    o.sel.push(userId);
++    return { ok: true, sel: [...o.sel] };
+   }
+ 
+   deselect(userId, objId) {
+     const o = this.objects.get(objId);
+     if (!o) return { ok: false, reason: 'unknown-object' };
+-    if (o.sel !== userId) return { ok: false, reason: o.sel ? 'not-owner' : 'not-selected', owner: o.sel };
+-    o.sel = null;
+-    return { ok: true };
++    const i = o.sel.indexOf(userId);
++    if (i < 0) return { ok: false, reason: 'not-selected' };   // on ne peut retirer que SA sélection
++    o.sel.splice(i, 1);
++    return { ok: true, sel: [...o.sel] };
+   }
+ }

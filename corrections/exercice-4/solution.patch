@@ -1,0 +1,522 @@
+diff --git a/public/js/controls.js b/public/js/controls.js
+index 3aed94e..e66f75a 100644
+--- a/public/js/controls.js
++++ b/public/js/controls.js
+@@ -28,6 +28,8 @@ export class Controls {
+     this.raycaster = new THREE.Raycaster();
+     this.raycaster.far = 40;
+     this.hoverIds = new Set();
++    this.hoverUis = new Set();      // EXERCICE 4 : boutons 3D survolés par MOI (mise en surbrillance dans ma couleur)
++    this.ui = null;                 // pupitre 3D (panel3d.js), branché par main.js
+     this.onToggleHud = null;
+     this.onControllerConnected = null;
+     this.lastActive = null;
+@@ -225,22 +227,33 @@ export class Controls {
+   onTrigger(st) {
+     this.lastActive = st;
+     if (st.aimStick || st.aimSqueeze) return;
++    if (st.hoverUi) { this.pressUi(st.hoverUi); return; }     // un bouton du pupitre : même chemin que pour un objet
+     if (st.hover) this.toggleObject(st.hover);
+     else this.pulse(st, 0.1, 20);
+   }
+ 
++  /** Actionne un bouton 3D : chaque bouton porte sa fonction dans `userData.ui`. */
++  pressUi(mesh) {
++    mesh.userData.ui();
++    this.ui?.pressed(mesh);
++    this.pulse(this.lastActive, 0.4, 40);
++  }
++
+   desktopClick() {
+     const d = this.d;
+-    if (d.hoverId) this.toggleObject(d.hoverId);
++    if (d.hoverUi) this.pressUi(d.hoverUi);
++    else if (d.hoverId) this.toggleObject(d.hoverId);
+     else if (d.floor) this.teleportTo(d.floor.x, d.floor.z, 'souris');
+   }
+ 
+   /* ----------------------------------------------------------------- update */
+   update(dt) {
+     this.hoverIds.clear();
++    this.hoverUis.clear();
+     if (this.renderer.xr.isPresenting) this.updateXR(dt);
+     else this.updateDesktop(dt);
+     this.objects.setHover(this.hoverIds, this.me.color);
++    this.ui?.setHover(this.hoverUis, this.me.color);
+   }
+ 
+   updateXR(dt) {
+@@ -302,6 +315,7 @@ export class Controls {
+     this.rig.updateMatrixWorld(true);
+     let anyArc = false;
+     for (const st of this.xr) {
++      st.hoverUi = null;
+       if (!st.src || !st.c.visible) { st.hover = null; continue; }
+       if (st === aimer) {
+         st.hover = null;
+@@ -314,12 +328,16 @@ export class Controls {
+         const dir = v2.set(0, 0, -1).transformDirection(st.c.matrixWorld);
+         this.raycaster.set(origin, dir);
+         this.raycaster.far = 8;
+-        const hit = this.raycaster.intersectObjects(this.objects.meshes, false)[0];
+-        const id = hit ? hit.object.userData.id : null;
+-        if (id && id !== st.hover) this.pulse(st, 0.15, 12);
++        // EXERCICE 4 : objets ET boutons du pupitre dans le même lancer de rayon ; le plus proche l'emporte
++        const hit = this.raycaster.intersectObjects(this.pickables(), false)[0];
++        const ui = hit?.object.userData.ui ? hit.object : null;
++        const id = hit && !ui ? hit.object.userData.id : null;
++        if ((id && id !== st.hover) || (ui && ui !== st.hoverUi)) this.pulse(st, 0.15, 12);
+         st.hover = id;
++        st.hoverUi = ui;
+         st.rayLen = hit ? hit.distance : 2.5;
+         if (id) this.hoverIds.add(id);
++        if (ui) this.hoverUis.add(ui);
+         st.ray.scale.z = st.rayLen;
+         st.tip.position.z = -st.rayLen;
+       }
+@@ -376,25 +394,32 @@ export class Controls {
+     this.arc.visible = false;
+     this.pickDesktop(d.ndc && !d.down?.btn ? d.ndc : null);
+     if (d.hoverId) this.hoverIds.add(d.hoverId);
+-    this.canvas.style.cursor = d.hoverId ? 'pointer' : d.floor ? 'crosshair' : 'default';
++    if (d.hoverUi) this.hoverUis.add(d.hoverUi);
++    this.canvas.style.cursor = d.hoverId || d.hoverUi ? 'pointer' : d.floor ? 'crosshair' : 'default';
++  }
++
++  /** Tout ce que le rayon peut toucher : les objets du monde + les boutons du pupitre 3D. */
++  pickables() {
++    return this.ui ? [...this.objects.meshes, ...this.ui.meshes] : this.objects.meshes;
+   }
+ 
+   /** Vise sous le curseur (objet prioritaire, sinon sol). Appelé à chaque frame et au moment du clic. */
+   pickDesktop(ndc) {
+     const d = this.d;
+     const { v1, v2 } = this.tmp;
+-    d.hoverId = null; d.floor = null;
++    d.hoverId = null; d.hoverUi = null; d.floor = null;
+     this.marker.visible = false;
+     const origin = this.camera.getWorldPosition(v1).clone();
+     if (ndc) {
+       this.raycaster.setFromCamera(ndc, this.camera);
+       this.raycaster.far = 40;
+       const ray = this.raycaster.ray;
+-      const hit = this.raycaster.intersectObjects(this.objects.meshes, false)[0];
++      const hit = this.raycaster.intersectObjects(this.pickables(), false)[0];
+       let tFloor = Infinity;
+       if (ray.direction.y < -1e-4) tFloor = -ray.origin.y / ray.direction.y;
+       if (hit && hit.distance < tFloor) {
+-        d.hoverId = hit.object.userData.id;
++        if (hit.object.userData.ui) d.hoverUi = hit.object;
++        else d.hoverId = hit.object.userData.id;
+         d.aim.copy(hit.point);
+       } else if (tFloor < 60) {
+         const p = ray.at(tFloor, new THREE.Vector3());
+diff --git a/public/js/main.js b/public/js/main.js
+index 28852d1..025470a 100644
+--- a/public/js/main.js
++++ b/public/js/main.js
+@@ -6,6 +6,7 @@ import { buildEnvironment, SceneObjects } from './scene.js';
+ import { RemoteUsers } from './avatars.js';
+ import { Controls } from './controls.js';
+ import { XRHud } from './hud.js';
++import { createPanel3D } from './panel3d.js';
+ 
+ installErrorHooks();
+ 
+@@ -68,6 +69,38 @@ onLog((e, dup) => {
+   if (!dup && renderer.xr.isPresenting && (e.level === 'error' || e.level === 'warn')) hud.toast(e.level, `${e.cat}: ${e.msg}`);
+ });
+ 
++/* ------------------------------------------------ EXERCICE 4 : pupitre 3D (ajout / retrait d'objets) */
++let maxObjects = 60;
++const clampV = THREE.MathUtils.clamp;
++
++/** Point d'apparition d'un nouvel objet : 1,4 m devant la tête, un peu plus bas que les yeux, dans la zone navigable. */
++function spawnPointInFront() {
++  const head = camera.getWorldPosition(new THREE.Vector3());
++  const dir = camera.getWorldDirection(new THREE.Vector3());
++  dir.y = 0;
++  if (dir.lengthSq() < 1e-4) dir.set(0, 0, -1);
++  dir.normalize();
++  const side = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar((Math.random() - 0.5) * 0.4);   // évite d'empiler les objets
++  const p = head.clone().addScaledVector(dir, 1.4).add(side);
++  p.y = clampV(head.y - 0.3, 0.6, 2.2);
++  const r = Math.hypot(p.x, p.z);
++  if (r > 16.5) { p.x *= 16.5 / r; p.z *= 16.5 / r; }
++  return [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)];
++}
++
++const panel = createPanel3D(scene, {
++  position: [0, 0, 0],
++  onAdd: (shape) => net.send({ t: 'addObject', shape, p: spawnPointInFront() }),   // une DEMANDE : le serveur valide et diffuse `objAdd`
++  onRemoveMine: () => {
++    const mine = [...objects.items.values()].filter((it) => it.sel === me.id);
++    if (!mine.length) { log('info', 'interaction', 'Rien à supprimer : sélectionnez d’abord un objet', { send: false }); return; }
++    for (const it of mine) net.send({ t: 'removeObject', id: it.def.id });
++  },
++});
++controls.ui = panel;
++const updateCount = () => panel.setCount(objects.items.size, maxObjects);
++updateCount();
++
+ controls.onToggleHud = () => {
+   if (renderer.xr.isPresenting) hud.toggle();
+   else logEl.classList.toggle('hidden');
+@@ -98,6 +131,8 @@ net
+     controls.setIdentity(m.id, m.color);
+     for (const u of m.users) users.add(u);
+     objects.load(m.objects);
++    maxObjects = m.maxObjects ?? maxObjects;
++    updateCount();
+     controls.spawn(parseInt(m.id.slice(1), 10) || 1);
+     document.documentElement.style.setProperty('--me', m.color);
+     $('swatch').style.background = m.color;
+@@ -111,6 +146,8 @@ net
+   .on('leave', (m) => users.remove(m.id))
+   .on('poses', (m) => users.poses(m.u))
+   .on('sel', (m) => objects.setSelected(m.id, m.by))
++  .on('objAdd', (m) => { objects.add(m.obj); updateCount(); })
++  .on('objRemove', (m) => { objects.remove(m.id); updateCount(); })
+   .on('deny', (m) => {
+     controls.denied();
+     const owner = m.owner && users.users.get(m.owner)?.name;
+@@ -226,6 +263,7 @@ renderer.setAnimationLoop((time) => {
+     $('hud-info').textContent = `${users.count + 1} joueur(s) · ${net.rtt ?? '--'} ms · ${Math.round(fps)} fps`;
+     setStatus();
+   }
++  panel.update(camera.getWorldPosition(v), time);   // le pupitre se tourne vers MA tête (v : vecteur temporaire partagé)
+   hud.update(time);
+   renderer.render(scene, camera);
+ });
+diff --git a/public/js/panel3d.js b/public/js/panel3d.js
+new file mode 100644
+index 0000000..4a9bb0e
+--- /dev/null
++++ b/public/js/panel3d.js
+@@ -0,0 +1,122 @@
++// EXERCICE 4 — Pupitre 3D au centre de la scène : boutons en volume pour ajouter / retirer des objets.
++//
++// Les boutons sont de vrais objets 3D (des Mesh). Chacun porte sa fonction dans `mesh.userData.ui` : le lancer de rayon
++// de Controls les traite donc exactement comme les objets sélectionnables (même rayon, même gâchette, même clic souris).
++import * as THREE from 'three';
++
++const SHAPE_LABELS = [
++  ['box', 'Cube'], ['sphere', 'Sphère'], ['icosa', 'Icosaèdre'],
++  ['cylinder', 'Cylindre'], ['torus', 'Tore'], ['cone', 'Cône'],
++  ['octa', 'Octaèdre'],
++];
++
++/** Étiquette dessinée dans un canvas -> texture (même technique que les noms des avatars). */
++function labelTexture(text, { w = 320, h = 100, bg = '#1b2440', fg = '#ffffff', size = 46 } = {}) {
++  const c = document.createElement('canvas');
++  c.width = w; c.height = h;
++  const g = c.getContext('2d');
++  g.fillStyle = bg; g.fillRect(0, 0, w, h);
++  g.fillStyle = fg; g.font = `600 ${size}px system-ui, sans-serif`;
++  g.textAlign = 'center'; g.textBaseline = 'middle';
++  g.fillText(text, w / 2, h / 2 + 2, w - 24);
++  const tex = new THREE.CanvasTexture(c);
++  tex.colorSpace = THREE.SRGBColorSpace;
++  return { tex, canvas: c, g };
++}
++
++/**
++ * @param {THREE.Scene} scene
++ * @param {{onAdd:(shape:string)=>void, onRemoveMine:()=>void, position?:number[]}} opts
++ */
++export function createPanel3D(scene, { onAdd, onRemoveMine, position = [0, 0, 0] }) {
++  const root = new THREE.Group();
++  root.position.set(...position);
++  scene.add(root);
++
++  // Pied : un fût du sol à la tablette
++  const post = new THREE.Mesh(
++    new THREE.CylinderGeometry(0.05, 0.08, 1.0, 16),
++    new THREE.MeshStandardMaterial({ color: 0x2a3150, roughness: 0.7 }),
++  );
++  post.position.y = 0.5;
++  root.add(post);
++
++  // Tablette orientable : elle se tourne vers l'observateur LOCAL (chacun fait tourner SA copie : rien à synchroniser)
++  const board = new THREE.Group();
++  board.position.y = 1.12;
++  root.add(board);
++  board.add(new THREE.Mesh(
++    new THREE.BoxGeometry(1.16, 0.66, 0.04),
++    new THREE.MeshStandardMaterial({ color: 0x10152a, roughness: 0.6, metalness: 0.2 }),
++  ));
++
++  const meshes = [];                 // les boutons : c'est ce qu'on donne au Raycaster
++  const buttons = [];                // { mesh, base:z, pressedUntil }
++
++  const addButton = (label, x, y, w, onPress, opts) => {
++    const { tex } = labelTexture(label, { w: Math.round(w * 940), h: 100, ...opts });
++    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, emissive: 0x000000 });
++    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, 0.03), mat);
++    mesh.position.set(x, y, 0.035);
++    mesh.userData.ui = onPress;        // <- le marqueur « je suis un bouton » + l'action à lancer
++    board.add(mesh);
++    meshes.push(mesh);
++    buttons.push({ mesh, baseZ: mesh.position.z, pressedUntil: 0 });
++    return mesh;
++  };
++
++  // titre + compteur (plaque non interactive : pas de userData.ui)
++  const title = labelTexture('Ajouter un objet', { w: 640, h: 80, bg: '#10152a', size: 40 });
++  const titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.60, 0.075), new THREE.MeshBasicMaterial({ map: title.tex }));
++  titleMesh.position.set(-0.26, 0.26, 0.022);
++  board.add(titleMesh);
++  const counter = labelTexture('– / –', { w: 320, h: 80, bg: '#10152a', fg: '#9fd4ff', size: 40 });
++  const counterMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.30, 0.075), new THREE.MeshBasicMaterial({ map: counter.tex }));
++  counterMesh.position.set(0.43, 0.26, 0.022);
++  board.add(counterMesh);
++
++  // grille : 3 colonnes de boutons de 0.34 m
++  SHAPE_LABELS.forEach(([shape, label], i) => {
++    const col = i % 3, row = Math.floor(i / 3);
++    addButton(label, (col - 1) * 0.375, 0.13 - row * 0.13, 0.34, () => onAdd(shape));
++  });
++  addButton('Supprimer ma sélection', 0.1875 - 0.0, 0.13 - 2 * 0.13, 0.71, () => onRemoveMine(), { bg: '#5a1e24', size: 40 });
++
++  // ---------------------------------------------------------------- API
++  const hoverColor = new THREE.Color();
++  return {
++    group: root,
++    meshes,
++
++    /** Met en surbrillance (dans MA couleur) les boutons survolés par moi. */
++    setHover(set, color) {
++      hoverColor.set(color);
++      for (const b of buttons) {
++        if (set.has(b.mesh)) b.mesh.material.emissive.copy(hoverColor).multiplyScalar(0.55);
++        else b.mesh.material.emissive.setRGB(0, 0, 0);
++      }
++    },
++
++    /** Petit retour visuel : le bouton « s'enfonce » 120 ms. */
++    pressed(mesh) {
++      const b = buttons.find((x) => x.mesh === mesh);
++      if (b) b.pressedUntil = performance.now() + 120;
++    },
++
++    setCount(n, max) {
++      const g = counter.g;
++      g.fillStyle = '#10152a'; g.fillRect(0, 0, 320, 80);
++      g.fillStyle = n >= max ? '#ff7b7b' : '#9fd4ff';
++      g.font = '600 40px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
++      g.fillText(`${n} / ${max}`, 160, 42);
++      counter.tex.needsUpdate = true;
++    },
++
++    /** À appeler à chaque image : tourne la tablette vers la caméra, anime l'enfoncement des boutons. */
++    update(camPos, now) {
++      const dx = camPos.x - root.position.x, dz = camPos.z - root.position.z;
++      board.rotation.set(-0.3, Math.atan2(dx, dz), 0, 'YXZ');   // lacet d'abord, puis inclinaison vers l'arrière
++      for (const b of buttons) b.mesh.position.z = b.baseZ - (now < b.pressedUntil ? 0.02 : 0);
++    },
++  };
++}
+diff --git a/public/js/scene.js b/public/js/scene.js
+index 1c35a1b..f6934e4 100644
+--- a/public/js/scene.js
++++ b/public/js/scene.js
+@@ -53,32 +53,43 @@ export class SceneObjects {
+     this._tmp = new THREE.Color();
+   }
+ 
++  /** Remplace tout le contenu (utilisé à l'arrivée / à la reconnexion : le `welcome` contient tous les objets). */
+   load(defs) {
+-    for (const it of this.items.values()) {
+-      this.group.remove(it.mesh);
+-      it.mesh.geometry.dispose(); it.mesh.material.dispose(); it.halo.material.dispose();
+-    }
+-    this.items.clear();
+-    this.meshes.length = 0;
+-    for (const def of defs) {
+-      const geo = geometryFor(def.shape, def.s);
+-      const mat = new THREE.MeshStandardMaterial({ color: 0xe6e8ef, roughness: 0.45, metalness: 0.1, emissive: 0x000000 });
+-      const mesh = new THREE.Mesh(geo, mat);
+-      mesh.position.set(...def.p);
+-      mesh.userData.id = def.id;
+-      // Halo : coque légèrement agrandie, rendue à l'envers, couleur de l'utilisateur
+-      const halo = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0.95 }));
+-      halo.scale.setScalar(1.14);
+-      halo.visible = false;
+-      mesh.add(halo);
+-      this.group.add(mesh);
+-      this.meshes.push(mesh);
+-      this.items.set(def.id, {
+-        def, mesh, halo, sel: def.sel ?? null, hover: new Map(),
+-        spin: 0.15 + Math.random() * 0.25, phase: Math.random() * 6.28, baseY: def.p[1],
+-      });
+-      this.refresh(def.id);
+-    }
++    for (const id of [...this.items.keys()]) this.remove(id);
++    for (const def of defs) this.add(def);
++  }
++
++  /** EXERCICE 4 — ajoute UN objet (appelé par load() et par le message `objAdd`). Idempotent : un id déjà connu est ignoré. */
++  add(def) {
++    if (this.items.has(def.id)) return;
++    const geo = geometryFor(def.shape, def.s);
++    const mat = new THREE.MeshStandardMaterial({ color: 0xe6e8ef, roughness: 0.45, metalness: 0.1, emissive: 0x000000 });
++    const mesh = new THREE.Mesh(geo, mat);
++    mesh.position.set(...def.p);
++    mesh.userData.id = def.id;
++    // Halo : coque légèrement agrandie, rendue à l'envers, couleur de l'utilisateur
++    const halo = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0.95 }));
++    halo.scale.setScalar(1.14);
++    halo.visible = false;
++    mesh.add(halo);
++    this.group.add(mesh);
++    this.meshes.push(mesh);
++    this.items.set(def.id, {
++      def, mesh, halo, sel: def.sel ?? null, hover: new Map(),
++      spin: 0.15 + Math.random() * 0.25, phase: Math.random() * 6.28, baseY: def.p[1],
++    });
++    this.refresh(def.id);
++  }
++
++  /** EXERCICE 4 — retire un objet ET libère sa mémoire GPU ; il doit aussi quitter `meshes`, sinon le lancer de rayon voit un fantôme. */
++  remove(id) {
++    const it = this.items.get(id);
++    if (!it) return;
++    this.group.remove(it.mesh);
++    it.mesh.geometry.dispose(); it.mesh.material.dispose(); it.halo.material.dispose();
++    const i = this.meshes.indexOf(it.mesh);
++    if (i >= 0) this.meshes.splice(i, 1);
++    this.items.delete(id);
+   }
+ 
+   setSelected(id, userId) {
+diff --git a/server/index.js b/server/index.js
+index e57b453..6007b66 100644
+--- a/server/index.js
++++ b/server/index.js
+@@ -6,7 +6,7 @@ import path from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { WebSocketServer } from 'ws';
+ import { ensureCert, lanAddresses } from './cert.js';
+-import { World } from './world.js';
++import { World, SHAPES, MAX_OBJECTS } from './world.js';
+ 
+ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+ const PUBLIC = path.join(ROOT, 'public');
+@@ -79,6 +79,17 @@ const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ''
+ const finiteArr = (a, n, lim = 1000) =>
+   Array.isArray(a) && a.length === n && a.every((x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= lim);
+ 
++/** Seau à jetons par joueur et par type d'action : `burst` actions d'un coup, puis `perSec` par seconde. */
++function takeToken(user, key, burst, perSec) {
++  const now = Date.now();
++  const b = (user[key] ??= { v: burst, t: now });
++  b.v = Math.min(burst, b.v + ((now - b.t) / 1000) * perSec);
++  b.t = now;
++  if (b.v < 1) return false;
++  b.v -= 1;
++  return true;
++}
++
+ function snapshot() {
+   const users = [...world.users.values()].map((u) => ({
+     ...world.publicUser(u),
+@@ -119,6 +130,7 @@ function handleClientMessage(conn, msg) {
+       t: 'welcome', id: u.id, color: u.color, name: u.name,
+       users: [...world.users.values()].filter((x) => x.id !== u.id).map((x) => world.publicUser(x)),
+       objects: world.publicObjects(),
++      maxObjects: MAX_OBJECTS,
+       poseHz: POSE_HZ,
+     });
+     broadcast({ t: 'join', user: world.publicUser(u) }, u.id);
+@@ -160,6 +172,39 @@ function handleClientMessage(conn, msg) {
+       }
+       break;
+     }
++    case 'addObject': {
++      // 1) débit  2) validation de CHAQUE champ  3) règle du monde (limite)  4) diffusion
++      const deny = (reason) => {
++        send(conn, { t: 'deny', id: null, reason, owner: null });
++        slog('warn', 'interaction', `Ajout d'objet refusé (${reason})`, user, { to: user });
++      };
++      if (!takeToken(user, 'objBucket', 8, 2)) return deny('rate-limit');
++      const p = msg.p;
++      const s = Number.isFinite(msg.s) ? Math.min(0.6, Math.max(0.15, msg.s)) : 0.3;
++      if (!SHAPES.includes(msg.shape) || !finiteArr(p, 3, 100)) return deny('invalid');
++      if (Math.hypot(p[0], p[2]) > 17 || p[1] < 0.3 || p[1] > 2.5) return deny('out-of-bounds');
++      const r = world.addObject({ shape: msg.shape, p: p.map((x) => Math.round(x * 100) / 100), s });
++      if (!r.ok) return deny(r.reason);
++      broadcast({ t: 'objAdd', obj: r.obj });    // à TOUS, y compris l'émetteur : un seul chemin pour créer l'objet
++      slog('info', 'interaction', `${user.name} ajoute ${r.obj.label} (${r.obj.shape}) — ${world.objects.size}/${MAX_OBJECTS}`, user, { pub: true });
++      break;
++    }
++    case 'removeObject': {
++      if (!takeToken(user, 'objBucket', 8, 2)) {
++        send(conn, { t: 'deny', id: msg.id ?? null, reason: 'rate-limit', owner: null });
++        return;
++      }
++      const r = world.removeObject(user.id, msg.id);
++      if (r.ok) {
++        broadcast({ t: 'objRemove', id: msg.id });
++        slog('info', 'interaction', `${user.name} retire ${r.label} — ${world.objects.size}/${MAX_OBJECTS}`, user, { pub: true });
++      } else {
++        send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: r.owner ?? null });
++        const owner = r.owner && world.users.get(r.owner)?.name;
++        slog('warn', 'interaction', `Retrait de ${clean(msg.id, 24)} refusé (${r.reason}${owner ? ` : ${owner}` : ''})`, user, { to: user });
++      }
++      break;
++    }
+     case 'log': {
+       // Jeton de débit : 30 en rafale, +10/s (protège contre une boucle d'erreurs côté client)
+       const now = Date.now();
+diff --git a/server/world.js b/server/world.js
+index ecff58a..a416bc0 100644
+--- a/server/world.js
++++ b/server/world.js
+@@ -32,7 +32,8 @@ function hslToHex(h, s, l) {
+   return `#${hex(f(0))}${hex(f(8))}${hex(f(4))}`;
+ }
+ 
+-const SHAPES = ['box', 'sphere', 'icosa', 'cylinder', 'torus', 'cone', 'octa'];
++export const SHAPES = ['box', 'sphere', 'icosa', 'cylinder', 'torus', 'cone', 'octa'];
++export const MAX_OBJECTS = 60;   // EXERCICE 4 : limite dure côté serveur (jamais confiance au client)
+ 
+ function buildObjects() {
+   const objs = [];
+@@ -59,6 +60,9 @@ function buildObjects() {
+ export class World {
+   constructor() {
+     this.objects = new Map(buildObjects().map((o) => [o.id, { ...o, sel: null }]));
++    // Compteur d'ids d'objets : il ne fait que MONTER. Réutiliser l'id d'un objet supprimé serait dangereux
++    // (un client en retard pourrait croire que « obj-12 » désigne encore l'ancien objet).
++    this.nextObj = this.objects.size;
+     this.users = new Map(); // id -> user
+     this.nextId = 1;
+     this.tokenColor = new Map(); // token -> couleur (reconnexion = même couleur si libre)
+@@ -99,6 +103,27 @@ export class World {
+     return [...this.objects.values()].map(({ id, label, shape, p, s, sel }) => ({ id, label, shape, p, s, sel }));
+   }
+ 
++  /** EXERCICE 4 — crée un objet. Les paramètres doivent avoir été VALIDÉS par l'appelant (forme, position, taille).
++   *  @returns {{ok:boolean, reason?:'too-many', obj?:object}} */
++  addObject({ shape, p, s = 0.3 }) {
++    if (this.objects.size >= MAX_OBJECTS) return { ok: false, reason: 'too-many' };
++    const n = this.nextObj++;
++    const o = { id: `obj-${n}`, label: `Objet ${n + 1}`, shape, p, s, sel: null };
++    this.objects.set(o.id, o);
++    const { id, label, sel } = o;
++    return { ok: true, obj: { id, label, shape, p, s, sel } };
++  }
++
++  /** Supprime un objet : refusé s'il est tenu par un AUTRE joueur (on peut supprimer ce qu'on tient soi-même).
++   *  @returns {{ok:boolean, reason?:'unknown-object'|'busy', owner?:string, label?:string}} */
++  removeObject(userId, objId) {
++    const o = this.objects.get(objId);
++    if (!o) return { ok: false, reason: 'unknown-object' };
++    if (o.sel && o.sel !== userId) return { ok: false, reason: 'busy', owner: o.sel };
++    this.objects.delete(objId);
++    return { ok: true, label: o.label };
++  }
++
+   /** @returns {{ok:boolean, reason?:string, owner?:string}} */
+   select(userId, objId) {
+     const o = this.objects.get(objId);

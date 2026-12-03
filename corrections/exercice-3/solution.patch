@@ -1,0 +1,561 @@
+diff --git a/public/index.html b/public/index.html
+index 6340f2c..ef76c85 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -30,6 +30,13 @@
+   button.primary { background: var(--me); color: #0a0c14; border-color: transparent; }
+   button:disabled { opacity: .4; cursor: not-allowed; }
+   button:not(:disabled):hover { filter: brightness(1.12); }
++  #settings { margin: 0 0 4px; color: var(--text); }
++  #settings input[type=range] { padding: 0; accent-color: var(--me); }
++  #swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
++  #swatches .sw { width: 100%; aspect-ratio: 1; padding: 0; border-radius: 10px; border: 2px solid transparent; position: relative; }
++  #swatches .sw.current { border-color: #fff; box-shadow: 0 0 0 2px #000 inset; }
++  #swatches .sw:disabled { opacity: .35; cursor: not-allowed; }
++  #swatches .sw:disabled::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 1px), #000 calc(50% - 1px), #000 calc(50% + 1px), transparent calc(50% + 1px)); }
+   #status { min-height: 1.4em; margin: 12px 0 0; font-size: 13px; }
+   details { margin-top: 16px; color: var(--dim); font-size: 13px; }
+   summary { cursor: pointer; color: var(--text); }
+@@ -76,7 +83,15 @@
+ 
+     <div class="me"><span id="swatch"></span><span class="grow">Votre couleur · <b id="me-name2"></b></span><span id="conn" class="warn">connexion…</span></div>
+ 
+-    <div class="btns">
++    <details id="settings" open>
++      <summary>Réglages</summary>
++      <label for="speed" style="margin-top:10px">Vitesse de déplacement · <output id="speed-out"></output></label>
++      <input id="speed" type="range" min="0.8" max="6" step="0.2" value="2.4">
++      <label style="margin-top:12px">Couleur (les pastilles barrées sont déjà prises)</label>
++      <div id="swatches"></div>
++    </details>
++
++    <div class="btns" style="margin-top:16px">
+       <button id="btn-vr" class="primary" disabled>Entrer en VR</button>
+       <button id="btn-ar" disabled hidden>Entrer en AR (passthrough)</button>
+       <button id="btn-desktop">Continuer sur écran (clavier / souris)</button>
+diff --git a/public/js/avatars.js b/public/js/avatars.js
+index 382fcae..d5bd75c 100644
+--- a/public/js/avatars.js
++++ b/public/js/avatars.js
+@@ -45,9 +45,19 @@ class Avatar {
+     this.handMat = mat;
+     this.rayMat = new THREE.LineBasicMaterial({ color: this.color });
+     this.hands = [];
++    this.tipMats = [];   // matériaux des points d'impact (un par main) : à recolorer aussi
+     this.nameCache = user.name;
+   }
+ 
++  /** EXERCICE 3 — recolore l'avatar à chaud : tête/mains (matériau partagé), rayon, point d'impact. */
++  setColor(hex) {
++    this.color.set(hex);
++    this.handMat.color.set(hex);
++    this.handMat.emissive.set(hex);
++    this.rayMat.color.set(hex);
++    for (const m of this.tipMats) m.color.set(hex);
++  }
++
+   ensureHand(i) {
+     if (this.hands[i]) return this.hands[i];
+     const g = new THREE.Group();
+@@ -57,7 +67,9 @@ class Avatar {
+     const rayGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+     const ray = new THREE.Line(rayGeo, this.rayMat);
+     g.add(ray);
+-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), new THREE.MeshBasicMaterial({ color: this.color }));
++    const tipMat = new THREE.MeshBasicMaterial({ color: this.color });
++    this.tipMats.push(tipMat);
++    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), tipMat);
+     g.add(tip);
+     this.group.parent?.add(g); // ajoutés à la scène (poses en repère monde)
+     const h = { g, ray, tip, target: { p: new THREE.Vector3(), q: new THREE.Quaternion(), d: 1 }, init: false };
+@@ -134,7 +146,10 @@ export class RemoteUsers {
+     const prev = this.users.get(user.id);
+     this.users.set(user.id, user);
+     const a = this.avatars.get(user.id);
+-    if (a && prev && prev.name !== user.name) {
++    if (!a || !prev) return;
++    const colorChanged = prev.color !== user.color;
++    if (colorChanged) a.setColor(user.color);
++    if (prev.name !== user.name || colorChanged) {   // l'étiquette contient le nom ET la pastille de couleur
+       a.group.remove(a.label);
+       a.label.material.map.dispose(); a.label.material.dispose();
+       a.label = labelSprite(user.name, user.color);
+diff --git a/public/js/controls.js b/public/js/controls.js
+index 3aed94e..92bf2b2 100644
+--- a/public/js/controls.js
++++ b/public/js/controls.js
+@@ -13,7 +13,10 @@ import { log } from './logger.js';
+ const UP = new THREE.Vector3(0, 1, 0);
+ const EYE = 1.6;
+ const SNAP = THREE.MathUtils.degToRad(30);
+-const MOVE_SPEED = 2.4;
++// EXERCICE 3 : la vitesse n'est plus une constante, c'est un réglage du joueur (this.speed), mémorisé dans le navigateur.
++const DEFAULT_SPEED = 2.4;
++const MIN_SPEED = 0.8, MAX_SPEED = 6;
++const SPEED_KEY = 'xr-speed';
+ const DEADZONE = 0.16;
+ const ARC_POINTS = 32;
+ const ARC_SPEED = 8;
+@@ -31,6 +34,11 @@ export class Controls {
+     this.onToggleHud = null;
+     this.onControllerConnected = null;
+     this.lastActive = null;
++    this.menu = null;               // XRMenu, branché par main.js
++    this.onToggleMenu = null;       // bouton B de la manette droite
++    this.onSpeedChange = null;      // pour mettre à jour l'interface (menu XR, curseur HTML)
++    this.speed = DEFAULT_SPEED;
++    try { const v = parseFloat(localStorage.getItem(SPEED_KEY)); if (Number.isFinite(v)) this.speed = THREE.MathUtils.clamp(v, MIN_SPEED, MAX_SPEED); } catch { /* stockage indisponible */ }
+ 
+     // matériaux partagés (couleur de l'utilisateur)
+     this.mats = {
+@@ -48,6 +56,13 @@ export class Controls {
+     this.tmp = { v1: new THREE.Vector3(), v2: new THREE.Vector3(), v3: new THREE.Vector3(), q: new THREE.Quaternion(), m: new THREE.Matrix4() };
+   }
+ 
++  /** Règle la vitesse de marche (m/s) : bornée, arrondie au dixième, mémorisée. Purement locale : le réseau n'en a pas besoin. */
++  setSpeed(v) {
++    this.speed = Math.round(THREE.MathUtils.clamp(v, MIN_SPEED, MAX_SPEED) * 10) / 10;
++    try { localStorage.setItem(SPEED_KEY, String(this.speed)); } catch { /* ignoré */ }
++    this.onSpeedChange?.(this.speed);
++  }
++
+   setIdentity(id, color) {
+     this.me.id = id; this.me.color = color;
+     for (const m of Object.values(this.mats)) { m.color.set(color); m.emissive?.set(color); }
+@@ -225,6 +240,12 @@ export class Controls {
+   onTrigger(st) {
+     this.lastActive = st;
+     if (st.aimStick || st.aimSqueeze) return;
++    // Un bouton du menu est visé : on l'actionne, et on ne touche PAS aux objets situés derrière
++    if (st.menuBtn) {
++      if (st.menuBtn.enabled) { st.menuBtn.action(); this.menu.dirty = true; this.pulse(st, 0.3, 30); }
++      else this.pulse(st, 0.1, 20);
++      return;
++    }
+     if (st.hover) this.toggleObject(st.hover);
+     else this.pulse(st, 0.1, 20);
+   }
+@@ -270,6 +291,11 @@ export class Controls {
+             if (pressed && !st.prev[b]) this.onToggleHud?.();
+             st.prev[b] = pressed;
+           }
++        } else if (st.hand === 'right') {
++          // bouton B (index 5) : ouvre / ferme le menu (détection du FRONT MONTANT : une seule fois par appui)
++          const pressed = !!gp.buttons[5]?.pressed;
++          if (pressed && !st.prev[5]) this.onToggleMenu?.();
++          st.prev[5] = pressed;
+         }
+         if (gp.buttons[0]?.pressed || gp.buttons[1]?.pressed) this.lastActive = st;
+       }
+@@ -292,7 +318,7 @@ export class Controls {
+       if (v1.lengthSq() > 1e-4) {
+         v1.normalize();
+         v2.crossVectors(v1, UP);
+-        const f = -my * k * MOVE_SPEED * dt, s = mx * k * MOVE_SPEED * dt;
++        const f = -my * k * this.speed * dt, s = mx * k * this.speed * dt;
+         this.rig.position.x += v1.x * f + v2.x * s;
+         this.rig.position.z += v1.z * f + v2.z * s;
+         this.clampToFloor();
+@@ -300,8 +326,9 @@ export class Controls {
+     }
+ 
+     this.rig.updateMatrixWorld(true);
+-    let anyArc = false;
++    let anyArc = false, menuPointed = false;
+     for (const st of this.xr) {
++      st.menuBtn = null;
+       if (!st.src || !st.c.visible) { st.hover = null; continue; }
+       if (st === aimer) {
+         st.hover = null;
+@@ -314,16 +341,32 @@ export class Controls {
+         const dir = v2.set(0, 0, -1).transformDirection(st.c.matrixWorld);
+         this.raycaster.set(origin, dir);
+         this.raycaster.far = 8;
+-        const hit = this.raycaster.intersectObjects(this.objects.meshes, false)[0];
+-        const id = hit ? hit.object.userData.id : null;
+-        if (id && id !== st.hover) this.pulse(st, 0.15, 12);
+-        st.hover = id;
+-        st.rayLen = hit ? hit.distance : 2.5;
+-        if (id) this.hoverIds.add(id);
++        // EXERCICE 3 : le menu est testé EN PREMIER (il est devant les objets) ; la manette qui le porte ne le vise pas elle-même
++        const menu = this.menu;
++        const mh = menu?.mesh.visible && menu.mesh.parent !== st.c ? this.raycaster.intersectObject(menu.mesh, false)[0] : null;
++        if (mh) {
++          const btn = menu.buttonAt(mh.uv);
++          if (btn && btn.enabled && btn !== st.menuBtn && st.menuKey !== `${btn.x},${btn.y}`) this.pulse(st, 0.1, 10);
++          st.menuKey = btn ? `${btn.x},${btn.y}` : null;
++          st.menuBtn = btn;
++          menu.setHover(btn);
++          menuPointed = true;
++          st.hover = null;
++          st.rayLen = mh.distance;
++        } else {
++          st.menuKey = null;
++          const hit = this.raycaster.intersectObjects(this.objects.meshes, false)[0];
++          const id = hit ? hit.object.userData.id : null;
++          if (id && id !== st.hover) this.pulse(st, 0.15, 12);
++          st.hover = id;
++          st.rayLen = hit ? hit.distance : 2.5;
++          if (id) this.hoverIds.add(id);
++        }
+         st.ray.scale.z = st.rayLen;
+         st.tip.position.z = -st.rayLen;
+       }
+     }
++    if (this.menu && !menuPointed) this.menu.setHover(null);
+     if (!anyArc) { this.arc.visible = false; this.marker.visible = false; }
+   }
+ 
+@@ -365,8 +408,8 @@ export class Controls {
+       v1.set(-Math.sin(d.yaw), 0, -Math.cos(d.yaw));
+       v2.set(Math.cos(d.yaw), 0, -Math.sin(d.yaw));
+       const l = Math.hypot(fwd, side);
+-      this.rig.position.addScaledVector(v1, (fwd / l) * MOVE_SPEED * 1.4 * run * dt);
+-      this.rig.position.addScaledVector(v2, (side / l) * MOVE_SPEED * 1.4 * run * dt);
++      this.rig.position.addScaledVector(v1, (fwd / l) * this.speed * 1.4 * run * dt);
++      this.rig.position.addScaledVector(v2, (side / l) * this.speed * 1.4 * run * dt);
+     }
+     this.camera.position.set(0, EYE, 0);
+     this.camera.rotation.set(d.pitch, 0, 0);
+diff --git a/public/js/main.js b/public/js/main.js
+index 28852d1..d5bb21c 100644
+--- a/public/js/main.js
++++ b/public/js/main.js
+@@ -6,6 +6,7 @@ import { buildEnvironment, SceneObjects } from './scene.js';
+ import { RemoteUsers } from './avatars.js';
+ import { Controls } from './controls.js';
+ import { XRHud } from './hud.js';
++import { XRMenu } from './menu.js';
+ 
+ installErrorHooks();
+ 
+@@ -68,15 +69,87 @@ onLog((e, dup) => {
+   if (!dup && renderer.xr.isPresenting && (e.level === 'error' || e.level === 'warn')) hud.toast(e.level, `${e.cat}: ${e.msg}`);
+ });
+ 
++/* ------------------------------------------------ EXERCICE 3 : réglages (menu XR + panneau HTML) */
++const NAME_PRESETS = ['Pilote', 'Astro', 'Rôdeur', 'Lynx', 'Orion', 'Nova', 'Zeta', 'Kilo'];
++const homeName = (store.get('xr-name') || '').trim();   // pseudo saisi sur l'écran d'accueil : premier de la liste
++const colorsOfOthers = () => new Set([...users.users.values()].filter((u) => u.id !== me.id).map((u) => u.color));
++
++function setName(name) {
++  nameInput.value = name;
++  store.set('xr-name', name);
++  net.send({ t: 'rename', name });   // le serveur répondra par `user` : c'est LUI qui fait foi (me.name n'est pas modifié ici)
++}
++function cycleName(dir) {
++  const list = [...new Set([homeName, ...NAME_PRESETS].filter(Boolean))];
++  const i = (list.indexOf(me.name) + dir + list.length) % list.length;
++  setName(list[i]);
++}
++
++const menu = new XRMenu({
++  color: () => me.color,
++  name: () => me.name || '…',
++  speed: () => controls.speed,
++  palette: () => me.palette,
++  isTaken: (hex) => colorsOfOthers().has(hex),
++  changeSpeed: (d) => controls.setSpeed(controls.speed + d),
++  cycleName,
++  pickColor: (hex) => net.send({ t: 'setColor', color: hex }),   // demande : on attend la confirmation du serveur
++});
++controls.menu = menu;
++
++let hudWasVisible = true;
++controls.onToggleMenu = () => {
++  menu.mesh.visible = !menu.mesh.visible;
++  menu.dirty = true;
++  // le menu et le journal occupent le même emplacement : un seul à la fois
++  if (menu.mesh.visible) { hudWasVisible = hud.panel.visible; hud.panel.visible = false; }
++  else hud.panel.visible = hudWasVisible;
++};
++
+ controls.onToggleHud = () => {
+-  if (renderer.xr.isPresenting) hud.toggle();
++  if (renderer.xr.isPresenting) { if (!menu.mesh.visible) hud.toggle(); }
+   else logEl.classList.toggle('hidden');
+ };
+ controls.onControllerConnected = (c, hand) => {
+-  // le panneau de logs vit sur le contrôleur gauche (à défaut, le premier disponible)
+-  if (hand === 'left' || !hud.panel.parent) c.add(hud.panel);
++  // journal ET menu vivent sur le contrôleur gauche (à défaut, le premier disponible)
++  if (hand === 'left' || !hud.panel.parent) { c.add(hud.panel); c.add(menu.mesh); }
+ };
+ 
++// --- version « écran » des mêmes réglages (le HTML n'existe pas en VR, mais il est pratique au bureau)
++const speedInput = $('speed'), speedOut = $('speed-out'), swatchBox = $('swatches');
++controls.onSpeedChange = (v) => { speedInput.value = v; speedOut.textContent = `${v.toFixed(1)} m/s`; menu.dirty = true; };
++speedInput.addEventListener('input', () => controls.setSpeed(parseFloat(speedInput.value)));
++controls.onSpeedChange(controls.speed);
++
++function buildSwatches() {
++  if (!me.palette) return;
++  const taken = colorsOfOthers();
++  swatchBox.replaceChildren(...me.palette.map((hex) => {
++    const b = document.createElement('button');
++    b.className = 'sw' + (hex === me.color ? ' current' : '');
++    b.style.background = hex;
++    b.disabled = taken.has(hex);
++    b.title = b.disabled ? 'Déjà prise' : hex;
++    b.setAttribute('aria-label', `Couleur ${hex}${b.disabled ? ' (prise)' : ''}`);
++    b.addEventListener('click', () => net.send({ t: 'setColor', color: hex }));
++    return b;
++  }));
++  menu.dirty = true;
++}
++
++/** Applique l'identité confirmée par le serveur (message `user` qui me concerne). */
++function applyIdentity(u) {
++  const colorChanged = u.color !== me.color;
++  me.name = u.name;
++  if (colorChanged) {
++    me.color = u.color;
++    controls.setIdentity(me.id, me.color);   // rayons, anneaux, halos de MES objets
++    document.documentElement.style.setProperty('--me', me.color);
++    $('swatch').style.background = me.color;
++  }
++  $('me-name').textContent = $('me-name2').textContent = me.name;
++}
++
+ /* --------------------------------------------------------------- réseau */
+ let token = store.get('xr-token');
+ if (!token) { token = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set('xr-token', token); }
+@@ -92,7 +165,7 @@ const REASONS = { busy: 'déjà sélectionné', 'not-owner': 'pas à vous', 'not
+ 
+ net
+   .on('welcome', (m) => {
+-    Object.assign(me, { id: m.id, name: m.name, color: m.color });
++    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [] });
+     users.clear();
+     users.users.clear();
+     controls.setIdentity(m.id, m.color);
+@@ -104,11 +177,23 @@ net
+     $('me-name').textContent = $('me-name2').textContent = m.name;
+     log('info', 'net', `Vous êtes ${m.name} (${m.color})`, { send: false, color: m.color });
+     if (me.mode !== 'desktop') net.send({ t: 'mode', mode: me.mode });
++    buildSwatches();
+     setStatus();
+   })
+-  .on('join', (m) => users.add(m.user))
+-  .on('user', (m) => users.update(m.user))
+-  .on('leave', (m) => users.remove(m.id))
++  .on('join', (m) => { users.add(m.user); buildSwatches(); })
++  .on('user', (m) => {
++    const u = m.user, prev = users.users.get(u.id);
++    if (u.id === me.id) { applyIdentity(u); buildSwatches(); return; }   // confirmation de MES réglages
++    users.update(u);                                                       // avatar : nom, pastille, couleurs
++    if (prev && prev.color !== u.color) { objects.refreshAll(); buildSwatches(); }   // halos de ses objets + couleurs libres
++  })
++  .on('colorRejected', (m) => {
++    log('warn', 'net', `Couleur refusée (${m.reason})`, { send: false });
++    if (renderer.xr.isPresenting) hud.toast('warn', m.reason === 'taken' ? 'couleur déjà prise' : `couleur refusée : ${m.reason}`);
++    controls.denied();
++    buildSwatches();
++  })
++  .on('leave', (m) => { users.remove(m.id); buildSwatches(); })
+   .on('poses', (m) => users.poses(m.u))
+   .on('sel', (m) => objects.setSelected(m.id, m.by))
+   .on('deny', (m) => {
+@@ -227,6 +312,7 @@ renderer.setAnimationLoop((time) => {
+     setStatus();
+   }
+   hud.update(time);
++  menu.update(time);
+   renderer.render(scene, camera);
+ });
+ 
+diff --git a/public/js/menu.js b/public/js/menu.js
+new file mode 100644
+index 0000000..7857ecb
+--- /dev/null
++++ b/public/js/menu.js
+@@ -0,0 +1,121 @@
++// EXERCICE 3 — Menu de réglages affiché sur une manette (vitesse, pseudo, couleur).
++//
++// En réalité virtuelle le HTML de la page n'est pas visible : on dessine donc l'interface dans un <canvas> 2D,
++// utilisé comme texture d'un rectangle 3D (comme XRHud), et on retrouve « quel bouton est visé » avec un
++// lancer de rayon : le point d'impact fournit des coordonnées de texture (uv, entre 0 et 1) qu'on convertit en pixels.
++import * as THREE from 'three';
++
++const W = 512, H = 640;
++
++export class XRMenu {
++  /**
++   * @param {object} api  fournit l'état et les actions (voir main.js) :
++   *   color(), name(), speed(), palette(), isTaken(hex), changeSpeed(delta), cycleName(dir), pickColor(hex)
++   */
++  constructor(api) {
++    this.api = api;
++    this.W = W; this.H = H;
++    this.canvas = document.createElement('canvas');
++    this.canvas.width = W; this.canvas.height = H;
++    this.g = this.canvas.getContext('2d');
++    this.tex = new THREE.CanvasTexture(this.canvas);
++    this.tex.colorSpace = THREE.SRGBColorSpace;
++    this.tex.anisotropy = 4;
++    this.mesh = new THREE.Mesh(
++      new THREE.PlaneGeometry(0.30, 0.30 * (H / W)),   // même rapport que le canvas : pas de déformation
++      new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false }),
++    );
++    this.mesh.position.set(0, 0.17, 0.02);   // au-dessus de la manette, incliné vers le visage
++    this.mesh.rotation.x = -0.85;
++    this.mesh.renderOrder = 998;
++    this.mesh.visible = false;
++    this.buttons = [];
++    this.hoverKey = null;
++    this.dirty = true;
++    this.lastDraw = 0;
++  }
++
++  /** Bouton situé sous les coordonnées de texture `uv` (origine en BAS à gauche, comme OpenGL), ou null. */
++  buttonAt(uv) {
++    if (!uv) return null;
++    const x = uv.x * W, y = (1 - uv.y) * H;   // le canvas, lui, a son origine en HAUT à gauche
++    return this.buttons.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) ?? null;
++  }
++
++  /** Les boutons sont recréés à chaque dessin : on identifie le survolé par sa position, pas par référence. */
++  setHover(btn) {
++    const key = btn ? `${btn.x},${btn.y}` : null;
++    if (key !== this.hoverKey) { this.hoverKey = key; this.dirty = true; }
++  }
++
++  update(now) {
++    if (!this.mesh.visible) return;
++    if (!this.dirty && now - this.lastDraw < 300) return;   // l'état (joueurs, couleurs prises) peut changer sans événement local
++    this.dirty = false; this.lastDraw = now;
++    this.draw();
++  }
++
++  draw() {
++    const g = this.g, a = this.api;
++    this.buttons = [];
++    g.clearRect(0, 0, W, H);
++    g.fillStyle = 'rgba(9,12,20,0.94)';
++    g.beginPath(); g.roundRect(0, 0, W, H, 28); g.fill();
++
++    // en-tête dans la couleur du joueur
++    g.fillStyle = a.color();
++    g.beginPath(); g.roundRect(0, 0, W, 84, [28, 28, 0, 0]); g.fill();
++    g.fillStyle = '#0a0c14';
++    g.textBaseline = 'middle'; g.textAlign = 'left';
++    g.font = '700 38px system-ui, sans-serif'; g.fillText('Réglages', 24, 32);
++    g.font = '500 24px system-ui, sans-serif'; g.fillText('Visez avec l’autre manette, gâchette pour valider', 24, 64, 470);
++
++    const btn = (x, y, w, h, label, action, opts = {}) => {
++      const b = { x, y, w, h, label, action, enabled: opts.enabled !== false, color: opts.color };
++      this.buttons.push(b);
++      const hover = this.hoverKey === `${x},${y}`;
++      if (b.color) {
++        g.fillStyle = b.enabled ? b.color : '#2a3046';
++        g.beginPath(); g.roundRect(x, y, w, h, 12); g.fill();
++        if (!b.enabled) { g.strokeStyle = '#555d78'; g.lineWidth = 3; g.beginPath(); g.moveTo(x + 14, y + h - 14); g.lineTo(x + w - 14, y + 14); g.stroke(); }
++        if (opts.current) { g.strokeStyle = '#ffffff'; g.lineWidth = 6; g.beginPath(); g.roundRect(x + 3, y + 3, w - 6, h - 6, 10); g.stroke(); }
++      } else {
++        g.fillStyle = hover && b.enabled ? '#33406a' : '#1b2238';
++        g.beginPath(); g.roundRect(x, y, w, h, 12); g.fill();
++        g.fillStyle = '#e8ecf6'; g.textAlign = 'center';
++        g.font = '700 38px system-ui, sans-serif'; g.fillText(label, x + w / 2, y + h / 2 + 2, w - 8);
++        g.textAlign = 'left';
++      }
++      if (hover && b.enabled) { g.strokeStyle = '#ffffff'; g.lineWidth = 3; g.beginPath(); g.roundRect(x - 2, y - 2, w + 4, h + 4, 14); g.stroke(); }
++      return b;
++    };
++    const label = (text, y) => { g.fillStyle = '#8b96ad'; g.textAlign = 'left'; g.font = '600 24px system-ui, sans-serif'; g.fillText(text.toUpperCase(), 24, y); };
++
++    // --- Vitesse
++    label('Vitesse de déplacement', 112);
++    btn(24, 128, 90, 64, '−', () => a.changeSpeed(-0.4));
++    g.fillStyle = '#e8ecf6'; g.textAlign = 'center'; g.font = '600 36px ui-monospace, monospace';
++    g.fillText(`${a.speed().toFixed(1)} m/s`, W / 2, 162); g.textAlign = 'left';
++    btn(W - 24 - 90, 128, 90, 64, '+', () => a.changeSpeed(+0.4));
++
++    // --- Pseudo
++    label('Pseudo', 228);
++    btn(24, 244, 90, 64, '‹', () => a.cycleName(-1));
++    g.fillStyle = '#e8ecf6'; g.textAlign = 'center'; g.font = '600 36px system-ui, sans-serif';
++    g.fillText(a.name(), W / 2, 278, 280); g.textAlign = 'left';
++    btn(W - 24 - 90, 244, 90, 64, '›', () => a.cycleName(+1));
++
++    // --- Couleur : 12 pastilles ; celles déjà prises par un autre joueur sont barrées et inactives
++    label('Couleur', 346);
++    const pal = a.palette(), cols = 4, cw = 116, ch = 60, gx = 24, gy = 362;
++    pal.forEach((hex, i) => {
++      const x = gx + (i % cols) * cw, y = gy + Math.floor(i / cols) * (ch + 12);
++      const taken = a.isTaken(hex);
++      btn(x, y, cw - 12, ch, hex, () => a.pickColor(hex), { color: hex, enabled: !taken, current: hex === a.color() });
++    });
++
++    g.fillStyle = '#6b7690'; g.font = '500 20px system-ui, sans-serif'; g.textAlign = 'left';
++    g.fillText('B (manette droite) : fermer', 24, H - 22);
++    this.tex.needsUpdate = true;
++  }
++}
+diff --git a/server/index.js b/server/index.js
+index e57b453..aa47ba2 100644
+--- a/server/index.js
++++ b/server/index.js
+@@ -6,7 +6,7 @@ import path from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { WebSocketServer } from 'ws';
+ import { ensureCert, lanAddresses } from './cert.js';
+-import { World } from './world.js';
++import { World, PALETTE } from './world.js';
+ 
+ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+ const PUBLIC = path.join(ROOT, 'public');
+@@ -119,6 +119,7 @@ function handleClientMessage(conn, msg) {
+       t: 'welcome', id: u.id, color: u.color, name: u.name,
+       users: [...world.users.values()].filter((x) => x.id !== u.id).map((x) => world.publicUser(x)),
+       objects: world.publicObjects(),
++      palette: PALETTE,   // le client affiche les couleurs proposées (la liste reste la propriété du serveur)
+       poseHz: POSE_HZ,
+     });
+     broadcast({ t: 'join', user: world.publicUser(u) }, u.id);
+@@ -187,6 +188,19 @@ function handleClientMessage(conn, msg) {
+       broadcast({ t: 'user', user: world.publicUser(user) });
+       break;
+     }
++    case 'setColor': {
++      const color = clean(msg.color, 7).toLowerCase();
++      const r = world.setColor(user.id, color);
++      if (r.ok) {
++        // `user` est diffusé à TOUS, y compris l'émetteur : c'est sa confirmation (pas d'optimisme côté client)
++        broadcast({ t: 'user', user: world.publicUser(user) });
++        slog('info', 'interaction', `${user.name} change de couleur (${color})`, user, { pub: true });
++      } else {
++        send(conn, { t: 'colorRejected', color, reason: r.reason });
++        slog('warn', 'net', `Couleur ${color} refusée (${r.reason})`, user, { to: user });
++      }
++      break;
++    }
+     case 'rename': {
+       const name = clean(msg.name, 20);
+       if (name && name !== user.name) {
+diff --git a/server/world.js b/server/world.js
+index ecff58a..6ea7174 100644
+--- a/server/world.js
++++ b/server/world.js
+@@ -91,6 +91,22 @@ export class World {
+     return released;
+   }
+ 
++  /** EXERCICE 3 — change la couleur d'un joueur. Le serveur est l'arbitre : deux demandes simultanées de la même
++   *  couleur sont traitées l'une après l'autre ; la seconde échoue (`taken`).
++   *  @returns {{ok:boolean, reason?:'unknown-user'|'invalid'|'same'|'taken', color?:string}} */
++  setColor(userId, color) {
++    const u = this.users.get(userId);
++    if (!u) return { ok: false, reason: 'unknown-user' };
++    if (!PALETTE.includes(color)) return { ok: false, reason: 'invalid' };      // jamais de couleur arbitraire venue du réseau
++    if (color === u.color) return { ok: false, reason: 'same' };
++    for (const other of this.users.values()) {
++      if (other.id !== userId && other.color === color) return { ok: false, reason: 'taken' };
++    }
++    u.color = color;
++    if (u.token) this.tokenColor.set(u.token, color);   // une reconnexion retrouvera ce choix
++    return { ok: true, color };
++  }
++
+   publicUser(u) {
+     return { id: u.id, name: u.name, color: u.color, device: u.device };
+   }
