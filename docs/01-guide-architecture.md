@@ -403,6 +403,8 @@ sequenceDiagram
 
 Tout est du JSON avec un champ `t` (type).
 
+> **Depuis l'ajout de l'interface d'administration**, le `welcome` contient les objets complets (forme, matériau, animation…), `serverTime` et `epoch` ; le `pong` contient `st` ; et de nouveaux messages diffusent les modifications de la scène : `objAdd`, `objUpdate`, `objRemove`, `objectsReset`. Voir [`04-administration.md`](04-administration.md) §7.
+
 ### Client → serveur
 | `t` | Contenu | Effet |
 |---|---|---|

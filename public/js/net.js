@@ -8,6 +8,9 @@ export class Net {
     this.connected = false;
     this.rtt = null;
     this.fps = null;
+    this.clockOffset = 0;    // ms : heure du SERVEUR − heure locale (animations synchronisées entre tous les clients)
+    this.clockRtt = Infinity;
+    this.epoch = 0;          // ms : démarrage du serveur. Les animations comptent à partir de là (nombres petits = précision GPU en float32)
     this.retry = 0;
     this.pending = [];       // logs en attente pendant une coupure
     this.hello = null;
@@ -45,6 +48,13 @@ export class Net {
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.t === 'pong') {
         this.rtt = Math.round(performance.now() - msg.ts);
+        // Synchronisation d'horloge (méthode de Cristian) : le serveur a lu son heure à mi-chemin de l'aller-retour.
+        // On garde l'échantillon au RTT le plus court (le moins perturbé), avec un lissage doux.
+        if (msg.st && this.rtt <= this.clockRtt * 1.5 + 5) {
+          const off = msg.st + this.rtt / 2 - Date.now();
+          this.clockOffset = this.clockRtt === Infinity ? off : this.clockOffset * 0.7 + off * 0.3;
+          this.clockRtt = Math.min(this.clockRtt * 1.1, this.rtt) || this.rtt;
+        }
         this.send({ t: 'stats', rtt: this.rtt, fps: this.fps });
         return;
       }
@@ -62,6 +72,18 @@ export class Net {
       this.scheduleRetry();
     };
   }
+
+  /** Heure du serveur (ms). */
+  serverNow() { return Date.now() + this.clockOffset; }
+
+  /** Première estimation, dès le `welcome` (avant le premier ping). */
+  syncFromWelcome(serverTime, epoch) {
+    if (Number.isFinite(epoch)) this.epoch = epoch;
+    if (Number.isFinite(serverTime) && this.clockRtt === Infinity) this.clockOffset = serverTime - Date.now();
+  }
+
+  /** Secondes écoulées depuis le démarrage du serveur : LE temps des animations (identique chez tous les clients). */
+  animTime() { return (this.serverNow() - this.epoch) / 1000; }
 
   scheduleRetry() {
     const delay = Math.min(5000, 500 * 2 ** this.retry++);

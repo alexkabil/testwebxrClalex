@@ -1,0 +1,206 @@
+// Administration de la scène : messages WebSocket (rôle « admin ») et API HTTP (import de modèles, export/import de scène).
+// Ce module ne connaît NI les sockets NI le serveur HTTP : index.js lui injecte ce dont il a besoin (`ctx`).
+import { validateGlsl } from '../public/js/shared.js';
+import { validateGlb, MAX_MODEL_BYTES } from './store.js';
+import { MAX_OBJECTS } from './world.js';
+
+const MAX_SCENE_BYTES = 60 * 1024 * 1024;
+
+/** Lit le corps d'une requête avec une limite stricte (la connexion est coupée au-delà). */
+export function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > limit) { reject(Object.assign(new Error('corps trop gros'), { status: 413 })); req.destroy(); return; }
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(Object.assign(new Error('corps trop gros'), { status: 413 })); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+/**
+ * @param {{
+ *   world: import('./world.js').World, store: import('./store.js').Store,
+ *   slog: Function, send: Function,
+ *   toPlayers: (msg:object)=>void,   // diffuse aux joueurs ET aux administrateurs
+ *   toAdmins: (msg:object)=>void,
+ * }} ctx
+ */
+export function createAdmin(ctx) {
+  const { world, store, slog, send, toPlayers, toAdmins } = ctx;
+
+  const err = (conn, msg) => { if (conn) send(conn, { t: 'admin:error', msg }); slog('warn', 'admin', msg); };
+  const changed = () => store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
+  const modelsMsg = () => ({ t: 'admin:models', models: store.listModels() });
+  const modelInUse = (id) => [...world.objects.values()].some((o) => o.model === id);
+
+  /** Messages envoyés à un administrateur qui vient de se connecter. */
+  function initMessages() {
+    return [
+      { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved },
+      modelsMsg(),
+    ];
+  }
+
+  function handleMessage(conn, msg) {
+    switch (msg.t) {
+      case 'a:add': {
+        if (msg.obj?.kind === 'model' && !store.models.has(msg.obj.model)) return err(conn, 'ajout refusé : modèle inconnu');
+        const r = world.addObject(msg.obj);
+        if (!r.ok) return err(conn, `ajout refusé (${r.reason})`);
+        toPlayers({ t: 'objAdd', obj: r.obj });
+        slog('info', 'admin', `Ajout de ${r.obj.label} (${r.obj.kind === 'model' ? `modèle ${r.obj.model}` : r.obj.shape})`);
+        changed();
+        break;
+      }
+      case 'a:set': {
+        if (typeof msg.id !== 'string' || !world.objects.has(msg.id)) return err(conn, 'objet inconnu');
+        const patch = msg.patch && typeof msg.patch === 'object' ? msg.patch : {};
+        if (patch.kind === 'model' || patch.model) {
+          if (!store.models.has(patch.model ?? world.objects.get(msg.id).model)) return err(conn, 'modification refusée : modèle inconnu');
+        }
+        // le serveur re-valide le GLSL : on avertit l'admin si son code a été écarté
+        const code = patch.material?.shader?.code;
+        const glsl = code === undefined ? { ok: true } : validateGlsl(code);
+        const r = world.updateObject(msg.id, patch);
+        if (!r.ok) return err(conn, `modification refusée (${r.reason})`);
+        toPlayers({ t: 'objUpdate', obj: r.obj });
+        if (!glsl.ok) err(conn, `GLSL refusé : ${glsl.error}`);
+        // un glisser à la souris envoie 20 messages/s : on ne journalise que les vrais changements
+        const keys = Object.keys(patch).filter((k) => k !== 'p' && k !== 'r');
+        if (keys.length) slog('info', 'admin', `${r.obj.label} : ${keys.join(', ')} modifié`);
+        changed();
+        break;
+      }
+      case 'a:remove': {
+        const r = world.removeObject(msg.id);
+        if (!r.ok) return err(conn, `suppression refusée (${r.reason})`);
+        toPlayers({ t: 'objRemove', id: msg.id });
+        slog('info', 'admin', `Suppression de ${r.label}`);
+        changed();
+        break;
+      }
+      case 'a:duplicate': {
+        const o = world.objects.get(msg.id);
+        if (!o) return err(conn, 'objet inconnu');
+        const { id, sel, ...copy } = JSON.parse(JSON.stringify(o));
+        copy.p = [copy.p[0] + 0.5, copy.p[1], copy.p[2] + 0.5];
+        copy.label = `${o.label} (copie)`.slice(0, 40);
+        const r = world.addObject(copy);
+        if (!r.ok) return err(conn, `duplication refusée (${r.reason})`);
+        toPlayers({ t: 'objAdd', obj: r.obj });
+        slog('info', 'admin', `Duplication de ${o.label}`);
+        changed();
+        break;
+      }
+      case 'a:reset': {
+        world.resetObjects();
+        toPlayers({ t: 'objectsReset', objects: world.publicObjects() });
+        slog('info', 'admin', 'Scène réinitialisée (24 objets d’origine)');
+        changed();
+        break;
+      }
+      case 'a:modelDelete': {
+        if (!store.models.has(msg.id)) return err(conn, 'modèle inconnu');
+        if (modelInUse(msg.id)) return err(conn, 'ce modèle est utilisé par des objets : supprimez-les d’abord');
+        store.deleteModel(msg.id);
+        toAdmins(modelsMsg());
+        slog('info', 'admin', `Modèle ${msg.id} supprimé`);
+        break;
+      }
+      default:
+        err(conn, `message admin inconnu : ${String(msg.t).slice(0, 24)}`);
+    }
+  }
+
+  /* ------------------------------------------------------------- HTTP */
+  const json = (res, status, obj) => {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(obj));
+  };
+
+  /** @returns {Promise<boolean>} true si la requête a été traitée */
+  async function handleHttp(req, res, url) {
+    const p = url.pathname;
+    try {
+      if (p === '/api/admin/models' && req.method === 'POST') {
+        const buf = await readBody(req, MAX_MODEL_BYTES);
+        const name = decodeURIComponent(String(req.headers['x-filename'] || 'modele.glb'));
+        const r = store.addModel(buf, name);
+        if (!r.ok) { slog('warn', 'admin', `Import refusé : ${r.error}`); return json(res, 400, r), true; }
+        toAdmins(modelsMsg());
+        slog('info', 'admin', `Modèle importé : ${r.model.name} (${(r.model.bytes / 1024).toFixed(0)} Ko) → ${r.model.id}`);
+        return json(res, 200, r), true;
+      }
+      if (p === '/api/admin/models' && req.method === 'GET') return json(res, 200, { models: store.listModels() }), true;
+
+      if (p === '/api/admin/scene' && req.method === 'GET') {
+        const objects = world.toJSON().objects;
+        const used = new Set(objects.map((o) => o.model).filter(Boolean));
+        const models = [...used].map((id) => {
+          const meta = store.models.get(id), data = store.readModel(id);
+          return meta && data ? { id, name: meta.name, data: data.toString('base64') } : null;
+        }).filter(Boolean);
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'content-disposition': 'attachment; filename="scene-xr.json"',
+          'cache-control': 'no-store',
+        });
+        res.end(JSON.stringify({ format: 'xr-multi-scene', version: 1, objects, models }));
+        return true;
+      }
+
+      if (p === '/api/admin/scene' && req.method === 'POST') {
+        const mode = url.searchParams.get('mode') === 'merge' ? 'merge' : 'replace';
+        const body = await readBody(req, MAX_SCENE_BYTES);
+        let data;
+        try { data = JSON.parse(body.toString('utf8')); } catch { return json(res, 400, { ok: false, error: 'JSON illisible' }), true; }
+        if (data?.format !== 'xr-multi-scene' || !Array.isArray(data.objects)) return json(res, 400, { ok: false, error: 'ce n’est pas un fichier de scène XR Multi' }), true;
+        if (data.objects.length > MAX_OBJECTS) return json(res, 400, { ok: false, error: `trop d’objets (max ${MAX_OBJECTS})` }), true;
+
+        // 1) les modèles embarqués, vérifiés un à un, sous de NOUVEAUX identifiants
+        const remap = new Map();
+        for (const m of Array.isArray(data.models) ? data.models : []) {
+          if (typeof m?.data !== 'string') continue;
+          const r = store.addModel(Buffer.from(m.data, 'base64'), m.name);
+          if (!r.ok) return json(res, 400, { ok: false, error: `modèle « ${String(m.name).slice(0, 40)} » refusé : ${r.error}` }), true;
+          remap.set(m.id, r.model.id);
+        }
+        // 2) les objets (assainis champ par champ par World)
+        const list = data.objects.map((o) => ({ ...o, model: o?.kind === 'model' ? (remap.get(o.model) ?? (store.models.has(o.model) ? o.model : null)) : null }));
+        if (mode === 'replace') {
+          world.replaceObjects(list);
+        } else {
+          for (const o of list) { if (!world.addObject(o).ok) break; }
+        }
+        toPlayers({ t: 'objectsReset', objects: world.publicObjects() });
+        toAdmins(modelsMsg());
+        slog('info', 'admin', `Scène importée (${mode}) : ${world.objects.size} objets`);
+        changed();
+        return json(res, 200, { ok: true, objects: world.objects.size, mode }), true;
+      }
+
+      const del = /^\/api\/admin\/models\/(m-[a-f0-9]{8})$/.exec(p);
+      if (del && req.method === 'DELETE') {
+        if (!store.models.has(del[1])) return json(res, 404, { ok: false, error: 'modèle inconnu' }), true;
+        if (modelInUse(del[1])) return json(res, 409, { ok: false, error: 'modèle utilisé par des objets' }), true;
+        store.deleteModel(del[1]);
+        toAdmins(modelsMsg());
+        return json(res, 200, { ok: true }), true;
+      }
+    } catch (e) {
+      const status = e.status || 500;
+      slog(status === 500 ? 'error' : 'warn', 'admin', `API ${p} : ${e.message}`);
+      if (!res.headersSent) json(res, status, { ok: false, error: e.message });
+      return true;
+    }
+    return false;
+  }
+
+  return { handleMessage, handleHttp, initMessages, validateGlb };
+}

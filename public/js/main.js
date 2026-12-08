@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { installErrorHooks, log, onLog, entries } from './logger.js';
 import { Net } from './net.js';
-import { buildEnvironment, SceneObjects } from './scene.js';
+import { buildEnvironment, applyEnvironmentMap, SceneObjects } from './scene.js';
 import { RemoteUsers } from './avatars.js';
 import { Controls } from './controls.js';
 import { XRHud } from './hud.js';
@@ -34,9 +34,11 @@ rig.add(camera);
 scene.add(rig);
 
 const env = buildEnvironment(scene);
+applyEnvironmentMap(renderer, scene);   // reflets pour les matériaux métalliques / vernis
 const objects = new SceneObjects(scene);
 const users = new RemoteUsers(scene);
 const net = new Net();
+objects.clock = () => net.animTime();   // animations pilotées par l'horloge du serveur (voir net.js)
 const controls = new Controls({ renderer, scene, camera, rig, objects, net, canvas: renderer.domElement });
 const hud = new XRHud(camera);
 controls.userColor = (uid) => users.users.get(uid)?.color;
@@ -97,6 +99,7 @@ net
     users.users.clear();
     controls.setIdentity(m.id, m.color);
     for (const u of m.users) users.add(u);
+    net.syncFromWelcome(m.serverTime, m.epoch);
     objects.load(m.objects);
     controls.spawn(parseInt(m.id.slice(1), 10) || 1);
     document.documentElement.style.setProperty('--me', m.color);
@@ -111,6 +114,11 @@ net
   .on('leave', (m) => users.remove(m.id))
   .on('poses', (m) => users.poses(m.u))
   .on('sel', (m) => objects.setSelected(m.id, m.by))
+  // scène modifiée par l'administrateur : le serveur envoie toujours l'objet COMPLET (aucun calcul de différence côté client)
+  .on('objAdd', (m) => objects.add(m.obj))
+  .on('objUpdate', (m) => objects.apply(m.obj))
+  .on('objRemove', (m) => objects.remove(m.id))
+  .on('objectsReset', (m) => objects.load(m.objects))
   .on('deny', (m) => {
     controls.denied();
     const owner = m.owner && users.users.get(m.owner)?.name;
@@ -201,7 +209,7 @@ renderer.setAnimationLoop((time) => {
   if (time - fpsT >= 1000) { fps = (frames * 1000) / (time - fpsT); frames = 0; fpsT = time; net.fps = Math.round(fps); }
 
   controls.update(dt);
-  objects.update(time / 1000);
+  objects.update(dt);
   users.tick(dt);
 
   // envoi de la pose à ~15 Hz (renvoyée au moins 1×/s même immobile)

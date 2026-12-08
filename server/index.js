@@ -1,12 +1,15 @@
-// Serveur local XR : fichiers statiques (HTTP + HTTPS), WebSocket temps réel, monitoring.
+// Serveur local XR : fichiers statiques (HTTP + HTTPS), WebSocket temps réel, monitoring, administration de la scène.
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { ensureCert, lanAddresses } from './cert.js';
 import { World } from './world.js';
+import { Store } from './store.js';
+import { createAdmin } from './admin.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -15,17 +18,25 @@ const THREE_DIR = path.join(ROOT, 'node_modules', 'three');
 const HTTPS_PORT = Number(process.env.HTTPS_PORT || 8443);
 const HTTP_PORT = Number(process.env.HTTP_PORT || 8080);
 const ALLOW_REMOTE_MONITOR = process.env.ALLOW_REMOTE_MONITOR === '1';
+// Administration : réservée à la machine serveur. Pour l'ouvrir au réseau, il faut les DEUX variables (jeton obligatoire).
+const ALLOW_REMOTE_ADMIN = process.env.ALLOW_REMOTE_ADMIN === '1';
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const POSE_HZ = 15;
 const MAX_LOGS = 1500;
 
 const world = new World();
+const store = new Store(DATA_DIR);
+const savedWorld = store.loadWorld();
+if (savedWorld) world.loadJSON(savedWorld);   // la scène éditée survit au redémarrage
 const startedAt = Date.now();
 
 /* ------------------------------------------------------------------ logs */
 const logs = [];
 const stats = { in: 0, out: 0, inPerSec: 0, outPerSec: 0, errors: 0, warns: 0, droppedLogs: 0, totalIn: 0, totalOut: 0 };
 let logSeq = 0;
-const monitors = new Set();
+const monitors = new Set();   // moniteurs ET administrateurs (lecture de l'état)
+const admins = new Set();     // administrateurs seulement (peuvent modifier la scène)
 
 const COLORS = { debug: '\x1b[90m', info: '\x1b[36m', warn: '\x1b[33m', error: '\x1b[31m' };
 
@@ -69,6 +80,16 @@ function send(conn, obj) {
   conn.msgOut++;
 }
 
+function toAdmins(msg) {
+  const s = JSON.stringify(msg);
+  for (const a of admins) send(a, s);
+}
+/** Changement de la scène : tous les joueurs ET tous les administrateurs. */
+function toPlayers(msg) {
+  broadcast(msg);
+  toAdmins(msg);
+}
+
 function broadcast(obj, exceptId) {
   const s = JSON.stringify(obj);
   for (const u of world.users.values()) if (u.id !== exceptId) send(u.conn, s);
@@ -94,7 +115,7 @@ function snapshot() {
       droppedLogs: stats.droppedLogs, totalIn: stats.totalIn, totalOut: stats.totalOut,
     },
     users,
-    objects: world.publicObjects(),
+    objects: world.liteObjects(),
   };
 }
 
@@ -119,6 +140,8 @@ function handleClientMessage(conn, msg) {
       t: 'welcome', id: u.id, color: u.color, name: u.name,
       users: [...world.users.values()].filter((x) => x.id !== u.id).map((x) => world.publicUser(x)),
       objects: world.publicObjects(),
+      serverTime: Date.now(),   // pour synchroniser les animations entre tous les clients
+      epoch: startedAt,
       poseHz: POSE_HZ,
     });
     broadcast({ t: 'join', user: world.publicUser(u) }, u.id);
@@ -173,7 +196,7 @@ function handleClientMessage(conn, msg) {
       break;
     }
     case 'ping':
-      send(conn, { t: 'pong', ts: msg.ts });
+      send(conn, { t: 'pong', ts: msg.ts, st: Date.now() });
       break;
     case 'stats':
       if (Number.isFinite(msg.rtt)) user.rtt = Math.round(msg.rtt);
@@ -202,7 +225,7 @@ function handleClientMessage(conn, msg) {
 }
 
 function handleClose(conn) {
-  if (conn.isMonitor) { monitors.delete(conn); return; }
+  if (conn.isMonitor) { monitors.delete(conn); admins.delete(conn); return; }
   const user = conn.user;
   if (!user) return;
   const released = world.removeUser(user.id);
@@ -218,6 +241,29 @@ const MIME = {
   '.png': 'image/png', '.ico': 'image/x-icon', '.map': 'application/json',
 };
 const MONITOR_PATHS = new Set(['/monitor', '/monitor.html', '/js/monitor.js', '/api/state']);
+const ADMIN_PATHS = new Set(['/admin', '/admin.html', '/js/admin.js']);
+
+function adminAllowed(req, url) {
+  if (isLoopback(req.socket.remoteAddress)) return true;
+  if (!ALLOW_REMOTE_ADMIN || !ADMIN_TOKEN) return false;
+  const given = Buffer.from(String(req.headers['x-admin-token'] || url.searchParams.get('token') || ''));
+  const want = Buffer.from(ADMIN_TOKEN);
+  return given.length === want.length && timingSafeEqual(given, want);
+}
+
+/** Un navigateur envoie toujours « Origin » : on exige qu'il désigne CE serveur (sinon n'importe quel site web visité par
+ *  l'administrateur pourrait ouvrir une WebSocket vers localhost). Un client sans « Origin » (script, test) est accepté. */
+function originOk(req) {
+  const o = req.headers.origin;
+  if (!o) return true;
+  try { return new URL(o).host === req.headers.host; } catch { return false; }
+}
+
+const admin = createAdmin({
+  world, store, slog, send,
+  toPlayers: (m) => toPlayers(m),
+  toAdmins: (m) => toAdmins(m),
+});
 
 function serveFile(res, file) {
   fs.stat(file, (err, st) => {
@@ -239,6 +285,27 @@ function requestHandler(req, res) {
   if (MONITOR_PATHS.has(p) && !ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) {
     res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
     return res.end("Monitoring réservé à la machine serveur (ALLOW_REMOTE_MONITOR=1 pour l'ouvrir au réseau).");
+  }
+  const isAdminRoute = ADMIN_PATHS.has(p) || p.startsWith('/api/admin/');
+  if (isAdminRoute) {
+    if (!adminAllowed(req, url) || !originOk(req)) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end('Administration réservée à la machine serveur (voir ALLOW_REMOTE_ADMIN et ADMIN_TOKEN dans le README).');
+    }
+    if (p.startsWith('/api/admin/')) {
+      // un en-tête personnalisé impose une requête « préalable » (CORS) aux autres sites : protection contre les requêtes forgées
+      if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'xr-admin') { res.writeHead(400); return res.end('en-tête X-Requested-With: xr-admin manquant'); }
+      admin.handleHttp(req, res, url).then((done) => { if (!done) { res.writeHead(404); res.end('404'); } });
+      return;
+    }
+    if (p === '/admin') p = '/admin.html';
+  }
+  const model = /^\/models\/(m-[a-f0-9]{8})\.glb$/.exec(p);
+  if (model) {
+    const buf = store.readModel(model[1]);
+    if (!buf) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('404'); }
+    res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': buf.length, 'cache-control': 'public, max-age=86400, immutable' });
+    return res.end(buf);
   }
   if (p === '/api/state') {
     res.writeHead(200, { 'content-type': MIME['.json'], 'cache-control': 'no-store' });
@@ -268,14 +335,16 @@ const connByWs = new Map();
 function onUpgrade(req, socket, head) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname !== '/ws') return socket.destroy();
-  const isMonitor = url.searchParams.get('role') === 'monitor';
-  if (isMonitor && !ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) {
-    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-    return socket.destroy();
-  }
+  const role = url.searchParams.get('role');
+  const isAdmin = role === 'admin';
+  const isMonitor = role === 'monitor' || isAdmin;
+  const refuse = () => { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); };
+  if (isMonitor && !originOk(req)) return refuse();   // anti « WebSocket inter-sites »
+  if (isAdmin && !adminAllowed(req, url)) return refuse();
+  if (role === 'monitor' && !ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) return refuse();
   wss.handleUpgrade(req, socket, head, (ws) => {
     const conn = {
-      ws, isMonitor, user: null, alive: true, msgIn: 0, msgOut: 0,
+      ws, isMonitor, isAdmin, user: null, alive: true, msgIn: 0, msgOut: 0,
       ip: (req.socket.remoteAddress || '').replace(/^::ffff:/, ''),
     };
     connByWs.set(ws, conn);
@@ -284,7 +353,13 @@ function onUpgrade(req, socket, head) {
       stats.in++; stats.totalIn++; conn.msgIn++;
       let msg;
       try { msg = JSON.parse(data.toString()); } catch { return; }
-      if (!msg || typeof msg.t !== 'string' || isMonitor) return;
+      if (!msg || typeof msg.t !== 'string') return;
+      if (isAdmin) {
+        try { admin.handleMessage(conn, msg); }
+        catch (err) { slog('error', 'admin', `Erreur "${msg.t}": ${err.stack || err}`); }
+        return;
+      }
+      if (isMonitor) return;
       try { handleClientMessage(conn, msg); }
       catch (err) { slog('error', 'server', `Erreur traitement "${msg.t}": ${err.stack || err}`, conn.user); }
     });
@@ -295,6 +370,10 @@ function onUpgrade(req, socket, head) {
       monitors.add(conn);
       send(conn, { t: 'logs', list: logs.slice(-500) });
       send(conn, snapshot());
+      if (isAdmin) {
+        admins.add(conn);
+        for (const m of admin.initMessages()) send(conn, m);
+      }
     }
   });
 }
@@ -347,6 +426,7 @@ httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
   if (!lan.length) console.log('    (aucune interface réseau détectée)');
   for (const l of lan) console.log(`    ${g}https://${l.address}:${HTTPS_PORT}${r}   (${l.name})`);
   console.log(`\n  Monitoring (machine serveur) : ${g}http://localhost:${HTTP_PORT}/monitor${r}`);
+  console.log(`  Administration de la scène   : ${g}http://localhost:${HTTP_PORT}/admin${r}   (données : ${DATA_DIR})`);
   console.log(`  Client local de test         : ${g}http://localhost:${HTTP_PORT}/${r}\n`);
   slog('info', 'server', `Démarré — HTTPS :${HTTPS_PORT}, HTTP :${HTTP_PORT}, ${world.objects.size} objets`);
 });

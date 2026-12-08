@@ -56,6 +56,30 @@ est refusée (vibration + message dans le journal). Les sélections d'un joueur 
   téléportations, état XR, erreurs). Les erreurs et avertissements apparaissent aussi en bandeau devant
   les yeux. Les erreurs JS (`error`, promesses rejetées, `console.error/warn`) sont **remontées au serveur**.
 
+## Administration de la scène
+
+`http://localhost:8080/admin` (sur la machine serveur) : interface 2D pour **ajouter, importer, déplacer et supprimer des objets**,
+changer leurs **matériaux et shaders**, et leur donner des **animations**. Tout est appliqué en direct chez les joueurs.
+
+- **Plan de dessus** : glisser un objet pour le déplacer (aimantation 0,25 m), molette = zoom, double-clic = ajouter, flèches = ajuster, Suppr, Ctrl+D.
+- **Inspecteur** (aperçu 3D en direct) : *Objet* (nom, forme, position, rotation, échelle, catégorie), *Matériau* (standard, physique, Phong, toon,
+  sans éclairage, normales, **shaders** : dégradé, fresnel, rayures, plasma, hologramme, **GLSL personnalisé**), *Animation* (rotation, flottement,
+  orbite, battement, clips d'un modèle ; catégorie **Statique / Animé**).
+- **Import de modèles** : bouton « Importer .glb » ou glisser-déposer un `.glb` sur le plan ; bibliothèque de modèles ; export / import de scène complète (JSON).
+- **Sauvegarde automatique** dans `data/` : la scène (et les modèles) survivent au redémarrage ; « Réinitialiser » revient aux 24 objets d'origine.
+
+Réservée à la machine serveur par défaut. Pour l'ouvrir au réseau (non recommandé) : `ALLOW_REMOTE_ADMIN=1 ADMIN_TOKEN=un-secret-long npm start`,
+puis `https://<IP>:8443/admin?token=un-secret-long`. Détails, protocole et sécurité : [`docs/04-administration.md`](docs/04-administration.md).
+
+## Tests
+
+```powershell
+npm test
+```
+
+Lance un serveur éphémère (ports et dossier de données propres) et vérifie l'administration de bout en bout : protocole, assainissement,
+shaders, import de `.glb`, export/import, persistance au redémarrage, accès et sécurité, calcul des animations.
+
 ## Architecture
 
 ```
@@ -63,12 +87,17 @@ server/
   index.js   HTTP (8080, local) + HTTPS (8443) + WebSocket /ws, monitoring, journal serveur
   world.js   objets, utilisateurs, palette de couleurs, règles de sélection (autorité serveur)
   cert.js    certificat auto-signé avec les IP locales en SAN
+  admin.js   messages d'administration, import de modèles, export/import de scène
+  store.js   persistance (data/world.json) et bibliothèque de modèles (data/models/)
 public/
   index.html, js/main.js       rendu three.js, sessions WebXR VR/AR, boucle
   js/controls.js               locomotion + interaction (XR et clavier/souris)
   js/avatars.js, scene.js      avatars distants, décor et objets
   js/hud.js, logger.js, net.js panneau XR, journal/erreurs, WebSocket (reconnexion auto)
   monitor.html, js/monitor.js  interface de monitoring
+  admin.html, js/admin.js      interface d'administration 2D (plan, inspecteur, aperçu 3D)
+  js/shared.js                 schéma des objets + validation (partagé serveur / navigateur)
+  js/materials.js, animation.js matériaux & shaders, calcul des animations
 ```
 
 Protocole JSON (WebSocket `/ws`) : client → `hello`, `pose` (15 Hz), `select`, `deselect`, `log`, `mode`,
@@ -83,7 +112,7 @@ OpenXR native (APK) n'est pas incluse.
 
 ## Réglages
 
-`HTTPS_PORT` (8443), `HTTP_PORT` (8080), `ALLOW_REMOTE_MONITOR=1`. Objets et palette : `server/world.js`.
+`HTTPS_PORT` (8443), `HTTP_PORT` (8080), `ALLOW_REMOTE_MONITOR=1`, `DATA_DIR` (données de la scène, défaut `./data`), `ALLOW_REMOTE_ADMIN=1` + `ADMIN_TOKEN`. Objets et palette : `server/world.js`.
 
 ## Dépannage
 
