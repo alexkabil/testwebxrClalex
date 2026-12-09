@@ -32,7 +32,7 @@ export function readBody(req, limit) {
  * }} ctx
  */
 export function createAdmin(ctx) {
-  const { world, store, slog, send, toPlayers, toAdmins } = ctx;
+  const { world, store, slog, send, toPlayers, toAdmins, onScene = () => {} } = ctx;
 
   const err = (conn, msg) => { if (conn) send(conn, { t: 'admin:error', msg }); slog('warn', 'admin', msg); };
   const changed = () => store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
@@ -42,7 +42,7 @@ export function createAdmin(ctx) {
   /** Messages envoyés à un administrateur qui vient de se connecter. */
   function initMessages() {
     return [
-      { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved },
+      { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved, settings: world.settings },
       modelsMsg(),
     ];
   }
@@ -54,6 +54,7 @@ export function createAdmin(ctx) {
         const r = world.addObject(msg.obj);
         if (!r.ok) return err(conn, `ajout refusé (${r.reason})`);
         toPlayers({ t: 'objAdd', obj: r.obj });
+        onScene({ op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p });
         slog('info', 'admin', `Ajout de ${r.obj.label} (${r.obj.kind === 'model' ? `modèle ${r.obj.model}` : r.obj.shape})`);
         changed();
         break;
@@ -70,10 +71,31 @@ export function createAdmin(ctx) {
         const r = world.updateObject(msg.id, patch);
         if (!r.ok) return err(conn, `modification refusée (${r.reason})`);
         toPlayers({ t: 'objUpdate', obj: r.obj });
+        onScene({ op: 'update', id: r.obj.id, label: r.obj.label, p: r.obj.p, selectable: r.obj.selectable });
         if (!glsl.ok) err(conn, `GLSL refusé : ${glsl.error}`);
         // un glisser à la souris envoie 20 messages/s : on ne journalise que les vrais changements
         const keys = Object.keys(patch).filter((k) => k !== 'p' && k !== 'r');
+        if (r.released) slog('info', 'admin', `${r.obj.label} n’est plus sélectionnable : libéré`);
         if (keys.length) slog('info', 'admin', `${r.obj.label} : ${keys.join(', ')} modifié`);
+        changed();
+        break;
+      }
+      case 'a:settings': {
+        const settings = world.setSettings(msg.settings);
+        toPlayers({ t: 'settings', settings });
+        onScene({ op: 'settings', floorRadius: settings.floorRadius, selectionMode: settings.selectionMode, colorMix: settings.colorMix });
+        slog('info', 'admin', `Réglages de la scène : zone ${settings.floorRadius} m, sélection « ${settings.selectionMode} », mélange « ${settings.colorMix} »`);
+        changed();
+        break;
+      }
+      case 'a:grant': {
+        // droit « éditeur » (pupitre 3D) donné ou retiré à un joueur connecté ; mémorisé par l'empreinte de son jeton
+        const u = world.users.get(msg.uid);
+        if (!u) return err(conn, 'joueur inconnu');
+        const r = world.setEditor(msg.uid, !!msg.canEdit);
+        if (!r.ok) return err(conn, 'droit impossible (limite de 50 éditeurs ?)');
+        send(u.conn, { t: 'perm', canEdit: world.isEditor(u) });
+        slog('info', 'admin', `${u.name} ${world.isEditor(u) ? 'devient' : 'n’est plus'} éditeur`);
         changed();
         break;
       }
@@ -81,6 +103,7 @@ export function createAdmin(ctx) {
         const r = world.removeObject(msg.id);
         if (!r.ok) return err(conn, `suppression refusée (${r.reason})`);
         toPlayers({ t: 'objRemove', id: msg.id });
+        onScene({ op: 'remove', id: msg.id });
         slog('info', 'admin', `Suppression de ${r.label}`);
         changed();
         break;
@@ -94,6 +117,7 @@ export function createAdmin(ctx) {
         const r = world.addObject(copy);
         if (!r.ok) return err(conn, `duplication refusée (${r.reason})`);
         toPlayers({ t: 'objAdd', obj: r.obj });
+        onScene({ op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p });
         slog('info', 'admin', `Duplication de ${o.label}`);
         changed();
         break;
@@ -101,6 +125,7 @@ export function createAdmin(ctx) {
       case 'a:reset': {
         world.resetObjects();
         toPlayers({ t: 'objectsReset', objects: world.publicObjects() });
+        onScene({ op: 'reset' });
         slog('info', 'admin', 'Scène réinitialisée (24 objets d’origine)');
         changed();
         break;
@@ -151,7 +176,7 @@ export function createAdmin(ctx) {
           'content-disposition': 'attachment; filename="scene-xr.json"',
           'cache-control': 'no-store',
         });
-        res.end(JSON.stringify({ format: 'xr-multi-scene', version: 1, objects, models }));
+        res.end(JSON.stringify({ format: 'xr-multi-scene', version: 1, settings: world.settings, objects, models }));
         return true;
       }
 
@@ -174,6 +199,7 @@ export function createAdmin(ctx) {
         // 2) les objets (assainis champ par champ par World)
         const list = data.objects.map((o) => ({ ...o, model: o?.kind === 'model' ? (remap.get(o.model) ?? (store.models.has(o.model) ? o.model : null)) : null }));
         if (mode === 'replace') {
+          if (data.settings) { world.setSettings(data.settings); toPlayers({ t: 'settings', settings: world.settings }); }
           world.replaceObjects(list);
         } else {
           for (const o of list) { if (!world.addObject(o).ok) break; }

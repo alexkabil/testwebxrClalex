@@ -42,10 +42,27 @@ class Avatar {
     this.label = labelSprite(user.name, user.color);
     this.group.add(this.label);
 
+    // Volume invisible donné au lancer de rayon des AUTRES joueurs : on peut pointer un joueur, et il arrête le rayon (on ne vise pas à
+    // travers lui). Cylindre du sol à la tête, mis à jour dans update(). Marqué `userData.uid`.
+    this.pick = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1, 10), new THREE.MeshBasicMaterial({ visible: false }));
+    this.pick.visible = false;
+    this.pick.userData.uid = user.id;
+    this.group.add(this.pick);
+
     this.handMat = mat;
     this.rayMat = new THREE.LineBasicMaterial({ color: this.color });
     this.hands = [];
+    this.tipMats = [];   // matériaux des points d'impact (un par main) : à recolorer aussi
     this.nameCache = user.name;
+  }
+
+  /** Recolore l'avatar à chaud : tête/mains (matériau partagé), rayon, points d'impact. */
+  setColor(hex) {
+    this.color.set(hex);
+    this.handMat.color.set(hex);
+    this.handMat.emissive.set(hex);
+    this.rayMat.color.set(hex);
+    for (const m of this.tipMats) m.color.set(hex);
   }
 
   ensureHand(i) {
@@ -57,7 +74,9 @@ class Avatar {
     const rayGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
     const ray = new THREE.Line(rayGeo, this.rayMat);
     g.add(ray);
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), new THREE.MeshBasicMaterial({ color: this.color }));
+    const tipMat = new THREE.MeshBasicMaterial({ color: this.color });
+    this.tipMats.push(tipMat);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), tipMat);
     g.add(tip);
     this.group.parent?.add(g); // ajoutés à la scène (poses en repère monde)
     const h = { g, ray, tip, target: { p: new THREE.Vector3(), q: new THREE.Quaternion(), d: 1 }, init: false };
@@ -93,6 +112,10 @@ class Avatar {
     this.head.position.lerp(this.headTarget.p, k);
     this.head.quaternion.slerp(this.headTarget.q, k);
     this.label.position.set(this.head.position.x, this.head.position.y + 0.3, this.head.position.z);
+    const top = this.head.position.y + 0.15;
+    this.pick.position.set(this.head.position.x, top / 2, this.head.position.z);
+    this.pick.scale.y = Math.max(0.3, top);
+    this.pick.updateMatrixWorld(true);
     for (const h of this.hands) {
       if (!h || !h.g.visible) continue;
       h.g.position.lerp(h.target.p, k);
@@ -134,7 +157,10 @@ export class RemoteUsers {
     const prev = this.users.get(user.id);
     this.users.set(user.id, user);
     const a = this.avatars.get(user.id);
-    if (a && prev && prev.name !== user.name) {
+    if (!a || !prev) return;
+    const colorChanged = prev.color !== user.color;
+    if (colorChanged) a.setColor(user.color);
+    if (prev.name !== user.name || colorChanged) {   // l'étiquette contient le nom ET la pastille de couleur
       a.group.remove(a.label);
       a.label.material.map.dispose(); a.label.material.dispose();
       a.label = labelSprite(user.name, user.color);
@@ -157,6 +183,13 @@ export class RemoteUsers {
   tick(dt) {
     const k = 1 - Math.exp(-dt * 16);
     for (const a of this.avatars.values()) a.update(k);
+  }
+
+  /** Volumes visables des autres joueurs (seulement ceux dont on connaît la position : pas de fantôme à l'origine). */
+  pickMeshes() {
+    const out = [];
+    for (const a of this.avatars.values()) if (a.hasPose) out.push(a.pick);
+    return out;
   }
 
   get count() { return this.avatars.size; }

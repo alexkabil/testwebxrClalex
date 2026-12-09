@@ -30,6 +30,13 @@
   button.primary { background: var(--me); color: #0a0c14; border-color: transparent; }
   button:disabled { opacity: .4; cursor: not-allowed; }
   button:not(:disabled):hover { filter: brightness(1.12); }
+  #settings { margin: 0 0 4px; color: var(--text); }
+  #settings input[type=range] { padding: 0; accent-color: var(--me); }
+  #swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  #swatches .sw { width: 100%; aspect-ratio: 1; padding: 0; border-radius: 10px; border: 2px solid transparent; position: relative; }
+  #swatches .sw.current { border-color: #fff; box-shadow: 0 0 0 2px #000 inset; }
+  #swatches .sw:disabled { opacity: .35; cursor: not-allowed; }
+  #swatches .sw:disabled::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 1px), #000 calc(50% - 1px), #000 calc(50% + 1px), transparent calc(50% + 1px)); }
   #status { min-height: 1.4em; margin: 12px 0 0; font-size: 13px; }
   details { margin-top: 16px; color: var(--dim); font-size: 13px; }
   summary { cursor: pointer; color: var(--text); }
@@ -76,7 +83,18 @@
 
     <div class="me"><span id="swatch"></span><span class="grow">Votre couleur · <b id="me-name2"></b></span><span id="conn" class="warn">connexion…</span></div>
 
-    <div class="btns">
+    <details id="settings" open>
+      <summary>Réglages</summary>
+      <label for="speed" style="margin-top:10px">Vitesse de déplacement · <output id="speed-out"></output></label>
+      <input id="speed" type="range" min="0.8" max="6" step="0.2" value="2.4">
+      <label style="margin-top:12px">Couleur (les pastilles barrées sont déjà prises)</label>
+      <div id="swatches"></div>
+      <label style="margin-top:12px;display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0"><input type="checkbox" id="pref-sound"> Retours sonores (sélection, refus, téléportation)</label>
+      <label style="margin-top:6px;display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0"><input type="checkbox" id="pref-blink"> Fondu au noir à la téléportation (confort en VR)</label>
+      <label style="margin-top:6px;display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0"><input type="checkbox" id="pref-point"> Teinte de l’écran quand un joueur me pointe (à la couleur du joueur)</label>
+    </details>
+
+    <div class="btns" style="margin-top:16px">
       <button id="btn-vr" class="primary" disabled>Entrer en VR</button>
       <button id="btn-ar" disabled hidden>Entrer en AR (passthrough)</button>
       <button id="btn-desktop">Continuer sur écran (clavier / souris)</button>

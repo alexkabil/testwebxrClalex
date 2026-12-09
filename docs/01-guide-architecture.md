@@ -393,7 +393,7 @@ sequenceDiagram
 ```
 
 ### 8.4 Cas particuliers
-- **Deux clics quasi simultanés** (Alice et Bob, même objet, même milliseconde) : Node traite les messages un par un, dans l'ordre d'arrivée sur le serveur. Le premier gagne, le second reçoit `deny/busy`. Aucun verrou n'est nécessaire car JavaScript côté serveur est mono-thread.
+- **Deux clics quasi simultanés** (Alice et Bob, même objet, même milliseconde) : Node traite les messages un par un, dans l'ordre d'arrivée sur le serveur. En mode « propriétaire unique » le premier gagne et le second reçoit `deny/busy` ; dans le mode par défaut (*prise de contrôle*) le dernier arrivé prend l'objet et le serveur diffuse `sel {by, prev}` pour prévenir l'ancien propriétaire. Aucun verrou n'est nécessaire car JavaScript côté serveur est mono-thread.
 - **Alice se déconnecte avec des objets sélectionnés** : `handleClose` appelle `world.removeUser` qui les libère, puis diffuse un `sel {by:null}` par objet et un `leave`.
 - **Désélection d'un objet d'autrui** : refusée (`not-owner`).
 

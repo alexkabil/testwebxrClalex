@@ -176,12 +176,52 @@ try {
 
   section('5. Le serveur assainit TOUT (rien n\'est cru tel quel)');
   P.clear();
-  A.send({ t: 'a:set', id, patch: { p: [999, 'a', NaN], s: 100, shape: 'dragon', label: '<b>x</b>', category: 'zzz', material: { color: 'red', opacity: 9, type: 'nimporte', metalness: -4 }, anim: { spin: { speed: 1e9 }, bob: { amp: -3 } } } });
+  A.send({ t: 'a:set', id, patch: { p: [999999, 'a', NaN], s: 100000, shape: 'dragon', label: '<b>x</b>', category: 'zzz', material: { color: 'red', opacity: 9, type: 'nimporte', metalness: -4 }, anim: { spin: { speed: 1e9 }, bob: { amp: -3 } } } });
   const clean = (await P.waitFor('objUpdate'))?.obj;
-  check(clean && clean.p[0] === 30 && clean.p[1] === 1.5 && clean.s === 5, 'position bornée à ±30 m, nombre invalide ignoré, échelle ≤ 5', J(clean?.p));
+  check(clean && clean.p[0] === 300 && clean.p[1] === 1.5 && clean.s === 200, 'position bornée à ±300 m, nombre invalide ignoré, échelle ≤ 200', J(clean?.p));
   check(clean?.shape === 'torus' && clean.category === 'animated' && !/[<>]/.test(clean.label), 'forme inconnue, catégorie inconnue et HTML refusés');
   check(clean?.material.color === '#33ccff' && clean.material.opacity === 1 && clean.material.type === 'physical' && clean.material.metalness === 0, 'couleur invalide ignorée, opacité/métal bornés, type inconnu ignoré', J(clean?.material));
   check(clean?.anim.spin.speed === 720 && clean.anim.bob.amp === 0, 'vitesse de rotation et amplitude bornées', J(clean?.anim));
+
+  section('5b. Taille, objets NON sélectionnables, zone navigable');
+  A.clear(); P.clear();
+  A.send({ t: 'a:set', id, patch: { p: [10, 0.6, 10], s: 150 } });
+  const big = (await P.waitFor('objUpdate'))?.obj;
+  check(big?.s === 150 && J(big.p) === '[10,0.6,10]', 'une échelle de 150 (taille 300 m) est acceptée');
+  A.send({ t: 'a:set', id, patch: { s: 1 } });
+  await P.waitFor('objUpdate', (m) => m.obj.s === 1);
+  // le joueur tient l'objet ; l'admin le rend non sélectionnable -> il est LIBÉRÉ
+  P.send({ t: 'select', id });
+  check(!!(await P.waitFor('sel', (m) => m.id === id && m.by === P.welcome.id)), 'le joueur sélectionne l’objet');
+  P.clear(); A.send({ t: 'a:set', id, patch: { selectable: false } });
+  const lock = await P.waitFor('objUpdate');
+  check(lock?.obj.selectable === false && lock.obj.sel === null, 'objet rendu non sélectionnable : la sélection en cours est libérée', J(lock?.obj.sel));
+  P.clear(); P.send({ t: 'select', id });
+  const denied = await P.waitFor('deny');
+  check(denied?.reason === 'not-selectable' && !P.last('sel'), 'sélection refusée (not-selectable), même pour un client qui envoie le message à la main');
+  A.send({ t: 'a:set', id, patch: { selectable: true } });
+  await sleep(100);
+  P.clear(); P.send({ t: 'select', id });
+  check((await P.waitFor('sel', (m) => m.id === id))?.by === P.welcome.id, 'de nouveau sélectionnable : la sélection fonctionne');
+  P.send({ t: 'deselect', id });
+  A.clear(); A.send({ t: 'a:add', obj: { kind: 'primitive', shape: 'box', selectable: false, label: 'Décor' } });
+  const decor = (await A.waitFor('objAdd'))?.obj;
+  check(decor?.selectable === false, 'un objet peut être créé non sélectionnable');
+  A.send({ t: 'a:remove', id: decor.id });
+  // zone navigable
+  P.clear(); A.send({ t: 'a:settings', settings: { floorRadius: 80 } });
+  check((await P.waitFor('settings'))?.settings.floorRadius === 80, 'la zone navigable (80 m) est diffusée aux joueurs');
+  P.clear(); A.send({ t: 'a:settings', settings: { floorRadius: 99999 } });
+  check((await P.waitFor('settings'))?.settings.floorRadius === 300, 'rayon borné à 300 m');
+  P.clear(); A.send({ t: 'a:settings', settings: { floorRadius: 1 } });
+  check((await P.waitFor('settings'))?.settings.floorRadius === 6, 'rayon minimal 6 m');
+  P.clear(); A.send({ t: 'a:settings', settings: { floorRadius: 'abc' } });
+  check((await P.waitFor('settings'))?.settings.floorRadius === 6, 'valeur invalide ignorée (le rayon actuel est conservé)');
+  A.send({ t: 'a:settings', settings: { floorRadius: 80 } });
+  await sleep(150);
+  const late = await asPlayer('Retardataire');
+  check(late.welcome.settings?.floorRadius === 80, 'un arrivant reçoit la zone navigable dans le welcome');
+  late.close();
 
   section('6. Shader GLSL personnalisé : validé par le serveur');
   check(validateGlsl(CUSTOM_TEMPLATE).ok, 'le gabarit proposé est valide');
@@ -207,7 +247,7 @@ try {
   P.clear();
   A.send({ t: 'a:duplicate', id });
   const dup = await P.waitFor('objAdd');
-  check(dup?.obj.label === `${clean.label} (copie)` && dup.obj.id !== id && dup.obj.shape === 'torus' && dup.obj.material.type === 'shader', 'duplication : copie complète (forme, matériau, animation), nouvel id', J(dup?.obj.label));
+  check(dup?.obj.label === `${clean.label} (copie)` && dup.obj.id !== id && dup.obj.shape === 'torus' && dup.obj.material.type === 'shader' && dup.obj.selectable === true, 'duplication : copie complète (forme, matériau, animation), nouvel id', J(dup?.obj.label));
   P.clear();
   A.send({ t: 'a:remove', id: dup.obj.id });
   check((await P.waitFor('objRemove'))?.id === dup.obj.id, 'suppression diffusée');
@@ -226,6 +266,16 @@ try {
   check((await fetch(`${BASE}/models/m-00000000.glb`)).status === 404, 'modèle inconnu -> 404');
   const trav = (await fetch(`${BASE}/models/..%2f..%2fpackage.json`)).status;
   check(trav === 403 || trav === 404, `tentative de traversée de dossier refusée (${trav})`);
+  // le message d'erreur dit CE QUE EST le fichier (aide à comprendre l'erreur la plus courante)
+  for (const [label, buf, expected] of [
+    ['un .gltf (JSON)', Buffer.from('{ "asset": { "version": "2.0" }, "scenes": [] }'), /\.gltf/],
+    ['une archive ZIP', Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), Buffer.alloc(64)]), /ZIP/],
+    ['une page web', Buffer.from('<!DOCTYPE html><html><body>Download</body></html>'), /page web/],
+    ['un .obj', Buffer.from('# export\nv 0 0 0\nv 1 0 0\n'), /\.obj/],
+  ]) {
+    const r = await upload(buf, 'x.glb'); const j = await r.json();
+    check(r.status === 400 && expected.test(j.error), `message explicite pour ${label}`, j.error);
+  }
   const rejects = [
     ['du texte', Buffer.from('ceci n\'est pas un fichier glb du tout, juste du texte, ok ?')],
     ['glb tronqué', glb.subarray(0, glb.length - 20)],
@@ -285,6 +335,7 @@ const N = exp.objects.length;   // 24 d'origine + le tore + le modèle
   check(surv?.label === 'Survivant' && surv.material.type === 'toon' && surv.material.color === '#123456', 'modifications conservées');
   check(P2.welcome.objects.some((o) => o.kind === 'model') && (await fetch(`${BASE}/models/${newModel}.glb`)).status === 200, 'modèle conservé et toujours servi');
   check(P2.welcome.objects.every((o) => o.sel === null), 'aucune sélection n\'est conservée (état de session)');
+  check(P2.welcome.settings?.floorRadius === 80, 'la zone navigable (80 m) est conservée au redémarrage');
 
   section('12. Réinitialisation');
   const A2 = await asAdmin();

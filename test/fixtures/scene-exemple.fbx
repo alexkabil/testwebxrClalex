@@ -1,0 +1,79 @@
+; FBX 7.3.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7300
+}
+GlobalSettings:  {
+	Version: 1000
+	Properties70:  {
+		P: "UnitScaleFactor", "double", "Number", "",1
+	}
+}
+Definitions:  {
+	Version: 100
+	Count: 4
+	ObjectType: "Model" {
+		Count: 3
+	}
+	ObjectType: "Geometry" {
+		Count: 3
+	}
+}
+Objects:  {
+	Geometry: 1001, "Geometry::", "Mesh" {
+		Vertices: *24 {
+			a: -50.0,-50.0,-50.0,50.0,-50.0,-50.0,50.0,50.0,-50.0,-50.0,50.0,-50.0,-50.0,-50.0,50.0,50.0,-50.0,50.0,50.0,50.0,50.0,-50.0,50.0,50.0
+		}
+		PolygonVertexIndex: *24 {
+			a: 0,3,2,-2,4,5,6,-8,0,1,5,-5,1,2,6,-6,2,3,7,-7,3,0,4,-8
+		}
+		GeometryVersion: 124
+	}
+	Geometry: 1002, "Geometry::", "Mesh" {
+		Vertices: *24 {
+			a: -25.0,-25.0,-25.0,25.0,-25.0,-25.0,25.0,25.0,-25.0,-25.0,25.0,-25.0,-25.0,-25.0,25.0,25.0,-25.0,25.0,25.0,25.0,25.0,-25.0,25.0,25.0
+		}
+		PolygonVertexIndex: *24 {
+			a: 0,3,2,-2,4,5,6,-8,0,1,5,-5,1,2,6,-6,2,3,7,-7,3,0,4,-8
+		}
+		GeometryVersion: 124
+	}
+	Geometry: 1003, "Geometry::", "Mesh" {
+		Vertices: *24 {
+			a: -100.0,-100.0,-100.0,100.0,-100.0,-100.0,100.0,100.0,-100.0,-100.0,100.0,-100.0,-100.0,-100.0,100.0,100.0,-100.0,100.0,100.0,100.0,100.0,-100.0,100.0,100.0
+		}
+		PolygonVertexIndex: *24 {
+			a: 0,3,2,-2,4,5,6,-8,0,1,5,-5,1,2,6,-6,2,3,7,-7,3,0,4,-8
+		}
+		GeometryVersion: 124
+	}
+	Model: 2001, "Model::Chaise__selectable=0__found=1", "Mesh" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",200,50,0
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+		}
+	}
+	Model: 2002, "Model::Table__tag=cible__level=3", "Mesh" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",-200,25,100
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,45
+		}
+	}
+	Model: 2003, "Model::Sol__rayon=0__selectable=0", "Mesh" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0,-100,0
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+		}
+	}
+}
+Connections:  {
+	C: "OO",1001,2001
+	C: "OO",1002,2002
+	C: "OO",1003,2003
+	C: "OO",2001,0
+	C: "OO",2002,0
+	C: "OO",2003,0
+}

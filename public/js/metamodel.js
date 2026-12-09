@@ -1,0 +1,596 @@
+// M2 — métamodèle XR-VEM (XR Virtual Environment Metamodel), inspiré de MASCARET (VEHA / HAVE / behave / VRX-OCL).
+// Voir docs/06-metamodele-mascaret.md (conception) et docs/07-guide-modelisation-de-domaine.md (usage).
+//
+// Module PUR (aucune dépendance Node ni navigateur) : partagé serveur / navigateur / outils, dans l'esprit de shared.js.
+//
+// Ce qu'il fait (PHASE 0 : le monde actuel est DÉCRIT par un modèle, aucun comportement n'est encore piloté par lui) :
+//   - définit les concepts : domaine (M1), classes d'entités, propriétés, relations, représentation, interaction, machines à états,
+//     organisation (rôles, procédures), agents, générateurs, scène (M0) ;
+//   - VALIDE un domaine ou une scène en rapportant des erreurs PRÉCISES (chemin JSON + cause) : { path: 'classes[2].properties[0].range', msg } ;
+//   - résout l'héritage (resolveClass) et INSTANCIE : domaine + scène → monde (buildWorld), au format de world.json.
+//
+// Sécurité : un document n'est jamais « cru tel quel » : on lit seulement les clés connues et on construit de NOUVEAUX objets
+// (aucune copie d'objet reçu, donc pas de pollution de prototype) ; tailles, profondeurs et longueurs sont bornées.
+// Les expressions (gardes, contraintes, pré/post-conditions) ne sont que des TEXTES bornés en phase 0 : l'évaluateur arrive en phase 2.
+import {
+  SHAPES, CATEGORIES, MODEL_ID, LIMITS, defaultMaterial, defaultAnim, defaultExp, defaultSettings,
+  sanitizeMaterial, sanitizeAnim, sanitizeSettings, sanitizeObject,
+} from './shared.js';
+
+export const FORMAT_DOMAIN = 'xr-vem-domain';
+export const FORMAT_SCENE = 'xr-vem-scene';
+export const VERSION = 1;
+
+export const PROPERTY_TYPES = ['bool', 'int', 'float', 'string', 'enum', 'color', 'ref'];
+export const RELATION_KINDS = ['composition', 'physicallyLinked', 'relatedTo'];
+export const EVENT_KINDS = ['user.select', 'user.deselect', 'user.hover', 'user.point', 'user.param', 'user.enter', 'user.leave', 'signal', 'time', 'property.changed', 'state.entered'];
+export const ACTION_KINDS = ['setProperty', 'sendSignal', 'startMachine', 'playClip', 'setPresentation', 'spawn', 'despawn', 'move', 'notify', 'grant', 'revoke', 'startStep', 'completeStep', 'opaque'];
+export const ACTOR_KINDS = ['human', 'agent'];
+export const GENERATOR_KINDS = ['ring', 'grid', 'scatter'];
+export const REPRESENTATION_KINDS = ['primitive', 'model'];
+
+/** Les propriétés d'une classe qui correspondent à un champ de l'objet actuel (le monde n'est pas encore piloté par le modèle). */
+export const LEGACY_PATHS = ['exp.found', 'exp.level', 'exp.tag'];
+
+export const M_LIMITS = {
+  classes: 200, properties: 40, relations: 20, constraints: 20, stereotypes: 8,
+  machines: 50, states: 30, transitions: 120, actions: 12,
+  roles: 20, procedures: 20, steps: 60, listed: 30,
+  agents: 20, generators: 20, instances: 200, assignments: 40, imports: 10,
+  id: 40, text: 200, expr: 300, enumValues: 20,
+  jsonDepth: 4, jsonNodes: 200,
+};
+
+export const ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
+export const INSTANCE_ID = /^obj-\d{1,9}$/;
+
+/* ------------------------------------------------------------------ acteurs */
+/** Un acteur est un HUMAIN ou un AGENT : le modèle ne suppose jamais « acteur = humain » (décision de conception n° 2). */
+export const actorRef = (kind, id) => ({ kind: ACTOR_KINDS.includes(kind) ? kind : 'human', id: String(id ?? '').slice(0, 60) });
+export const isActorRef = (a) => !!a && typeof a === 'object' && ACTOR_KINDS.includes(a.kind) && typeof a.id === 'string' && a.id.length > 0;
+
+/* ----------------------------------------------------------------- outils */
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+/** Fusion profonde de données simples : les objets sont fusionnés, tout le reste (tableaux compris) est remplacé. */
+export function merge(a, b) {
+  if (!isObj(a) || !isObj(b)) return b === undefined ? clone(a) : clone(b);
+  const out = {};
+  for (const k of Object.keys(a)) out[k] = clone(a[k]);
+  for (const k of Object.keys(b)) out[k] = isObj(a[k]) && isObj(b[k]) ? merge(a[k], b[k]) : clone(b[k]);
+  return out;
+}
+
+class Report {
+  constructor() { this.errors = []; this.warnings = []; }
+  err(path, msg) { if (this.errors.length < 60) this.errors.push({ path, msg }); }
+  warn(path, msg) { if (this.warnings.length < 60) this.warnings.push({ path, msg }); }
+}
+
+function warnUnknown(o, allowed, path, r) {
+  for (const k of Object.keys(o)) if (!allowed.includes(k)) r.warn(`${path}.${k}`, 'clé inconnue (ignorée)');
+}
+
+/** `expr` : une expression (garde, contrainte…) a besoin de « < » et « > » (comparaisons) ; un texte affichable, non. */
+function readText(v, path, r, { max = M_LIMITS.text, required = false, expr = false } = {}) {
+  if (v === undefined || v === null) { if (required) r.err(path, 'obligatoire'); return ''; }
+  if (typeof v !== 'string') { r.err(path, 'doit être du texte'); return ''; }
+  if ((expr ? /[\u0000-\u001f\u007f]/ : /[\u0000-\u001f\u007f<>]/).test(v)) r.err(path, expr ? 'caractères de contrôle interdits' : 'caractères de contrôle ou « < > » interdits');
+  if (v.length > max) { r.err(path, `trop long (${v.length} > ${max} caractères)`); return v.slice(0, max); }
+  return v;
+}
+
+function readId(v, path, r, { required = true } = {}) {
+  if (v === undefined || v === null || v === '') { if (required) r.err(path, 'identifiant obligatoire'); return null; }
+  if (typeof v !== 'string' || !ID.test(v)) { r.err(path, `identifiant invalide (lettre, puis lettres / chiffres / _ / -, ${M_LIMITS.id} caractères au plus)`); return null; }
+  return v;
+}
+
+function readBool(v, path, r, def) {
+  if (v === undefined) return def;
+  if (typeof v !== 'boolean') { r.err(path, 'doit être vrai ou faux'); return def; }
+  return v;
+}
+
+function readList(v, max, path, r, fn) {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) { r.err(path, 'doit être une liste'); return []; }
+  if (v.length > max) r.err(path, `trop d'éléments (${v.length} > ${max})`);
+  return v.slice(0, max).map((x, i) => fn(x, `${path}[${i}]`));
+}
+
+function readIdList(v, max, path, r) {
+  return readList(v, max, path, r, (x, p) => readId(x, p, r)).filter(Boolean);
+}
+
+function readExprList(v, path, r) {
+  return readList(v, M_LIMITS.constraints, path, r, (x, p) => readText(x, p, r, { max: M_LIMITS.expr, required: true, expr: true })).filter(Boolean);
+}
+
+function noDuplicates(items, key, path, r) {
+  const seen = new Set();
+  items.forEach((it, i) => {
+    if (it?.[key] == null) return;
+    if (seen.has(it[key])) r.err(`${path}[${i}].${key}`, `identifiant en double : « ${it[key]} »`);
+    seen.add(it[key]);
+  });
+}
+
+/** JSON borné (profondeur, nombre de nœuds) : paramètres libres des générateurs et arguments d'actions. Reconstruit, jamais recopié. */
+function boundedJson(v, path, r, budget = { n: M_LIMITS.jsonNodes }, depth = 0) {
+  if (budget.n-- <= 0) { r.err(path, 'trop de données'); return null; }
+  if (v === null || typeof v === 'boolean') return v;
+  if (typeof v === 'number') { if (!Number.isFinite(v)) { r.err(path, 'nombre invalide'); return 0; } return v; }
+  if (typeof v === 'string') { if (v.length > M_LIMITS.text) { r.err(path, 'texte trop long'); return v.slice(0, M_LIMITS.text); } return v; }
+  if (depth >= M_LIMITS.jsonDepth) { r.err(path, `trop profond (> ${M_LIMITS.jsonDepth} niveaux)`); return null; }
+  if (Array.isArray(v)) return v.slice(0, M_LIMITS.jsonNodes).map((x, i) => boundedJson(x, `${path}[${i}]`, r, budget, depth + 1));
+  if (isObj(v)) {
+    const out = {};
+    for (const k of Object.keys(v)) {
+      if (!/^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(k)) { r.err(`${path}.${k}`, 'nom de clé invalide'); continue; }
+      out[k] = boundedJson(v[k], `${path}.${k}`, r, budget, depth + 1);
+    }
+    return out;
+  }
+  r.err(path, 'type de valeur non supporté');
+  return null;
+}
+
+/* -------------------------------------------------------------- propriétés */
+const TYPE_DEFAULT = { bool: false, int: 0, float: 0, string: '', enum: null, color: '#ffffff', ref: null };
+
+/** Contrôle une valeur contre la définition d'une propriété. @returns {{ok:boolean, value?:any, error?:string}} */
+export function checkValue(prop, v) {
+  const range = Array.isArray(prop.range) ? prop.range : null;
+  switch (prop.type) {
+    case 'bool': return typeof v === 'boolean' ? { ok: true, value: v } : { ok: false, error: 'booléen attendu' };
+    case 'int':
+    case 'float': {
+      if (typeof v !== 'number' || !Number.isFinite(v)) return { ok: false, error: 'nombre attendu' };
+      if (prop.type === 'int' && !Number.isInteger(v)) return { ok: false, error: 'entier attendu' };
+      if (range && (v < range[0] || v > range[1])) return { ok: false, error: `hors de l'intervalle [${range[0]}, ${range[1]}]` };
+      return { ok: true, value: v };
+    }
+    case 'string': return typeof v === 'string' && v.length <= M_LIMITS.text ? { ok: true, value: v } : { ok: false, error: `texte de ${M_LIMITS.text} caractères au plus attendu` };
+    case 'enum': return (prop.values ?? []).includes(v) ? { ok: true, value: v } : { ok: false, error: `valeur parmi ${(prop.values ?? []).join(', ')} attendue` };
+    case 'color': return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? { ok: true, value: v.toLowerCase() } : { ok: false, error: 'couleur #rrggbb attendue' };
+    case 'ref': return v === null || (typeof v === 'string' && ID.test(v)) ? { ok: true, value: v } : { ok: false, error: 'identifiant ou null attendu' };
+    default: return { ok: false, error: 'type inconnu' };
+  }
+}
+
+function readProperty(x, path, r) {
+  if (!isObj(x)) { r.err(path, 'doit être un objet'); return null; }
+  warnUnknown(x, ['name', 'type', 'default', 'range', 'values', 'unit', 'observable', 'writableBy', 'topological', 'legacyPath'], path, r);
+  const p = { name: readId(x.name, `${path}.name`, r), type: null };
+  if (!PROPERTY_TYPES.includes(x.type)) r.err(`${path}.type`, `type inconnu (attendu : ${PROPERTY_TYPES.join(', ')})`); else p.type = x.type;
+  if (p.type === 'enum') {
+    const vals = readList(x.values, M_LIMITS.enumValues, `${path}.values`, r, (v, pp) => readId(v, pp, r)).filter(Boolean);
+    if (vals.length < 2) r.err(`${path}.values`, 'un énuméré demande au moins 2 valeurs'); else p.values = vals;
+  } else if (x.values !== undefined) r.warn(`${path}.values`, 'ignoré : réservé au type enum');
+  if (x.range !== undefined) {
+    if (p.type !== 'int' && p.type !== 'float') r.err(`${path}.range`, 'réservé aux types int et float');
+    else if (!Array.isArray(x.range) || x.range.length !== 2 || !x.range.every((n) => typeof n === 'number' && Number.isFinite(n))) r.err(`${path}.range`, 'attendu : [min, max] (deux nombres)');
+    else if (x.range[0] > x.range[1]) r.err(`${path}.range`, 'min supérieur à max');
+    else p.range = [x.range[0], x.range[1]];
+  }
+  if (x.unit !== undefined) p.unit = readText(x.unit, `${path}.unit`, r, { max: 16 });
+  p.observable = readBool(x.observable, `${path}.observable`, r, false);
+  p.writableBy = readIdList(x.writableBy, M_LIMITS.listed, `${path}.writableBy`, r);
+  if (x.topological !== undefined) {
+    if (!isObj(x.topological)) r.err(`${path}.topological`, 'doit être un objet');
+    else p.topological = { axis: readText(x.topological.axis, `${path}.topological.axis`, r, { max: 24 }) };
+  }
+  if (x.legacyPath !== undefined) {
+    if (!LEGACY_PATHS.includes(x.legacyPath)) r.err(`${path}.legacyPath`, `chemin inconnu (attendu : ${LEGACY_PATHS.join(', ')})`); else p.legacyPath = x.legacyPath;
+  }
+  if (p.type) {
+    if (x.default === undefined) p.default = p.type === 'enum' ? (p.values?.[0] ?? null) : p.type === 'int' || p.type === 'float' ? (p.range ? Math.min(Math.max(0, p.range[0]), p.range[1]) : 0) : TYPE_DEFAULT[p.type];
+    else {
+      const c = checkValue(p, x.default);
+      if (c.ok) p.default = c.value; else r.err(`${path}.default`, `valeur par défaut invalide : ${c.error}`);
+    }
+  }
+  return p;
+}
+
+/* --------------------------------------------------- représentation / interaction */
+/** Garde, dans `full` (valeurs normalisées), seulement les clés présentes dans `input` : une déclaration PARTIELLE reste partielle. */
+function pickPresent(full, input) {
+  if (!isObj(full) || !isObj(input)) return clone(full);
+  const out = {};
+  for (const k of Object.keys(input)) if (own(full, k)) out[k] = isObj(full[k]) && isObj(input[k]) ? pickPresent(full[k], input[k]) : clone(full[k]);
+  return out;
+}
+
+const INTERACTION_KEYS = ['selectable', 'blocksRay', 'hoverable', 'morph'];
+
+function readInteraction(x, path, r) {
+  if (x === undefined) return undefined;
+  if (!isObj(x)) { r.err(path, 'doit être un objet'); return undefined; }
+  warnUnknown(x, INTERACTION_KEYS, path, r);
+  const out = {};
+  for (const k of INTERACTION_KEYS) if (x[k] !== undefined) out[k] = readBool(x[k], `${path}.${k}`, r, true);
+  return out;
+}
+
+/** Représentation PARTIELLE : seuls les champs déclarés sont gardés (l'héritage et les surcharges d'instance complètent le reste). */
+function readRepresentation(x, path, r) {
+  if (x === undefined) return undefined;
+  if (!isObj(x)) { r.err(path, 'doit être un objet'); return undefined; }
+  warnUnknown(x, ['kind', 'shape', 'model', 'category', 's', 'material', 'anim'], path, r);
+  const out = {};
+  if (x.kind !== undefined) { if (REPRESENTATION_KINDS.includes(x.kind)) out.kind = x.kind; else r.err(`${path}.kind`, `attendu : ${REPRESENTATION_KINDS.join(' ou ')}`); }
+  if (x.shape !== undefined) { if (SHAPES.includes(x.shape)) out.shape = x.shape; else r.err(`${path}.shape`, `forme inconnue (attendu : ${SHAPES.join(', ')})`); }
+  if (x.model !== undefined) {
+    if (x.model === null || (typeof x.model === 'string' && MODEL_ID.test(x.model))) out.model = x.model; else r.err(`${path}.model`, 'identifiant de modèle invalide (m-xxxxxxxx) ou null');
+  }
+  if (x.category !== undefined) { if (CATEGORIES.includes(x.category)) out.category = x.category; else r.err(`${path}.category`, `attendu : ${CATEGORIES.join(' ou ')}`); }
+  if (x.s !== undefined) {
+    if (typeof x.s === 'number' && x.s >= LIMITS.scale[0] && x.s <= LIMITS.scale[1]) out.s = x.s; else r.err(`${path}.s`, `échelle attendue entre ${LIMITS.scale[0]} et ${LIMITS.scale[1]}`);
+  }
+  if (x.material !== undefined) {
+    if (!isObj(x.material)) r.err(`${path}.material`, 'doit être un objet'); else out.material = pickPresent(sanitizeMaterial(x.material), x.material);
+  }
+  if (x.anim !== undefined) {
+    if (!isObj(x.anim)) r.err(`${path}.anim`, 'doit être un objet'); else out.anim = pickPresent(sanitizeAnim(x.anim), x.anim);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------- actions et machines */
+function readAction(x, path, r) {
+  if (!isObj(x)) { r.err(path, 'doit être un objet'); return null; }
+  if (!ACTION_KINDS.includes(x.kind)) { r.err(`${path}.kind`, `action inconnue (attendu : ${ACTION_KINDS.join(', ')})`); return null; }
+  const a = { kind: x.kind };
+  for (const k of Object.keys(x)) {
+    if (k === 'kind') continue;
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(k)) { r.err(`${path}.${k}`, 'nom d\'argument invalide'); continue; }
+    const v = x[k];
+    if (['string', 'number', 'boolean'].includes(typeof v) || v === null) a[k] = boundedJson(v, `${path}.${k}`, r);
+    else r.err(`${path}.${k}`, 'argument simple attendu (texte, nombre, booléen)');
+  }
+  return a;
+}
+
+function readMachine(x, path, r) {
+  if (!isObj(x)) { r.err(path, 'doit être un objet'); return null; }
+  warnUnknown(x, ['id', 'initial', 'states', 'transitions', 'status', 'description'], path, r);
+  const m = { id: readId(x.id, `${path}.id`, r), initial: readId(x.initial, `${path}.initial`, r) };
+  m.status = x.status === undefined ? 'declared' : x.status;
+  if (!['declared', 'active'].includes(m.status)) { r.err(`${path}.status`, 'attendu : declared ou active'); m.status = 'declared'; }
+  if (x.description !== undefined) m.description = readText(x.description, `${path}.description`, r);
+  m.states = readList(x.states, M_LIMITS.states, `${path}.states`, r, (s, p) => {
+    if (!isObj(s)) { r.err(p, 'doit être un objet'); return null; }
+    const st = { name: readId(s.name, `${p}.name`, r) };
+    st.onEnter = readList(s.onEnter, M_LIMITS.actions, `${p}.onEnter`, r, (a, pa) => readAction(a, pa, r)).filter(Boolean);
+    st.onExit = readList(s.onExit, M_LIMITS.actions, `${p}.onExit`, r, (a, pa) => readAction(a, pa, r)).filter(Boolean);
+    return st;
+  }).filter(Boolean);
+  noDuplicates(m.states, 'name', `${path}.states`, r);
+  const names = new Set(m.states.map((s) => s.name));
+  if (m.initial && !names.has(m.initial)) r.err(`${path}.initial`, `état initial inconnu : « ${m.initial} »`);
+  m.transitions = readList(x.transitions, M_LIMITS.transitions, `${path}.transitions`, r, (t, p) => {
+    if (!isObj(t)) { r.err(p, 'doit être un objet'); return null; }
+    const tr = { from: readId(t.from, `${p}.from`, r), to: readId(t.to, `${p}.to`, r), on: null };
+    for (const k of ['from', 'to']) if (tr[k] && !names.has(tr[k])) r.err(`${p}.${k}`, `état inconnu : « ${tr[k]} »`);
+    if (!EVENT_KINDS.includes(t.on)) r.err(`${p}.on`, `événement inconnu (attendu : ${EVENT_KINDS.join(', ')})`); else tr.on = t.on;
+    if (t.guard !== undefined) tr.guard = readText(t.guard, `${p}.guard`, r, { max: M_LIMITS.expr, expr: true });
+    tr.effect = readList(t.effect, M_LIMITS.actions, `${p}.effect`, r, (a, pa) => readAction(a, pa, r)).filter(Boolean);
+    return tr;
+  }).filter(Boolean);
+  return m;
+}
+
+/* ------------------------------------------------------------- organisation */
+function readOrganisation(x, path, r) {
+  const org = { roles: [], procedures: [] };
+  if (x === undefined) return org;
+  if (!isObj(x)) { r.err(path, 'doit être un objet'); return org; }
+  warnUnknown(x, ['roles', 'procedures'], path, r);
+  org.roles = readList(x.roles, M_LIMITS.roles, `${path}.roles`, r, (ro, p) => {
+    if (!isObj(ro)) { r.err(p, 'doit être un objet'); return null; }
+    const role = { id: readId(ro.id, `${p}.id`, r), actorKind: 'any', allowedActions: [] };
+    if (ro.actorKind !== undefined) { if (ACTOR_KINDS.includes(ro.actorKind) || ro.actorKind === 'any') role.actorKind = ro.actorKind; else r.err(`${p}.actorKind`, `attendu : ${[...ACTOR_KINDS, 'any'].join(', ')}`); }
+    role.allowedActions = readList(ro.allowedActions, M_LIMITS.listed, `${p}.allowedActions`, r, (a, pa) => readText(a, pa, r, { max: 60, required: true })).filter(Boolean);
+    if (ro.description !== undefined) role.description = readText(ro.description, `${p}.description`, r);
+    return role;
+  }).filter(Boolean);
+  noDuplicates(org.roles, 'id', `${path}.roles`, r);
+  const roleIds = new Set(org.roles.map((ro) => ro.id));
+  org.procedures = readList(x.procedures, M_LIMITS.procedures, `${path}.procedures`, r, (pr, p) => {
+    if (!isObj(pr)) { r.err(p, 'doit être un objet'); return null; }
+    const proc = { id: readId(pr.id, `${p}.id`, r), preconditions: readExprList(pr.preconditions, `${p}.preconditions`, r), postconditions: readExprList(pr.postconditions, `${p}.postconditions`, r) };
+    if (pr.description !== undefined) proc.description = readText(pr.description, `${p}.description`, r);
+    proc.steps = readList(pr.steps, M_LIMITS.steps, `${p}.steps`, r, (st, ps) => {
+      if (!isObj(st)) { r.err(ps, 'doit être un objet'); return null; }
+      const step = { id: readId(st.id, `${ps}.id`, r), role: readId(st.role, `${ps}.role`, r), action: readText(st.action, `${ps}.action`, r, { max: 60, required: true }) };
+      if (step.role && !roleIds.has(step.role)) r.err(`${ps}.role`, `rôle inconnu : « ${step.role} »`);
+      if (st.on !== undefined) step.on = readId(st.on, `${ps}.on`, r);
+      step.pre = readExprList(st.pre, `${ps}.pre`, r);
+      step.post = readExprList(st.post, `${ps}.post`, r);
+      step.next = readIdList(st.next, M_LIMITS.listed, `${ps}.next`, r);
+      return step;
+    }).filter(Boolean);
+    noDuplicates(proc.steps, 'id', `${p}.steps`, r);
+    const stepIds = new Set(proc.steps.map((s) => s.id));
+    proc.steps.forEach((s, i) => s.next.forEach((n, j) => { if (!stepIds.has(n)) r.err(`${p}.steps[${i}].next[${j}]`, `étape inconnue : « ${n} »`); }));
+    return proc;
+  }).filter(Boolean);
+  noDuplicates(org.procedures, 'id', `${path}.procedures`, r);
+  return org;
+}
+
+/* ------------------------------------------------------------------ domaine */
+/**
+ * Valide un domaine (M1). @returns {{ok:boolean, errors:{path,msg}[], warnings:{path,msg}[], domain:object|null}}
+ * `domain` est la version NORMALISÉE (nouveaux objets, clés connues seulement) ; il n'est fourni que si ok.
+ */
+export function validateDomain(input) {
+  const r = new Report();
+  if (!isObj(input)) { r.err('', 'le domaine doit être un objet JSON'); return { ok: false, errors: r.errors, warnings: r.warnings, domain: null }; }
+  warnUnknown(input, ['format', 'version', 'id', 'name', 'description', 'imports', 'classes', 'machines', 'organisation', 'agents', 'generators'], '', r);
+  if (input.format !== FORMAT_DOMAIN) r.err('format', `attendu : « ${FORMAT_DOMAIN} »`);
+  if (input.version !== VERSION) r.err('version', `version ${VERSION} attendue (reçu : ${JSON.stringify(input.version)})`);
+  const d = { format: FORMAT_DOMAIN, version: VERSION, id: readId(input.id, 'id', r), name: readText(input.name, 'name', r, { max: 80 }) || (typeof input.id === 'string' ? input.id : '') };
+  if (input.description !== undefined) d.description = readText(input.description, 'description', r, { max: 600 });
+  d.imports = readIdList(input.imports, M_LIMITS.imports, 'imports', r);
+  if (d.imports.length) r.warn('imports', 'les imports ne sont pas résolus en phase 0');
+
+  d.machines = readList(input.machines, M_LIMITS.machines, 'machines', r, (m, p) => readMachine(m, p, r)).filter(Boolean);
+  noDuplicates(d.machines, 'id', 'machines', r);
+  d.organisation = readOrganisation(input.organisation, 'organisation', r);
+  const roleIds = new Set(d.organisation.roles.map((x) => x.id));
+  const machineIds = new Set(d.machines.map((x) => x.id));
+
+  d.classes = readList(input.classes, M_LIMITS.classes, 'classes', r, (c, p) => {
+    if (!isObj(c)) { r.err(p, 'doit être un objet'); return null; }
+    warnUnknown(c, ['id', 'name', 'extends', 'abstract', 'stereotypes', 'properties', 'relations', 'representation', 'interaction', 'machine', 'constraints', 'description'], p, r);
+    const k = { id: readId(c.id, `${p}.id`, r), name: readText(c.name, `${p}.name`, r, { max: 80 }), abstract: readBool(c.abstract, `${p}.abstract`, r, false) };
+    if (!k.name) k.name = k.id ?? '';
+    if (c.extends !== undefined && c.extends !== null) k.extends = readId(c.extends, `${p}.extends`, r);
+    k.stereotypes = readIdList(c.stereotypes, M_LIMITS.stereotypes, `${p}.stereotypes`, r);
+    if (c.description !== undefined) k.description = readText(c.description, `${p}.description`, r);
+    k.properties = readList(c.properties, M_LIMITS.properties, `${p}.properties`, r, (x, pp) => readProperty(x, pp, r)).filter(Boolean);
+    noDuplicates(k.properties, 'name', `${p}.properties`, r);
+    k.properties.forEach((prop, i) => prop.writableBy.forEach((role, j) => { if (!roleIds.has(role)) r.err(`${p}.properties[${i}].writableBy[${j}]`, `rôle inconnu : « ${role} »`); }));
+    k.relations = readList(c.relations, M_LIMITS.relations, `${p}.relations`, r, (x, pp) => {
+      if (!isObj(x)) { r.err(pp, 'doit être un objet'); return null; }
+      warnUnknown(x, ['kind', 'target', 'cardinality', 'role'], pp, r);
+      const rel = { kind: null, target: readId(x.target, `${pp}.target`, r), cardinality: '0..*' };
+      if (!RELATION_KINDS.includes(x.kind)) r.err(`${pp}.kind`, `attendu : ${RELATION_KINDS.join(', ')}`); else rel.kind = x.kind;
+      if (x.cardinality !== undefined) { if (typeof x.cardinality === 'string' && /^(\d+|\*)(\.\.(\d+|\*))?$/.test(x.cardinality)) rel.cardinality = x.cardinality; else r.err(`${pp}.cardinality`, 'attendu : 1, 0..1, 1..*, 0..*…'); }
+      if (x.role !== undefined) rel.role = readId(x.role, `${pp}.role`, r);
+      return rel;
+    }).filter(Boolean);
+    const rep = readRepresentation(c.representation, `${p}.representation`, r); if (rep) k.representation = rep;
+    const inter = readInteraction(c.interaction, `${p}.interaction`, r); if (inter) k.interaction = inter;
+    if (c.machine !== undefined && c.machine !== null) {
+      k.machine = readId(c.machine, `${p}.machine`, r);
+      if (k.machine && !machineIds.has(k.machine)) r.err(`${p}.machine`, `machine inconnue : « ${k.machine} »`);
+    }
+    k.constraints = readExprList(c.constraints, `${p}.constraints`, r);
+    return k;
+  }).filter(Boolean);
+  noDuplicates(d.classes, 'id', 'classes', r);
+
+  // héritage : parent connu, pas de cycle ; relations vers des classes connues
+  const byId = new Map(d.classes.map((k) => [k.id, k]));
+  d.organisation.procedures.forEach((proc, i) => proc.steps.forEach((st, j) => {
+    if (st.on && !byId.has(st.on)) r.err(`organisation.procedures[${i}].steps[${j}].on`, `classe inconnue : « ${st.on} »`);
+  }));
+  d.classes.forEach((k, i) => {
+    if (k.extends && !byId.has(k.extends)) r.err(`classes[${i}].extends`, `classe parente inconnue : « ${k.extends} »`);
+    const seen = [k.id];
+    for (let cur = k; cur?.extends && byId.has(cur.extends); cur = byId.get(cur.extends)) {
+      if (seen.includes(cur.extends)) { r.err(`classes[${i}].extends`, `cycle d'héritage : ${[...seen, cur.extends].join(' → ')}`); break; }
+      seen.push(cur.extends);
+    }
+    k.relations.forEach((rel, j) => { if (rel.target && !byId.has(rel.target)) r.err(`classes[${i}].relations[${j}].target`, `classe inconnue : « ${rel.target} »`); });
+  });
+
+  d.agents = readList(input.agents, M_LIMITS.agents, 'agents', r, (a, p) => {
+    if (!isObj(a)) { r.err(p, 'doit être un objet'); return null; }
+    warnUnknown(a, ['id', 'extends', 'perception', 'goals', 'behavior', 'languages'], p, r);
+    const ag = { id: readId(a.id, `${p}.id`, r), extends: readId(a.extends, `${p}.extends`, r, { required: false }), perception: { radius: 10, fov: 120 } };
+    if (ag.extends && !byId.has(ag.extends)) r.err(`${p}.extends`, `classe parente inconnue : « ${ag.extends} »`);
+    if (a.perception !== undefined) {
+      if (!isObj(a.perception)) r.err(`${p}.perception`, 'doit être un objet');
+      else {
+        for (const [k, [lo, hi]] of [['radius', [0.1, 300]], ['fov', [1, 360]]]) {
+          if (a.perception[k] === undefined) continue;
+          if (typeof a.perception[k] === 'number' && a.perception[k] >= lo && a.perception[k] <= hi) ag.perception[k] = a.perception[k]; else r.err(`${p}.perception.${k}`, `nombre entre ${lo} et ${hi} attendu`);
+        }
+      }
+    }
+    ag.goals = readExprList(a.goals, `${p}.goals`, r);
+    if (a.behavior !== undefined && a.behavior !== null) { ag.behavior = readId(a.behavior, `${p}.behavior`, r); if (ag.behavior && !machineIds.has(ag.behavior)) r.err(`${p}.behavior`, `machine inconnue : « ${ag.behavior} »`); }
+    ag.languages = readList(a.languages, 4, `${p}.languages`, r, (l, pl) => (l === 'fipa-acl' ? l : (r.err(pl, 'seul « fipa-acl » est prévu'), null))).filter(Boolean);
+    return ag;
+  }).filter(Boolean);
+  noDuplicates(d.agents, 'id', 'agents', r);
+
+  d.generators = readList(input.generators, M_LIMITS.generators, 'generators', r, (g, p) => {
+    if (!isObj(g)) { r.err(p, 'doit être un objet'); return null; }
+    warnUnknown(g, ['id', 'kind', 'params', 'produces', 'seed', 'description'], p, r);
+    const gen = { id: readId(g.id, `${p}.id`, r), kind: null, params: {} };
+    if (!GENERATOR_KINDS.includes(g.kind)) r.err(`${p}.kind`, `attendu : ${GENERATOR_KINDS.join(', ')}`); else gen.kind = g.kind;
+    if (g.params !== undefined) { if (isObj(g.params)) gen.params = boundedJson(g.params, `${p}.params`, r); else r.err(`${p}.params`, 'doit être un objet'); }
+    if (g.produces !== undefined) { gen.produces = readId(g.produces, `${p}.produces`, r); if (gen.produces && !byId.has(gen.produces)) r.err(`${p}.produces`, `classe inconnue : « ${gen.produces} »`); }
+    if (g.seed !== undefined) { if (Number.isInteger(g.seed) && g.seed >= 0 && g.seed < 2 ** 31) gen.seed = g.seed; else r.err(`${p}.seed`, 'entier positif attendu'); }
+    if (g.description !== undefined) gen.description = readText(g.description, `${p}.description`, r);
+    return gen;
+  }).filter(Boolean);
+  noDuplicates(d.generators, 'id', 'generators', r);
+
+  const ok = r.errors.length === 0;
+  return { ok, errors: r.errors, warnings: r.warnings, domain: ok ? d : null };
+}
+
+/* ------------------------------------------------------- héritage, instances */
+/** Chaîne d'héritage, de la racine vers la classe. */
+export function classChain(domain, id) {
+  const byId = new Map(domain.classes.map((k) => [k.id, k]));
+  const chain = [];
+  for (let cur = byId.get(id), n = 0; cur && n < 50; cur = cur.extends ? byId.get(cur.extends) : null, n++) chain.unshift(cur);
+  return chain;
+}
+
+/**
+ * Classe « à plat » : propriétés héritées (une redéclaration du même nom remplace), représentation et interaction fusionnées
+ * (l'enfant l'emporte), machine la plus proche, contraintes et relations cumulées. null si la classe est inconnue.
+ */
+export function resolveClass(domain, id) {
+  const chain = classChain(domain, id);
+  if (!chain.length) return null;
+  const out = { id, name: chain.at(-1).name, abstract: chain.at(-1).abstract, chain: chain.map((k) => k.id), properties: [], relations: [], constraints: [], representation: {}, interaction: {}, machine: null };
+  for (const k of chain) {
+    for (const p of k.properties) {
+      const i = out.properties.findIndex((q) => q.name === p.name);
+      if (i >= 0) out.properties[i] = clone(p); else out.properties.push(clone(p));
+    }
+    out.relations.push(...clone(k.relations));
+    out.constraints.push(...k.constraints);
+    out.representation = merge(out.representation, k.representation ?? {});
+    out.interaction = merge(out.interaction, k.interaction ?? {});
+    if (k.machine) out.machine = k.machine;
+  }
+  return out;
+}
+
+/** Ce que reçoit une instance quand ni sa classe ni elle-même ne disent rien : les valeurs par défaut du monde actuel (shared.js). */
+export const baseRepresentation = () => ({ kind: 'primitive', shape: 'box', model: null, category: 'static', s: 0.3, material: defaultMaterial(), anim: defaultAnim() });
+export const baseInteraction = () => ({ selectable: true, blocksRay: true, morph: true });
+
+/** Descend dans « exp.found » sur un objet. */
+function setPath(o, path, v) {
+  const [a, b] = path.split('.');
+  if (!isObj(o[a])) o[a] = {};
+  o[a][b] = v;
+}
+
+/**
+ * Instancie : domaine + instance → définition d'objet (avant sanitizeObject). Ordre de priorité, du plus faible au plus fort :
+ * défauts du monde actuel < classe (héritage compris) < surcharges de l'instance.
+ */
+export function instantiate(domain, inst) {
+  const k = resolveClass(domain, inst.class);
+  if (!k) throw new Error(`classe inconnue : ${inst.class}`);
+  const rep = merge(merge(baseRepresentation(), k.representation), inst.overrides?.representation ?? {});
+  const inter = merge(merge(baseInteraction(), k.interaction), inst.overrides?.interaction ?? {});
+  const obj = {
+    id: inst.id, label: inst.label ?? inst.id,
+    kind: rep.kind, shape: rep.shape, model: rep.model, category: rep.category, s: inst.s ?? rep.s,
+    p: clone(inst.p ?? [0, 1.2, 0]), r: clone(inst.r ?? [0, 0, 0]),
+    material: rep.material, anim: rep.anim,
+    selectable: inter.selectable, blocksRay: inter.blocksRay, morph: inter.morph,
+    exp: defaultExp(),
+  };
+  for (const p of k.properties) if (p.legacyPath) setPath(obj, p.legacyPath, p.default);
+  for (const [name, v] of Object.entries(inst.values ?? {})) {
+    const p = k.properties.find((q) => q.name === name);
+    if (p?.legacyPath) setPath(obj, p.legacyPath, v);
+  }
+  return obj;
+}
+
+/* -------------------------------------------------------------------- scène */
+const num3 = (v, path, r, def) => {
+  if (v === undefined) return def;
+  if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => typeof n === 'number' && Number.isFinite(n))) { r.err(path, 'attendu : [x, y, z] (trois nombres)'); return def; }
+  return v.slice();
+};
+
+/**
+ * Valide une scène (M0). Si `domain` est fourni (déjà validé), contrôle aussi les classes et les valeurs des instances.
+ * @returns {{ok:boolean, errors:{path,msg}[], warnings:{path,msg}[], scene:object|null}}
+ */
+export function validateScene(input, domain = null) {
+  const r = new Report();
+  if (!isObj(input)) { r.err('', 'la scène doit être un objet JSON'); return { ok: false, errors: r.errors, warnings: r.warnings, scene: null }; }
+  warnUnknown(input, ['format', 'version', 'domain', 'name', 'meta', 'settings', 'generate', 'instances', 'assignments'], '', r);
+  if (input.format !== FORMAT_SCENE) r.err('format', `attendu : « ${FORMAT_SCENE} »`);
+  if (input.version !== VERSION) r.err('version', `version ${VERSION} attendue (reçu : ${JSON.stringify(input.version)})`);
+  const s = { format: FORMAT_SCENE, version: VERSION, domain: readId(input.domain, 'domain', r), name: readText(input.name, 'name', r, { max: 80 }) };
+  if (domain && s.domain && s.domain !== domain.id) r.err('domain', `la scène vise le domaine « ${s.domain} », pas « ${domain.id} »`);
+  s.meta = {};
+  if (input.meta !== undefined) {
+    if (!isObj(input.meta)) r.err('meta', 'doit être un objet');
+    else if (input.meta.nextObj !== undefined) { if (Number.isInteger(input.meta.nextObj) && input.meta.nextObj >= 0 && input.meta.nextObj < 1e9) s.meta.nextObj = input.meta.nextObj; else r.err('meta.nextObj', 'entier positif attendu'); }
+  }
+  s.settings = sanitizeSettings(isObj(input.settings) ? input.settings : {}, defaultSettings());
+  s.generate = readList(input.generate, M_LIMITS.generators, 'generate', r, (g, p) => {
+    if (!isObj(g)) { r.err(p, 'doit être un objet'); return null; }
+    const out = { generator: readId(g.generator, `${p}.generator`, r) };
+    if (out.generator && domain && !domain.generators.some((x) => x.id === out.generator)) r.err(`${p}.generator`, `générateur inconnu : « ${out.generator} »`);
+    if (g.seed !== undefined) { if (Number.isInteger(g.seed) && g.seed >= 0 && g.seed < 2 ** 31) out.seed = g.seed; else r.err(`${p}.seed`, 'entier positif attendu'); }
+    return out;
+  }).filter(Boolean);
+
+  s.instances = readList(input.instances, M_LIMITS.instances, 'instances', r, (x, p) => {
+    if (!isObj(x)) { r.err(p, 'doit être un objet'); return null; }
+    warnUnknown(x, ['id', 'class', 'label', 'p', 'r', 's', 'values', 'overrides'], p, r);
+    const inst = { id: null, class: readId(x.class, `${p}.class`, r) };
+    if (typeof x.id === 'string' && INSTANCE_ID.test(x.id)) inst.id = x.id; else r.err(`${p}.id`, 'identifiant d\'instance invalide (obj-<nombre>)');
+    if (x.label !== undefined) { const t = readText(x.label, `${p}.label`, r, { max: LIMITS.label }); if (t) inst.label = t; }
+    if (x.p !== undefined) inst.p = num3(x.p, `${p}.p`, r, undefined);
+    if (x.r !== undefined) inst.r = num3(x.r, `${p}.r`, r, undefined);
+    if (x.s !== undefined) { if (typeof x.s === 'number' && x.s >= LIMITS.scale[0] && x.s <= LIMITS.scale[1]) inst.s = x.s; else r.err(`${p}.s`, `échelle attendue entre ${LIMITS.scale[0]} et ${LIMITS.scale[1]}`); }
+    if (x.overrides !== undefined) {
+      if (!isObj(x.overrides)) r.err(`${p}.overrides`, 'doit être un objet');
+      else {
+        warnUnknown(x.overrides, ['representation', 'interaction'], `${p}.overrides`, r);
+        inst.overrides = {};
+        const rep = readRepresentation(x.overrides.representation, `${p}.overrides.representation`, r); if (rep) inst.overrides.representation = rep;
+        const it = readInteraction(x.overrides.interaction, `${p}.overrides.interaction`, r); if (it) inst.overrides.interaction = it;
+      }
+    }
+    if (x.values !== undefined) {
+      if (!isObj(x.values)) r.err(`${p}.values`, 'doit être un objet');
+      else {
+        inst.values = {};
+        const k = domain && inst.class ? resolveClass(domain, inst.class) : null;
+        for (const name of Object.keys(x.values)) {
+          if (!ID.test(name)) { r.err(`${p}.values.${name}`, 'nom de propriété invalide'); continue; }
+          if (!domain) { inst.values[name] = boundedJson(x.values[name], `${p}.values.${name}`, r); continue; }
+          const prop = k?.properties.find((q) => q.name === name);
+          if (!prop) { r.err(`${p}.values.${name}`, `propriété inconnue pour la classe « ${inst.class} »`); continue; }
+          const c = checkValue(prop, x.values[name]);
+          if (c.ok) inst.values[name] = c.value; else r.err(`${p}.values.${name}`, c.error);
+        }
+      }
+    }
+    if (domain && inst.class) {
+      const k = resolveClass(domain, inst.class);
+      if (!k) r.err(`${p}.class`, `classe inconnue : « ${inst.class} »`);
+      else if (k.abstract) r.err(`${p}.class`, `la classe « ${inst.class} » est abstraite : elle ne s'instancie pas`);
+    }
+    return inst;
+  }).filter(Boolean);
+  noDuplicates(s.instances, 'id', 'instances', r);
+
+  s.assignments = readList(input.assignments, M_LIMITS.assignments, 'assignments', r, (a, p) => {
+    if (!isObj(a)) { r.err(p, 'doit être un objet'); return null; }
+    const out = { role: readId(a.role, `${p}.role`, r), who: readText(a.who, `${p}.who`, r, { max: 60, required: true }) };
+    if (out.role && domain && !domain.organisation.roles.some((x) => x.id === out.role)) r.err(`${p}.role`, `rôle inconnu : « ${out.role} »`);
+    return out;
+  }).filter(Boolean);
+
+  const ok = r.errors.length === 0;
+  return { ok, errors: r.errors, warnings: r.warnings, scene: ok ? s : null };
+}
+
+/**
+ * M1 + M0 → monde, au format de data/world.json (celui que World.loadJSON lit). Chaque objet passe par sanitizeObject : le monde produit
+ * est donc exactement celui que le serveur construirait. `domain` et `scene` doivent être déjà validés.
+ */
+export function buildWorld(domain, scene) {
+  const objects = scene.instances.map((inst) => {
+    const def = instantiate(domain, inst);
+    return { ...sanitizeObject(def, { ...sanitizeObject({}), id: inst.id, label: def.label }), id: inst.id };
+  });
+  const maxId = objects.reduce((m, o) => Math.max(m, Number(o.id.slice(4)) + 1), 0);
+  return { version: 1, nextObj: Math.max(scene.meta?.nextObj ?? 0, maxId), settings: scene.settings, editors: [], objects };
+}

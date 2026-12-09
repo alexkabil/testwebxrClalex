@@ -7,11 +7,23 @@ import { MODEL_ID } from '../public/js/shared.js';
 
 export const MAX_MODEL_BYTES = 25 * 1024 * 1024;
 
+/** Un message utile quand le fichier n'est pas un .glb : on devine ce que c'est vraiment. */
+function explainNotGlb(buf) {
+  const text = buf.subarray(0, 200).toString('utf8').trimStart();
+  const base = 'ce n’est pas un fichier .glb (signature « glTF » absente)';
+  if (buf[0] === 0x50 && buf[1] === 0x4b) return `${base} : c’est une archive ZIP. Décompressez-la et importez le fichier .glb qu’elle contient (ou exportez le modèle en « glTF binaire (.glb) »).`;
+  if (/^<(!doctype|html|\?xml)/i.test(text)) return `${base} : c’est une page web (HTML/XML), sans doute une page de téléchargement enregistrée à la place du fichier. Téléchargez le fichier lui-même.`;
+  if (text.startsWith('{')) return `${base} : c’est un fichier .gltf (texte JSON), qui dépend souvent d’un .bin et d’images séparés. Exportez ou convertissez-le en .glb (Blender : Exporter → glTF 2.0 → « glTF binaire (.glb) »).`;
+  if (buf.subarray(0, 3).toString('latin1') === 'OBJ' || /^(#|v |mtllib|o |g )/.test(text)) return `${base} : on dirait un fichier .obj. Convertissez-le en .glb (Blender : Importer .obj puis Exporter en glTF binaire).`;
+  return `${base}. Seul le format glTF binaire (.glb) est accepté.`;
+}
+
 /** Contrôle d'un fichier .glb avant de l'accepter (il sera téléchargé par TOUS les casques). */
 export function validateGlb(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 32) return { ok: false, error: 'fichier trop court' };
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return { ok: false, error: 'fichier vide ou trop court' };
   if (buf.length > MAX_MODEL_BYTES) return { ok: false, error: `fichier trop gros (max ${MAX_MODEL_BYTES / 1048576} Mo)` };
-  if (buf.readUInt32LE(0) !== 0x46546c67) return { ok: false, error: 'ce n’est pas un fichier .glb (signature « glTF » absente)' };
+  if (buf.readUInt32LE(0) !== 0x46546c67) return { ok: false, error: explainNotGlb(buf) };
+  if (buf.length < 32) return { ok: false, error: 'fichier trop court' };
   if (buf.readUInt32LE(4) !== 2) return { ok: false, error: 'seul glTF 2.0 est supporté' };
   if (buf.readUInt32LE(8) !== buf.length) return { ok: false, error: 'longueur incohérente (fichier tronqué ?)' };
   // premier bloc : JSON

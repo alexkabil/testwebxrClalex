@@ -42,9 +42,41 @@ Monitoring (machine serveur)  :   http://localhost:8080/monitor
 | Tourner | **Stick droit ←/→** (crans de 30°) | **Glisser** (souris/tactile) ou **E / R** |
 | Téléportation | **Stick droit vers l'avant** ou **grip**, puis relâcher | **Clic au sol** (anneau de visée) |
 | Journal | **X / Y** (panneau sur le contrôleur gauche) | **L** |
+| Menu de réglages (pseudo, couleur, vitesse, sons, fondu, retour au départ) | **B** (manette droite, s'affiche sur la gauche) | panneau « Réglages » de l'écran d'accueil / bouton **Menu** |
+| Retour au point de départ | bouton « Départ » du menu | touche **H** |
 
-Un objet n'est sélectionnable que par une personne à la fois ; une tentative sur un objet déjà pris
-est refusée (vibration + message dans le journal). Les sélections d'un joueur sont libérées à sa déconnexion.
+**Sélection** : par défaut, *le dernier joueur qui sélectionne prend l'objet* ; l'ancien propriétaire est prévenu (son, vibration, message).
+L'administrateur peut revenir au mode « propriétaire unique » (tentative refusée avec `busy`) dans *Réglages…*. Les sélections d'un joueur
+sont libérées à sa déconnexion.
+
+**Mélange des couleurs** : quand plusieurs joueurs tiennent *ou survolent* le même objet, son halo mélange leurs couleurs — additif
+(rouge + vert = jaune, par défaut), moyenne, un anneau par joueur, ou une couleur fixe de conflit (réglage de l'administrateur).
+L'objet tenu prend en plus la forme associée à son propriétaire et grossit un peu : c'est un **attribut de chaque objet** que l'administrateur coche ou non (onglet « Objet » de l'inspecteur).
+
+**Pupitre 3D** (ajout / retrait d'objets depuis la scène) : réservé aux *éditeurs*. L'administrateur donne ce droit à un joueur connecté
+(panneau « Joueurs connectés » de l'interface d'administration) ; le serveur refuse les demandes des autres (`not-editor`). Le droit suit le
+joueur (jeton) après une reconnexion. Un éditeur ne peut pas retirer le décor non sélectionnable.
+
+**Rayon de pointage** : il ne traverse rien. Le plus proche de tout ce qui est visable (objets sélectionnables, boutons, autres joueurs) *et* du décor non
+sélectionnable l'emporte ; on ne vise pas à travers un mur. Pour un décor lourd ou un sol qui gêne, l'administrateur décoche « Rayon » sur cet objet.
+
+**Info-bulle d'objet** : sur un objet pointé que l'on ne tient pas, elle indique son nom, qui le tient et qui le regarde. Sur un objet **que l'on tient**, elle reste
+affichée même quand le rayon est ailleurs et devient un petit panneau de réglage des *paramètres d'expérimentation* (fictifs pour l'instant) : **Trouvé** (booléen),
+**Confiance** (0 à 5) et **Étiquette** (aucune / cible / leurre / neutre). Elle disparaît dès que l'on relâche l'objet ; seul le propriétaire (et l'administrateur,
+depuis l'inspecteur) peut modifier ces valeurs, le serveur vérifie. Les changements sont enregistrés dans l'enregistrement de session (événement `param`).
+
+**Pointer un joueur** : le joueur visé voit l'écran se teinter à la couleur de celui qui le pointe (couleurs mélangées s'ils sont plusieurs), entend un signal et
+reçoit un message dans son journal. La teinte se désactive dans les réglages (confort / photosensibilité) ; le message reste.
+
+**Pupitre 3D** : l'administrateur le fait glisser sur le plan (carré orange « P ») ou règle sa position et sa **hauteur** (0,3 à 2,5 m) dans *Réglages…*.
+
+**Déplacement** : le décor n'empêche jamais de se déplacer (clic au sol, arc de téléportation) ; il arrête seulement le rayon de *sélection*.
+
+**Confort** : info-bulle sur l'objet visé (nom, qui le tient / le regarde), retours sonores (désactivables), fondu au noir à la
+téléportation (désactivable), vitesse réglable, couleurs libres choisies parmi la palette (les couleurs prises sont barrées).
+Dans l'administration : annuler / rétablir (Ctrl+Z / Ctrl+Y), centrer le plan sur un objet (double-clic dans la liste) ou un joueur, décor
+non sélectionnable en contour pointillé ou masqué. Dans le monitoring : case « Afficher les objets non sélectionnables » (masqués par défaut :
+une grande ville ne cache plus les objets).
 
 ## Monitoring
 
@@ -55,6 +87,14 @@ est refusée (vibration + message dans le journal). Les sélections d'un joueur 
 - **Dans le casque / sur le client** : panneau de journal (interactions des autres joueurs, connexion,
   téléportations, état XR, erreurs). Les erreurs et avertissements apparaissent aussi en bandeau devant
   les yeux. Les erreurs JS (`error`, promesses rejetées, `console.error/warn`) sont **remontées au serveur**.
+
+## Enregistrement et analyse des sessions
+
+Dans le monitoring (`http://localhost:8080/monitor`), le panneau **Enregistrement & analyse** démarre et arrête l'enregistrement des événements des joueurs
+(arrivées/départs, sélections, déselections, refus, positions, téléportations, changements de mode, modifications de la scène). À l'arrêt, un **fichier
+d'analyse** est créé : distance parcourue, temps immobile, nombre et occurrence des objets sélectionnés, durée de sélection, par joueur et par objet. Les
+résultats s'affichent dans la page et se téléchargent (JSON, CSV joueurs, CSV sélections, fichier brut JSON Lines). Fichiers dans `data/recordings/`.
+Détails, formats et fonctions d'analyse : [`docs/05-enregistrement-et-analyse.md`](docs/05-enregistrement-et-analyse.md).
 
 ## Administration de la scène
 
@@ -71,14 +111,34 @@ changer leurs **matériaux et shaders**, et leur donner des **animations**. Tout
 Réservée à la machine serveur par défaut. Pour l'ouvrir au réseau (non recommandé) : `ALLOW_REMOTE_ADMIN=1 ADMIN_TOKEN=un-secret-long npm start`,
 puis `https://<IP>:8443/admin?token=un-secret-long`. Détails, protocole et sécurité : [`docs/04-administration.md`](docs/04-administration.md).
 
+## Importer des fichiers 3D (.glb, .fbx)
+
+Le serveur n'accepte que du **glTF binaire (.glb)**, format autonome et vérifiable. Les fichiers **.fbx** sont donc convertis en .glb *dans le navigateur de l'administrateur*
+(chargeur FBX de three.js → export glTF), puis envoyés et contrôlés comme n'importe quel .glb (≤ 25 Mo, textures intégrées au fichier, sans lien externe).
+
+- **Un modèle** : bouton *Importer .glb / .fbx* (ou glisser-déposer sur le plan). Tout le fichier devient un seul objet, animations comprises.
+- **Une scène** : bouton *Scène 3D…* (.fbx ou .glb contenant plusieurs objets). Chaque objet de premier niveau devient un objet XR distinct, **placé comme dans le fichier**, avec ses paramètres.
+  Une fenêtre liste les objets détectés (cocher / renommer, *sélectionnable*, *rayon*, *forme*, *trouvé*, *confiance*, *étiquette*) et propose l'unité du fichier
+  (un FBX est le plus souvent en centimètres) et de poser la scène sur le sol.
+- **Où mettre les paramètres dans le fichier ?** Le chargeur FBX ne transmet pas les propriétés personnalisées ; on les écrit donc dans le **nom du nœud** :
+  `Chaise__selectable=0__found=1__tag=cible` (clés : `selectable`, `rayon`, `forme`, `found`, `level`, `tag`, `label`, `category` ; booléens `0/1/oui/non`).
+  Pour un **.glb**, les propriétés personnalisées du logiciel (Blender : *Custom Properties*) sont lues aussi. Un fichier `.json` `{ "Chaise": { "selectable": false } }` peut les fournir.
+- Autres formats (.obj, .gltf, .dae, .blend…) : les exporter en .glb depuis le logiciel d'origine. L'export/import **JSON de scène** (objets + modèles + tous leurs paramètres) reste le moyen de sauvegarder / transférer une scène complète.
+- Exemple de fichier : `test/fixtures/scene-exemple.fbx` (trois cubes avec paramètres dans leurs noms).
+
+## Modèle de domaine (MASCARET) — phase 0
+
+Le monde actuel est **décrit** par un modèle de domaine (M1, `.xrm.json`) et une scène (M0, `.xrs.json`), et un outil vérifie que ces fichiers reconstruisent **exactement** le monde
+d'origine : `npm run derive` (voir [docs/07](docs/07-guide-modelisation-de-domaine.md), conception dans [docs/06](docs/06-metamodele-mascaret.md)). Le serveur ne lit pas encore ces fichiers.
+
 ## Tests
 
 ```powershell
 npm test
 ```
 
-Lance un serveur éphémère (ports et dossier de données propres) et vérifie l'administration de bout en bout : protocole, assainissement,
-shaders, import de `.glb`, export/import, persistance au redémarrage, accès et sécurité, calcul des animations.
+Cinq suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
+de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) et **métamodèle** (validation, héritage, rétro-modélisation et vérification du round-trip).
 
 ## Architecture
 
@@ -89,11 +149,15 @@ server/
   cert.js    certificat auto-signé avec les IP locales en SAN
   admin.js   messages d'administration, import de modèles, export/import de scène
   store.js   persistance (data/world.json) et bibliothèque de modèles (data/models/)
+  recorder.js, analysis.js   enregistrement des sessions (data/recordings/) et fonctions d'analyse
 public/
   index.html, js/main.js       rendu three.js, sessions WebXR VR/AR, boucle
   js/controls.js               locomotion + interaction (XR et clavier/souris)
   js/avatars.js, scene.js      avatars distants, décor et objets
   js/hud.js, logger.js, net.js panneau XR, journal/erreurs, WebSocket (reconnexion auto)
+  js/menu.js, panel3d.js       menu de réglages sur la manette, pupitre 3D (éditeurs)
+  js/colormix.js, audio.js, fade.js, pointalert.js  mélange de couleurs, sons, fondu, teinte « on me pointe »
+  js/tooltip.js                info-bulle d'objet (info ou réglage des paramètres d'expérimentation)
   monitor.html, js/monitor.js  interface de monitoring
   admin.html, js/admin.js      interface d'administration 2D (plan, inspecteur, aperçu 3D)
   js/shared.js                 schéma des objets + validation (partagé serveur / navigateur)
@@ -101,7 +165,7 @@ public/
 ```
 
 Protocole JSON (WebSocket `/ws`) : client → `hello`, `pose` (15 Hz), `select`, `deselect`, `log`, `mode`,
-`rename`, `ping`/`stats` ; serveur → `welcome`, `join`, `leave`, `user`, `poses`, `sel`, `deny`, `event`, `pong`.
+`rename`, `hover`, `point` (joueur pointé), `setParam` (paramètres d'expérimentation de l'objet tenu), `setColor`, `addObject`/`removeObject` (éditeurs), `ping`/`stats` ; serveur → `welcome`, `join`, `leave`, `user`, `poses`, `sel` (avec `prev` en cas de prise), `hover`, `pointed`, `perm`, `colorRejected`, `deny`, `event`, `pong`.
 Un client natif (Unity, Godot, OpenXR C++) peut parler le même protocole.
 
 ## À propos d'OpenXR

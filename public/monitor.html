@@ -39,6 +39,22 @@
   .lv.info { color:var(--info); } .lv.warn { color:var(--warn); } .lv.error { color:var(--err); } .lv.debug { color:#8a94a8; }
   .col2 { display:flex; flex-direction:column; gap:14px; min-width:0; }
   .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  button.primary { background:#1d4ed8; border-color:transparent; font-weight:600; } button.danger { color:var(--err); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .recbar { display:flex; gap:8px; padding:10px 14px; flex-wrap:wrap; align-items:center; }
+  .recbar input { flex:1; min-width:160px; }
+  .recinfo { padding:0 14px 10px; color:var(--dim); font-size:12px; min-height:1.4em; }
+  .rec-dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--err); margin-right:6px; animation:blink 1s infinite; }
+  @keyframes blink { 50% { opacity:.25; } }
+  .badge { padding:1px 9px; border-radius:999px; border:1px solid var(--line); font-size:11px; color:var(--dim); text-transform:none; letter-spacing:0; }
+  .badge.live { color:var(--err); border-color:#7a2a2a; }
+  #rec-list table td { padding:5px 10px; } #rec-list .acts { white-space:nowrap; display:flex; gap:5px; flex-wrap:wrap; }
+  #rec-list a, #rec-analysis a { color:#9fd4ff; font-size:12px; text-decoration:none; border:1px solid var(--line); border-radius:6px; padding:2px 7px; }
+  #rec-list a:hover { border-color:#3a4a73; }
+  .an { padding:12px 14px; border-top:1px solid var(--line); }
+  .an h3 { margin:12px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.07em; color:var(--dim); }
+  .an table { font-size:12.5px; } .an td, .an th { padding:4px 9px; } .an .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .an .hint { color:var(--dim); font-size:12px; margin:4px 0 8px; }
   .chip { padding:1px 8px; border-radius:999px; font-size:11px; border:1px solid var(--line); }
 </style>
 </head>
@@ -56,12 +72,23 @@
 
 <main>
   <div class="col2">
+    <section id="rec">
+      <h2>Enregistrement &amp; analyse <span class="sp"></span><span id="rec-badge" class="badge">inactif</span></h2>
+      <div class="recbar">
+        <input id="rec-name" placeholder="Nom de la session (ex. Essai salle A)" maxlength="60">
+        <button id="rec-start" class="primary" title="Enregistre les arrivées/départs, sélections, déselections, refus, positions (5 Hz), téléportations, changements de mode et modifications de la scène">● Démarrer</button>
+        <button id="rec-stop" class="danger" disabled title="Termine l'enregistrement et crée le fichier d'analyse">■ Arrêter</button>
+      </div>
+      <div class="recinfo" id="rec-live">Aucun enregistrement en cours. Les joueurs déjà connectés sont inclus au démarrage.</div>
+      <div id="rec-list"></div>
+      <div id="rec-analysis"></div>
+    </section>
     <section>
       <h2>Clients connectés</h2>
       <div id="clients"></div>
     </section>
     <section>
-      <h2>Plan (vue de dessus)</h2>
+      <h2>Plan (vue de dessus) <span class="sp"></span><label style="text-transform:none;letter-spacing:0;font-weight:400;display:flex;gap:6px;align-items:center" title="Les objets non sélectionnables (décor : ville, sol…) sont masqués par défaut ; cochez pour les voir en contour pointillé"><input type="checkbox" id="show-decor"> Afficher les objets non sélectionnables</label></h2>
       <canvas id="map" width="720" height="720"></canvas>
     </section>
     <section>

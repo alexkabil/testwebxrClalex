@@ -69,34 +69,62 @@ function renderState() {
         <td>${u.sel.map((id) => esc(s.objects.find((o) => o.id === id)?.label ?? id)).join(', ') || '–'}</td></tr>`;
     }).join('')}</tbody></table>` : '<div class="empty">Aucun client connecté</div>';
 
+  renderObjectChips();
+  renderRec(s.recording);
+  drawMap();
+}
+
+function renderObjectChips() {
+  const s = state;
   const byId = new Map(s.users.map((u) => [u.id, u]));
-  const taken = s.objects.filter((o) => o.sel);
+  const shown = s.objects.filter(visibleObject);
+  const taken = shown.filter((o) => o.sel);
   $('objects').innerHTML = `<div style="padding:10px 14px" class="chips">${
-    s.objects.map((o) => {
+    shown.map((o) => {
       const u = o.sel && byId.get(o.sel);
       const c = u ? u.color : '#3a4566';
       return `<span class="chip" style="border-color:${esc(c)};${u ? `color:${esc(c)}` : 'color:var(--dim)'}" title="${esc(o.id)}">${esc(o.label)}${u ? ` · ${esc(u.name)}` : ''}</span>`;
-    }).join('')}</div><div style="padding:0 14px 10px;color:var(--dim);font-size:12px">${taken.length}/${s.objects.length} sélectionnés</div>`;
-
-  drawMap();
+    }).join('')}</div><div style="padding:0 14px 10px;color:var(--dim);font-size:12px">${taken.length}/${shown.length} sélectionnés${shown.length < s.objects.length ? ` · ${s.objects.length - shown.length} décor masqué(s)` : ''}</div>`;
 }
 
 /* ------------------------------------------------------------------ plan */
 const fwd = (q) => [-2 * (q[3] * q[5] + q[6] * q[4]), -(1 - 2 * (q[3] * q[3] + q[4] * q[4]))]; // (x, z) de l'axe -Z
 
+/* Objets non sélectionnables (décor : ville, sol…) : masqués par défaut sur le plan. Un grand modèle y couvrirait tous les autres
+   objets ; le plan ne dessine d'ailleurs JAMAIS un modèle en aplat, seulement en contour pointillé quand on choisit de l'afficher. */
+let showDecor = (() => { try { return localStorage.getItem('xr-monitor-decor') === '1'; } catch { return false; } })();
+$('show-decor').checked = showDecor;
+$('show-decor').addEventListener('change', (e) => {
+  showDecor = e.target.checked;
+  try { localStorage.setItem('xr-monitor-decor', showDecor ? '1' : '0'); } catch { /* ignoré */ }
+  if (state?.objects) { drawMap(); renderObjectChips(); }
+});
+const visibleObject = (o) => showDecor || o.selectable !== false;
+
 function drawMap() {
-  const cv = $('map'), g = cv.getContext('2d'), W = cv.width, R = 20;
+  const cv = $('map'), g = cv.getContext('2d'), W = cv.width, FL = state.settings?.floorRadius ?? 18, R = Math.max(20, FL * 1.12);
   const px = (x) => W / 2 + (x / R) * (W / 2 - 14), pz = (z) => W / 2 + (z / R) * (W / 2 - 14);
   const k = (W / 2 - 14) / R;
   g.clearRect(0, 0, W, W);
   g.strokeStyle = '#1c2540'; g.lineWidth = 1;
-  for (let r = 5; r <= 20; r += 5) { g.beginPath(); g.arc(W / 2, W / 2, r * k, 0, 7); g.stroke(); }
+  const ring = FL > 60 ? 50 : 5;
+  for (let r = ring; r <= R; r += ring) { g.beginPath(); g.arc(W / 2, W / 2, r * k, 0, 7); g.stroke(); }
   g.beginPath(); g.moveTo(14, W / 2); g.lineTo(W - 14, W / 2); g.moveTo(W / 2, 14); g.lineTo(W / 2, W - 14); g.stroke();
-  g.strokeStyle = '#3552c9'; g.lineWidth = 2; g.beginPath(); g.arc(W / 2, W / 2, 18 * k, 0, 7); g.stroke();
-  g.fillStyle = '#51608a'; g.font = '16px system-ui'; g.fillText('5 m', W / 2 + 5 * k + 4, W / 2 - 4);
+  g.strokeStyle = '#3552c9'; g.lineWidth = 2; g.beginPath(); g.arc(W / 2, W / 2, FL * k, 0, 7); g.stroke();
+  g.fillStyle = '#51608a'; g.font = '16px system-ui'; g.fillText(`${ring} m`, W / 2 + ring * k + 4, W / 2 - 4);
 
   const byId = new Map(state.users.map((u) => [u.id, u]));
   for (const o of state.objects) {
+    if (o.selectable === false) {                           // décor : dessiné (sous les autres) seulement si demandé
+      if (!showDecor) continue;
+      const x = px(o.p[0]), z = pz(o.p[2]), r = Math.max(5, o.s * (o.kind === 'model' ? 1.05 : 1.7) * k);
+      g.setLineDash([8, 6]); g.strokeStyle = '#8fa0c8aa'; g.lineWidth = 1.5;
+      g.strokeRect(x - r, z - r, r * 2, r * 2); g.setLineDash([]);
+      g.fillStyle = '#8fa0c8'; g.font = '14px system-ui'; g.fillText(`${o.label} (décor)`, x - r + 4, z - r + 16);
+    }
+  }
+  for (const o of state.objects) {
+    if (o.selectable === false) continue;
     const u = o.sel && byId.get(o.sel), x = px(o.p[0]), z = pz(o.p[2]), r = 3 + o.s * 9;
     g.fillStyle = u ? u.color : '#8892ad';
     g.fillRect(x - r, z - r, r * 2, r * 2);
@@ -150,3 +178,96 @@ function renderLogs() {
   if (stick) box.scrollTop = box.scrollHeight;
 }
 setInterval(renderLogs, 250);
+
+/* -------------------------------------------------------------- enregistrement */
+const recApi = (method, p, body) => fetch(p, { method, headers: { 'x-requested-with': 'xr-monitor', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+const fmtDate = (t) => new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
+const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+let recActive = false, recStatus = { active: false }, recErr = '';
+
+function renderRec(r) {
+  r = r ?? { active: false };
+  const changed = r.active !== recActive;
+  recActive = r.active; recStatus = r;
+  $('rec-start').disabled = r.active; $('rec-stop').disabled = !r.active; $('rec-name').disabled = r.active;
+  const b = $('rec-badge');
+  b.className = `badge${r.active ? ' live' : ''}`;
+  b.innerHTML = r.active ? '<span class="rec-dot"></span>REC' : 'inactif';
+  updateRecLive();
+  if (changed) loadRecordings();
+}
+function updateRecLive() {
+  const el = $('rec-live');
+  if (recErr) { el.innerHTML = `<span style="color:var(--err)">${esc(recErr)}</span>`; return; }
+  el.textContent = recStatus.active
+    ? `« ${recStatus.name} » — ${mmss((Date.now() - recStatus.startedAt) / 1000)} · ${recStatus.events} événements · ${recStatus.users} joueur(s) · ${(recStatus.bytes / 1024).toFixed(0)} Ko`
+    : 'Aucun enregistrement en cours. Les joueurs déjà connectés sont inclus au démarrage.';
+}
+setInterval(updateRecLive, 1000);
+setInterval(() => { if (recActive) loadRecordings(); }, 3000);   // la liste suit la session en cours (événements, joueurs)
+
+$('rec-start').onclick = async () => {
+  recErr = '';
+  const r = await recApi('POST', '/api/rec/start', { name: $('rec-name').value }).then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
+  if (!r.ok) recErr = r.error || 'démarrage impossible';
+  updateRecLive();
+};
+$('rec-stop').onclick = async () => {
+  recErr = '';
+  const r = await recApi('POST', '/api/rec/stop').then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
+  if (!r.ok) recErr = r.error || 'arrêt impossible';
+  await loadRecordings();
+  if (r.ok) showAnalysis(r.id);                       // l'analyse s'affiche dès l'arrêt
+};
+
+async function loadRecordings() {
+  const j = await recApi('GET', '/api/rec').then((x) => x.json()).catch(() => null);
+  if (!j) return;
+  $('rec-list').innerHTML = j.recordings.length ? `<table><thead><tr><th>Session</th><th>Début</th><th>Durée</th><th>Événements</th><th>Joueurs</th><th>Fichiers</th></tr></thead><tbody>${
+    j.recordings.map((r) => `<tr><td><b>${esc(r.name)}</b>${r.active ? ' <span class="badge live">en cours</span>' : r.reason === 'interrupted' ? ' <span class="badge" title="arrêt brutal du serveur">interrompu</span>' : ''}</td>
+      <td>${fmtDate(r.startedAt)}</td><td>${r.durationSec == null ? '–' : mmss(r.durationSec)}</td><td>${r.events ?? '–'}</td><td>${r.users ?? '–'}</td>
+      <td><div class="acts">${r.active ? '' : `<button data-an="${esc(r.id)}">Analyse</button>
+        <a href="/api/rec/${esc(r.id)}/analysis" download="${esc(r.id)}-analyse.json" title="Fichier d'analyse (JSON)">analyse.json</a>
+        <a href="/api/rec/${esc(r.id)}/analysis.csv" title="Une ligne par joueur">joueurs.csv</a>
+        <a href="/api/rec/${esc(r.id)}/selections.csv" title="Une ligne par sélection">sélections.csv</a>
+        <a href="/api/rec/${esc(r.id)}/raw" title="Tous les événements (JSON Lines)">brut.jsonl</a>
+        <button class="danger" data-del="${esc(r.id)}" title="Supprimer">✕</button>`}</div></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucun enregistrement</div>';
+}
+$('rec-list').onclick = async (e) => {
+  const an = e.target.closest('[data-an]'), del = e.target.closest('[data-del]');
+  if (an) showAnalysis(an.dataset.an);
+  if (del && confirm('Supprimer cet enregistrement et son analyse ?')) {
+    await recApi('DELETE', `/api/rec/${del.dataset.del}`);
+    $('rec-analysis').innerHTML = '';
+    loadRecordings();
+  }
+};
+
+async function showAnalysis(id) {
+  const box = $('rec-analysis');
+  box.innerHTML = '<div class="an">Chargement de l’analyse…</div>';
+  const res = await recApi('GET', `/api/rec/${id}/analysis`);
+  if (!res.ok) { box.innerHTML = `<div class="an" style="color:var(--err)">Analyse indisponible (${res.status})</div>`; return; }
+  const a = await res.json();
+  const f1 = (v) => (v == null ? '–' : Number(v).toFixed(1)), pct = (v) => `${Math.round(v * 100)} %`;
+  box.innerHTML = `<div class="an">
+    <b>${esc(a.meta.name)}</b> — ${fmtDate(a.meta.startedAt)} · durée ${mmss(a.meta.durationSec)} · ${a.meta.events} événements · ${a.meta.users} joueur(s)${a.meta.endReason === 'interrupted' ? ' · <span style="color:var(--warn)">session interrompue</span>' : ''}
+    <h3>Par joueur</h3>
+    <table><thead><tr><th>Joueur</th><th class="num">Présence</th><th class="num">Marche (m)</th><th class="num">Téléport. (m · nb)</th><th class="num">Immobile</th><th class="num">Sélections (objets)</th><th class="num">Tenue : total · moy · max (s)</th><th class="num">Refus</th></tr></thead><tbody>${
+      a.users.map((u) => `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b> <small style="color:var(--dim)">${esc(u.id)}</small></td><td class="num">${mmss(u.connectedSec)}</td>
+        <td class="num">${f1(u.distance.walkedM)}</td><td class="num">${f1(u.distance.teleportM)} · ${u.distance.teleports}</td>
+        <td class="num">${f1(u.idle.idleSec)} s (${pct(u.idle.idleRatio)})<br><small style="color:var(--dim)">${u.idle.periods} période(s), max ${f1(u.idle.longestSec)} s</small></td>
+        <td class="num">${u.selection.count} (${u.selection.distinctObjects})</td>
+        <td class="num">${f1(u.selection.totalHoldSec)} · ${f1(u.selection.avgHoldSec)} · ${f1(u.selection.maxHoldSec)}</td><td class="num">${u.selection.denied}</td></tr>`).join('')}</tbody></table>
+    <h3>Objets sélectionnés (tous joueurs)</h3>
+    ${a.objects.length ? `<table><thead><tr><th>Objet</th><th class="num">Sélections</th><th class="num">Joueurs</th><th class="num">Temps total (s)</th><th class="num">Moyenne (s)</th></tr></thead><tbody>${
+      a.objects.map((o) => `<tr><td>${esc(o.label)} <small style="color:var(--dim)">${esc(o.id)}</small></td><td class="num">${o.count}</td><td class="num">${o.users}</td><td class="num">${f1(o.totalSec)}</td><td class="num">${f1(o.avgSec)}</td></tr>`).join('')}</tbody></table>` : '<div class="hint">Aucun objet sélectionné pendant cette session.</div>'}
+    <h3>Détail des sélections</h3>
+    ${a.users.some((u) => u.selection.sessions.length) ? `<table><thead><tr><th>Joueur</th><th>Objet</th><th>Début</th><th class="num">Durée (s)</th><th>Fin</th></tr></thead><tbody>${
+      a.users.flatMap((u) => u.selection.sessions.map((s) => ({ u, s }))).sort((x, y) => x.s.startTs - y.s.startTs).map(({ u, s }) =>
+        `<tr><td>${esc(u.name)}</td><td>${esc(s.label)}</td><td>${hhmmss(s.startTs)}</td><td class="num">${f1(s.sec)}</td><td>${{ deselect: 'désélection', leave: 'départ du joueur', end: 'fin de l’enregistrement' }[s.closedBy] ?? s.closedBy}</td></tr>`).join('')}</tbody></table>` : '<div class="hint">Aucune sélection.</div>'}
+    <div class="hint">La marche est mesurée par pas d’une seconde (précision ≈ ±1 m sur une session courte) ; les téléportations sont comptées à part. « Immobile » : moins de 15 cm par seconde pendant au moins 2 s ; tourner la tête ne compte pas comme un mouvement.</div>
+  </div>`;
+}
+
+loadRecordings();

@@ -7,13 +7,16 @@
 //  PC   : ZQSD/WASD/flèches = déplacement (Maj = rapide) · E/R = rotation · glisser = regarder
 //         clic sur un objet = sélectionner / désélectionner · clic au sol = téléportation
 import * as THREE from 'three';
-import { FLOOR_HALF } from './scene.js';
+import { floor } from './scene.js';
 import { log } from './logger.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const EYE = 1.6;
 const SNAP = THREE.MathUtils.degToRad(30);
-const MOVE_SPEED = 2.4;
+// la vitesse de marche est un réglage du joueur (this.speed, mémorisé dans le navigateur)
+const DEFAULT_SPEED = 2.4;
+const MIN_SPEED = 0.8, MAX_SPEED = 6;
+const SPEED_KEY = 'xr-speed';
 const DEADZONE = 0.16;
 const ARC_POINTS = 32;
 const ARC_SPEED = 8;
@@ -27,8 +30,26 @@ export class Controls {
     this.me = { id: null, color: '#ffffff' };
     this.raycaster = new THREE.Raycaster();
     this.raycaster.far = 40;
-    this.hoverIds = new Set();
+    this.hoverIds = new Set();      // objets pointés par MOI (envoyés au serveur : les autres joueurs les voient)
+    this.hoverUis = new Set();      // boutons du pupitre pointés
+    this.pointedId = null;          // l'objet pointé (info-bulle)
+    this.pointedUser = null;        // le joueur pointé par mon rayon (ou null)
+    this.hoverUsers = new Set();
+    this.lastPointSent = null;
+    this.occCache = {};             // cache du lancer de rayon contre le décor (voir occlusion)
+    this.users = null;              // RemoteUsers : volumes visables des autres joueurs (fourni par main.js)
+    this.tooltip = null;            // info-bulle interactive (fournie par main.js)
+    this.lastHoverSent = '';
     this.onToggleHud = null;
+    this.menu = null;               // XRMenu (couleur, pseudo, vitesse…), branché par main.js
+    this.ui = null;                 // pupitre 3D (éditeurs seulement), branché par main.js
+    this.onToggleMenu = null;       // bouton B de la manette droite
+    this.onSpeedChange = null;
+    this.fade = null;               // fondu à la téléportation (confort)
+    this.sfx = null;                // retours sonores (confort)
+    this.spawnSeed = 1;
+    this.speed = DEFAULT_SPEED;
+    try { const v = parseFloat(localStorage.getItem(SPEED_KEY)); if (Number.isFinite(v)) this.speed = THREE.MathUtils.clamp(v, MIN_SPEED, MAX_SPEED); } catch { /* stockage indisponible */ }
     this.onControllerConnected = null;
     this.lastActive = null;
 
@@ -48,16 +69,38 @@ export class Controls {
     this.tmp = { v1: new THREE.Vector3(), v2: new THREE.Vector3(), v3: new THREE.Vector3(), q: new THREE.Quaternion(), m: new THREE.Matrix4() };
   }
 
+  /** Règle la vitesse de marche (m/s) : bornée, arrondie au dixième, mémorisée. Purement locale. */
+  setSpeed(v) {
+    this.speed = Math.round(THREE.MathUtils.clamp(v, MIN_SPEED, MAX_SPEED) * 10) / 10;
+    try { localStorage.setItem(SPEED_KEY, String(this.speed)); } catch { /* ignoré */ }
+    this.onSpeedChange?.(this.speed);
+  }
+
   setIdentity(id, color) {
-    this.me.id = id; this.me.color = color;
+    this.me.id = id; this.me.color = color; this.objects.meId = id;
     for (const m of Object.values(this.mats)) { m.color.set(color); m.emissive?.set(color); }
     this.objects.colorOf = (uid) => (uid === id ? color : this.userColor?.(uid) ?? '#ffffff');
     this.objects.refreshAll();
   }
 
+  /** Point de départ du joueur : un cercle de 11 m (réduit si la zone navigable est plus petite), face au centre. */
+  spawnPoint() {
+    const a = (this.spawnSeed * 2.399963) % (Math.PI * 2);
+    const r = Math.min(11, floor.half - 1);
+    return { a, x: Math.sin(a) * r, z: Math.cos(a) * r };
+  }
+
+  /** Retour au point de départ (menu) : avec le fondu, comme une téléportation. */
+  home() {
+    const { a, x, z } = this.spawnPoint();
+    this.teleportTo(x, z, 'départ');
+    this.rig.rotation.y = a; this.d.yaw = a;
+  }
+
   spawn(seed) {
-    const a = (seed * 2.399963) % (Math.PI * 2);
-    this.rig.position.set(Math.sin(a) * 11, 0, Math.cos(a) * 11);
+    this.spawnSeed = seed;
+    const { a, x, z } = this.spawnPoint();
+    this.rig.position.set(x, 0, z);
     this.rig.rotation.y = a; // regarde vers le centre
     this.d.yaw = a;          // le mode bureau réécrit rig.rotation.y depuis d.yaw
   }
@@ -125,6 +168,7 @@ export class Controls {
       if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'l' && !e.repeat) { this.onToggleHud?.(); return; }
+      if (k === 'h' && !e.repeat) { this.home(); return; }                 // retour au point de départ
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
       d.keys.add(k);
     });
@@ -171,20 +215,27 @@ export class Controls {
     this.net.send({ t: it.sel === this.me.id ? 'deselect' : 'select', id });
   }
 
+  /** Téléportation : derrière un court fondu au noir (confort) ; la position est modifiée AU MILIEU du fondu. */
   teleportTo(x, z, via) {
+    const go = () => this.teleportNow(x, z, via);
+    if (this.fade) this.fade.run(go); else go();
+  }
+
+  teleportNow(x, z, via) {
     const head = this.camera.getWorldPosition(this.tmp.v3);
     this.rig.position.x += x - head.x;
     this.rig.position.z += z - head.z;
     this.clampToFloor();
-    log('info', 'locomotion', `Téléportation (${via}) → (${x.toFixed(1)}, ${z.toFixed(1)})`);
+    this.sfx?.play('teleport');
+    log('info', 'locomotion', `Téléportation (${via}) → (${x.toFixed(1)}, ${z.toFixed(1)})`, { data: JSON.stringify({ x: +x.toFixed(2), z: +z.toFixed(2), via: String(via) }) });   // `data` : exploité par l'enregistrement
   }
 
   clampToFloor() {
     this.rig.updateMatrixWorld(true);
     const head = this.camera.getWorldPosition(this.tmp.v3);
     const r = Math.hypot(head.x, head.z);
-    if (r > FLOOR_HALF) {
-      const k = FLOOR_HALF / r;
+    if (r > floor.half) {
+      const k = floor.half / r;
       this.rig.position.x += head.x * k - head.x;
       this.rig.position.z += head.z * k - head.z;
     }
@@ -225,22 +276,101 @@ export class Controls {
   onTrigger(st) {
     this.lastActive = st;
     if (st.aimStick || st.aimSqueeze) return;
+    // un bouton du menu de manette : on l'actionne et on ne touche PAS aux objets situés derrière
+    if (st.menuBtn) {
+      if (st.menuBtn.enabled) { this.sfx?.play('ui'); st.menuBtn.action(); this.menu.dirty = true; this.pulse(st, 0.3, 30); }
+      else this.pulse(st, 0.1, 20);
+      return;
+    }
+    if (st.hoverUi) { this.pressUi(st.hoverUi); return; }              // un bouton du pupitre 3D
     if (st.hover) this.toggleObject(st.hover);
     else this.pulse(st, 0.1, 20);
   }
 
+  /** Actionne un bouton 3D : chaque bouton porte sa fonction dans `userData.ui`. */
+  pressUi(mesh) {
+    this.sfx?.play('ui');
+    mesh.userData.ui();
+    this.ui?.pressed(mesh);
+    this.pulse(this.lastActive, 0.4, 40);
+  }
+
+  /** Tout ce que le rayon peut toucher : objets sélectionnables, boutons du pupitre 3D, info-bulle interactive, autres joueurs. */
+  pickables() {
+    const l = [...this.objects.meshes];
+    if (this.ui?.visible) l.push(...this.ui.meshes);
+    if (this.tooltip?.interactive) l.push(this.tooltip.mesh);
+    if (this.users) l.push(...this.users.pickMeshes());
+    return l;
+  }
+
+  /**
+   * Le rayon (déjà placé dans this.raycaster) ne TRAVERSE rien : le plus proche de tout ce qui est visable (objets, boutons, joueurs)
+   * ET de tout le décor non sélectionnable l'emporte. @returns {{hit:object|null, blocked:{distance:number,point:THREE.Vector3}|null}}
+   */
+  cast(slot) {
+    const hit = this.raycaster.intersectObjects(this.pickables(), false)[0] ?? null;
+    const occ = this.occlusion(slot);
+    if (occ && (!hit || occ.distance < hit.distance)) return { hit: null, blocked: occ };
+    return { hit, blocked: null };
+  }
+
+  /**
+   * Premier élément de décor touché par le rayon. Le décor peut être très lourd (une ville entière) : le résultat est gardé tant que le
+   * rayon bouge à peine (au plus 120 ms). Un impact au ras du sol, venant d'en haut, est le SOL du décor, pas un obstacle : la
+   * téléportation reste possible (sinon un modèle de ville avec son sol interdirait de se téléporter n'importe où).
+   */
+  occlusion(slot) {
+    const list = this.objects.occluders();
+    if (!list.length) return null;
+    const r = this.raycaster.ray, now = performance.now();
+    const c = (this.occCache[slot] ??= { t: 0, o: new THREE.Vector3(), d: new THREE.Vector3(), res: null });
+    if (now - c.t > 120 || c.o.distanceToSquared(r.origin) > 4e-4 || c.d.dot(r.direction) < 0.9998) {
+      c.t = now; c.o.copy(r.origin); c.d.copy(r.direction);
+      const hits = this.raycaster.intersectObjects(list, false);
+      const h = hits.find((x) => !(x.point.y < 0.25 && r.direction.y < 0));
+      c.res = h ? { distance: h.distance, point: h.point.clone() } : null;
+    }
+    return c.res;
+  }
+
+  /** Envoie au serveur les objets que je pointe (seulement quand ça change) : les autres me voient les survoler. */
+  reportHover() {
+    const ids = [...this.hoverIds].sort().slice(0, 3);
+    const key = ids.join('|');
+    if (key === this.lastHoverSent) return;
+    this.lastHoverSent = key;
+    this.net.send({ t: 'hover', ids });
+  }
+
   desktopClick() {
     const d = this.d;
-    if (d.hoverId) this.toggleObject(d.hoverId);
+    if (d.hoverBtn) { this.sfx?.play('ui'); if (d.hoverBtn.enabled) d.hoverBtn.action(); }
+    else if (d.hoverUi) this.pressUi(d.hoverUi);
+    else if (d.hoverId) this.toggleObject(d.hoverId);
     else if (d.floor) this.teleportTo(d.floor.x, d.floor.z, 'souris');
   }
 
   /* ----------------------------------------------------------------- update */
   update(dt) {
     this.hoverIds.clear();
+    this.hoverUis.clear();
+    this.hoverUsers.clear();
     if (this.renderer.xr.isPresenting) this.updateXR(dt);
     else this.updateDesktop(dt);
-    this.objects.setHover(this.hoverIds, this.me.color);
+    this.objects.setLocalHover(this.hoverIds);
+    this.ui?.setHover(this.hoverUis, this.me.color);
+    this.pointedId = [...this.hoverIds][0] ?? null;
+    this.pointedUser = [...this.hoverUsers][0] ?? null;
+    this.reportHover();
+    this.reportPoint();
+  }
+
+  /** Dit au serveur quel joueur je pointe (seulement quand ça change) : il le prévient (teinte d'écran chez lui). */
+  reportPoint() {
+    if (this.pointedUser === this.lastPointSent) return;
+    this.lastPointSent = this.pointedUser;
+    this.net.send({ t: 'point', uid: this.pointedUser });
   }
 
   updateXR(dt) {
@@ -270,6 +400,11 @@ export class Controls {
             if (pressed && !st.prev[b]) this.onToggleHud?.();
             st.prev[b] = pressed;
           }
+        } else if (st.hand === 'right') {
+          // bouton B (index 5) : ouvre / ferme le menu (FRONT MONTANT : une seule fois par appui)
+          const pressed = !!gp.buttons[5]?.pressed;
+          if (pressed && !st.prev[5]) this.onToggleMenu?.();
+          st.prev[5] = pressed;
         }
         if (gp.buttons[0]?.pressed || gp.buttons[1]?.pressed) this.lastActive = st;
       }
@@ -292,7 +427,7 @@ export class Controls {
       if (v1.lengthSq() > 1e-4) {
         v1.normalize();
         v2.crossVectors(v1, UP);
-        const f = -my * k * MOVE_SPEED * dt, s = mx * k * MOVE_SPEED * dt;
+        const f = -my * k * this.speed * dt, s = mx * k * this.speed * dt;
         this.rig.position.x += v1.x * f + v2.x * s;
         this.rig.position.z += v1.z * f + v2.z * s;
         this.clampToFloor();
@@ -300,8 +435,9 @@ export class Controls {
     }
 
     this.rig.updateMatrixWorld(true);
-    let anyArc = false;
+    let anyArc = false, menuPointed = false, panelPointed = false;
     for (const st of this.xr) {
+      st.menuBtn = null; st.hoverUi = null; st.hoverUser = null;
       if (!st.src || !st.c.visible) { st.hover = null; continue; }
       if (st === aimer) {
         st.hover = null;
@@ -314,16 +450,43 @@ export class Controls {
         const dir = v2.set(0, 0, -1).transformDirection(st.c.matrixWorld);
         this.raycaster.set(origin, dir);
         this.raycaster.far = 8;
-        const hit = this.raycaster.intersectObjects(this.objects.meshes, false)[0];
-        const id = hit ? hit.object.userData.id : null;
-        if (id && id !== st.hover) this.pulse(st, 0.15, 12);
-        st.hover = id;
-        st.rayLen = hit ? hit.distance : 2.5;
-        if (id) this.hoverIds.add(id);
+        // le menu de manette est testé EN PREMIER (il est devant) ; la manette qui le porte ne le vise pas elle-même
+        const menu = this.menu;
+        const mh = menu?.mesh.visible && menu.mesh.parent !== st.c ? this.raycaster.intersectObject(menu.mesh, false)[0] : null;
+        if (mh) {
+          const btn = menu.buttonAt(mh.uv);
+          const key = btn ? `${btn.x},${btn.y}` : null;
+          if (btn?.enabled && key !== st.menuKey) this.pulse(st, 0.1, 10);
+          st.menuKey = key; st.menuBtn = btn; menu.setHover(btn); menuPointed = true;
+          st.hover = null; st.rayLen = mh.distance;
+        } else {
+          st.menuKey = null;
+          // objets, boutons du pupitre, info-bulle, autres joueurs ET décor dans le même lancer : le plus proche l'emporte (rien n'est traversé)
+          const { hit, blocked } = this.cast(st.i);
+          const o = hit?.object.userData;
+          const ui = o?.ui ? hit.object : null;
+          const cui = o?.canvasUi ?? null;
+          const uid = o?.uid ?? null;
+          const id = hit && !ui && !cui && !uid ? o.id : null;
+          if ((id && id !== st.hover) || (ui && ui !== st.hoverUi)) this.pulse(st, 0.15, 12);
+          if (cui) {                                              // bouton de l'info-bulle : même mécanique que le menu (st.menuBtn)
+            const btn = cui.buttonAt(hit.uv);
+            const key = btn ? `${btn.x},${btn.y}` : null;
+            if (btn && key !== st.panelKey) this.pulse(st, 0.1, 10);
+            st.panelKey = key; st.menuBtn = btn; cui.setHover(btn); panelPointed = true;
+          } else st.panelKey = null;
+          st.hover = id; st.hoverUi = ui; st.hoverUser = uid;
+          st.rayLen = blocked ? blocked.distance : hit ? hit.distance : 2.5;
+          if (id) this.hoverIds.add(id);
+          if (ui) this.hoverUis.add(ui);
+          if (uid) this.hoverUsers.add(uid);
+        }
         st.ray.scale.z = st.rayLen;
         st.tip.position.z = -st.rayLen;
       }
     }
+    if (this.menu && !menuPointed) this.menu.setHover(null);
+    if (this.tooltip && !panelPointed) this.tooltip.setHover(null);
     if (!anyArc) { this.arc.visible = false; this.marker.visible = false; }
   }
 
@@ -341,7 +504,7 @@ export class Controls {
     }
     pos.needsUpdate = true;
     const tx = o.x + v.x * T, tz = o.z + v.z * T;
-    const valid = Math.hypot(tx, tz) <= FLOOR_HALF && Math.hypot(tx - o.x, tz - o.z) <= MAX_TELEPORT;
+    const valid = Math.hypot(tx, tz) <= floor.half && Math.hypot(tx - o.x, tz - o.z) <= MAX_TELEPORT;
     this.arc.visible = true;
     this.arc.material.color.set(valid ? this.me.color : '#777777');
     this.marker.visible = valid;
@@ -365,8 +528,8 @@ export class Controls {
       v1.set(-Math.sin(d.yaw), 0, -Math.cos(d.yaw));
       v2.set(Math.cos(d.yaw), 0, -Math.sin(d.yaw));
       const l = Math.hypot(fwd, side);
-      this.rig.position.addScaledVector(v1, (fwd / l) * MOVE_SPEED * 1.4 * run * dt);
-      this.rig.position.addScaledVector(v2, (side / l) * MOVE_SPEED * 1.4 * run * dt);
+      this.rig.position.addScaledVector(v1, (fwd / l) * this.speed * 1.4 * run * dt);
+      this.rig.position.addScaledVector(v2, (side / l) * this.speed * 1.4 * run * dt);
     }
     this.camera.position.set(0, EYE, 0);
     this.camera.rotation.set(d.pitch, 0, 0);
@@ -376,35 +539,43 @@ export class Controls {
     this.arc.visible = false;
     this.pickDesktop(d.ndc && !d.down?.btn ? d.ndc : null);
     if (d.hoverId) this.hoverIds.add(d.hoverId);
-    this.canvas.style.cursor = d.hoverId ? 'pointer' : d.floor ? 'crosshair' : 'default';
+    if (d.hoverUi) this.hoverUis.add(d.hoverUi);
+    if (d.hoverUser) this.hoverUsers.add(d.hoverUser);
+    if (this.tooltip) this.tooltip.setHover(d.hoverBtn);
+    this.canvas.style.cursor = d.hoverId || d.hoverUi || d.hoverBtn ? 'pointer' : d.floor ? 'crosshair' : 'default';
   }
 
   /** Vise sous le curseur (objet prioritaire, sinon sol). Appelé à chaque frame et au moment du clic. */
   pickDesktop(ndc) {
     const d = this.d;
     const { v1, v2 } = this.tmp;
-    d.hoverId = null; d.floor = null;
+    d.hoverId = null; d.hoverUi = null; d.hoverBtn = null; d.hoverUser = null; d.floor = null;
     this.marker.visible = false;
     const origin = this.camera.getWorldPosition(v1).clone();
     if (ndc) {
       this.raycaster.setFromCamera(ndc, this.camera);
       this.raycaster.far = 40;
       const ray = this.raycaster.ray;
-      const hit = this.raycaster.intersectObjects(this.objects.meshes, false)[0];
+      const { hit, blocked } = this.cast('m');
       let tFloor = Infinity;
       if (ray.direction.y < -1e-4) tFloor = -ray.origin.y / ray.direction.y;
+      // Le décor (blocked) arrête le rayon de visée : pas d'objet visé derrière. Mais il n'empêche JAMAIS de se déplacer : le clic au sol reste possible.
       if (hit && hit.distance < tFloor) {
-        d.hoverId = hit.object.userData.id;
+        const o = hit.object.userData;
+        if (o.ui) d.hoverUi = hit.object;
+        else if (o.canvasUi) d.hoverBtn = o.canvasUi.buttonAt(hit.uv);
+        else if (o.uid) d.hoverUser = o.uid;
+        else d.hoverId = o.id;
         d.aim.copy(hit.point);
       } else if (tFloor < 60) {
         const p = ray.at(tFloor, new THREE.Vector3());
-        if (Math.hypot(p.x, p.z) <= FLOOR_HALF) {
+        if (Math.hypot(p.x, p.z) <= floor.half) {
           d.floor = p;
           this.marker.visible = true;
           this.marker.position.set(p.x, 0.01, p.z);
         }
-        d.aim.copy(p);
-      } else d.aim.copy(ray.at(8, new THREE.Vector3()));
+        d.aim.copy(blocked ? blocked.point : p);       // la « main » des autres joueurs s'arrête sur le décor touché
+      } else d.aim.copy(blocked ? blocked.point : ray.at(8, new THREE.Vector3()));
     } else {
       d.aim.copy(this.camera.getWorldDirection(v2).multiplyScalar(6).add(origin));
     }

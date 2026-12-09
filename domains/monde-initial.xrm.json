@@ -1,0 +1,393 @@
+{
+  "format": "xr-vem-domain",
+  "version": 1,
+  "id": "monde-initial",
+  "name": "monde-initial",
+  "description": "Modèle de domaine déduit du monde existant (rétro-modélisation, phase 0). Voir docs/07-guide-modelisation-de-domaine.md.",
+  "classes": [
+    {
+      "id": "Entite",
+      "name": "Entité",
+      "abstract": true,
+      "stereotypes": ["entityClass"],
+      "description": "Racine : les paramètres d'expérimentation que porte chaque objet du monde actuel (champ « exp »).",
+      "properties": [
+        {
+          "name": "found",
+          "type": "bool",
+          "default": false,
+          "observable": true,
+          "writableBy": ["Participant","Admin"],
+          "legacyPath": "exp.found"
+        },
+        {
+          "name": "level",
+          "type": "int",
+          "range": [0,5],
+          "default": 0,
+          "observable": true,
+          "writableBy": ["Participant","Admin"],
+          "legacyPath": "exp.level"
+        },
+        {
+          "name": "tag",
+          "type": "enum",
+          "values": ["none","target","decoy","neutral"],
+          "default": "none",
+          "observable": true,
+          "writableBy": ["Participant","Admin"],
+          "legacyPath": "exp.tag"
+        }
+      ]
+    },
+    {
+      "id": "Interactable",
+      "name": "Interactable",
+      "extends": "Entite",
+      "abstract": true,
+      "stereotypes": ["entityClass"],
+      "machine": "SelectionMachine",
+      "interaction": {
+        "selectable": true,
+        "blocksRay": true,
+        "hoverable": true,
+        "morph": true
+      },
+      "description": "Objet que les joueurs peuvent pointer, sélectionner et déplacer."
+    },
+    {
+      "id": "Cube",
+      "name": "Cube",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "category": "animated",
+        "s": 0.28,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 9
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          }
+        }
+      }
+    },
+    {
+      "id": "Sphere",
+      "name": "Sphere",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "sphere",
+        "category": "animated",
+        "s": 0.36,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 14
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 2.4
+        }
+      }
+    },
+    {
+      "id": "Icosaedre",
+      "name": "Icosaedre",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "icosa",
+        "category": "animated",
+        "s": 0.36,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 19
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 4.8
+        }
+      }
+    },
+    {
+      "id": "Cylindre",
+      "name": "Cylindre",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "cylinder",
+        "category": "animated",
+        "s": 0.36,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 9
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 0.917
+        }
+      }
+    },
+    {
+      "id": "Tore",
+      "name": "Tore",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "torus",
+        "category": "animated",
+        "s": 0.28,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 14
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 3.317
+        }
+      }
+    },
+    {
+      "id": "Cone",
+      "name": "Cone",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "cone",
+        "category": "animated",
+        "s": 0.28,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 19
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 5.717
+        }
+      }
+    },
+    {
+      "id": "Octaedre",
+      "name": "Octaedre",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "octa",
+        "category": "animated",
+        "s": 0.28,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 9
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 1.833
+        }
+      }
+    }
+  ],
+  "machines": [
+    {
+      "id": "SelectionMachine",
+      "initial": "Libre",
+      "status": "declared",
+      "description": "Extraite de World.select / deselect / removeUser et de SceneObjects.refresh ; décrite, pas encore exécutée (phase 2).",
+      "states": [
+        {
+          "name": "Libre"
+        },
+        {
+          "name": "Tenu",
+          "onEnter": [
+            {
+              "kind": "setPresentation",
+              "halo": "holder.color",
+              "morph": "holder.shape"
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "from": "Libre",
+          "to": "Tenu",
+          "on": "user.select",
+          "effect": [
+            {
+              "kind": "setProperty",
+              "target": "self.holder",
+              "value": "event.user"
+            }
+          ]
+        },
+        {
+          "from": "Tenu",
+          "to": "Tenu",
+          "on": "user.select",
+          "guard": "world.selectionMode = 'takeover'",
+          "effect": [
+            {
+              "kind": "notify",
+              "to": "self.holder",
+              "text": "{{event.user.name}} vous a pris {{self.label}}"
+            },
+            {
+              "kind": "setProperty",
+              "target": "self.holder",
+              "value": "event.user"
+            }
+          ]
+        },
+        {
+          "from": "Tenu",
+          "to": "Tenu",
+          "on": "user.select",
+          "guard": "world.selectionMode = 'exclusive'",
+          "effect": [
+            {
+              "kind": "notify",
+              "to": "event.user",
+              "text": "refus : objet déjà tenu (busy)"
+            }
+          ]
+        },
+        {
+          "from": "Tenu",
+          "to": "Libre",
+          "on": "user.deselect",
+          "guard": "self.holder = event.user"
+        },
+        {
+          "from": "Tenu",
+          "to": "Libre",
+          "on": "user.leave",
+          "guard": "self.holder = event.user"
+        },
+        {
+          "from": "Tenu",
+          "to": "Libre",
+          "on": "property.changed",
+          "guard": "self.selectable = false"
+        }
+      ]
+    }
+  ],
+  "organisation": {
+    "roles": [
+      {
+        "id": "Participant",
+        "actorKind": "any",
+        "allowedActions": ["select","deselect","setParam"],
+        "description": "Joueur connecté (humain ou, plus tard, agent)."
+      },
+      {
+        "id": "Editeur",
+        "actorKind": "human",
+        "allowedActions": ["addObject","removeObject"],
+        "description": "Joueur autorisé à utiliser le pupitre 3D (droit donné par l'administrateur)."
+      },
+      {
+        "id": "Admin",
+        "actorKind": "human",
+        "allowedActions": ["a:set","a:add","a:remove","a:settings","a:grant"],
+        "description": "Interface d'administration."
+      },
+      {
+        "id": "Moniteur",
+        "actorKind": "human",
+        "allowedActions": ["observe","record"],
+        "description": "Interface de monitoring (lecture seule + enregistrement)."
+      }
+    ],
+    "procedures": [
+      {
+        "id": "TrouverLesCibles",
+        "description": "Protocole expérimental implicite : tenir un objet, puis régler « trouvé », la confiance et l'étiquette (paramètres fictifs).",
+        "preconditions": [],
+        "postconditions": [],
+        "steps": [
+          {
+            "id": "Chercher",
+            "role": "Participant",
+            "action": "user.select",
+            "on": "Interactable",
+            "pre": [],
+            "post": ["self.holder = actor"],
+            "next": ["Evaluer"]
+          },
+          {
+            "id": "Evaluer",
+            "role": "Participant",
+            "action": "setProperty:found",
+            "on": "Interactable",
+            "pre": ["self.holder = actor"],
+            "post": ["self.found"],
+            "next": ["Chercher"]
+          }
+        ]
+      }
+    ]
+  },
+  "agents": [],
+  "generators": [
+    {
+      "id": "anneaux",
+      "kind": "ring",
+      "description": "Décrit World.buildObjects() : trois anneaux d'objets animés autour de l'origine. Déclaré, pas exécuté en phase 0 : les instances sont listées dans la scène.",
+      "params": {
+        "rings": [
+          {
+            "count": 8,
+            "radius": 3.2,
+            "y": 1,
+            "size": 0.28,
+            "phase": 0.2
+          },
+          {
+            "count": 10,
+            "radius": 6,
+            "y": 1.1,
+            "size": 0.36,
+            "phase": 0
+          },
+          {
+            "count": 6,
+            "radius": 9,
+            "y": 1.3,
+            "size": 0.5,
+            "phase": 0.5
+          }
+        ]
+      }
+    }
+  ]
+}

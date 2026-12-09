@@ -69,6 +69,12 @@
   #toasts { position:fixed; top:56px; right:14px; display:flex; flex-direction:column; gap:6px; z-index:30; }
   .toast { background:#1b2440; border:1px solid var(--line); border-left:4px solid var(--accent); padding:8px 12px; border-radius:8px; max-width:420px; box-shadow:0 6px 20px #0008; }
   .toast.err { border-left-color:var(--err); } .toast.ok { border-left-color:var(--ok); }
+  .dlg { position:fixed; inset:0; background:#000a; display:grid; place-items:center; z-index:45; }
+  .dlg .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; display:flex; flex-direction:column; }
+  .dlg .row { grid-template-columns: 140px 1fr; }
+  .srow { display:grid; grid-template-columns: 28px 1fr 52px 52px 52px 52px 56px 92px; gap:6px; align-items:center; padding:4px 8px; border-bottom:1px solid var(--line); }
+  .srow input[type=text] { min-width:0; } .srow input[type=number], .srow select { min-width:0; padding:3px; }
+  .shead { position:sticky; top:0; background:var(--panel); color:var(--dim); font-size:11px; z-index:1; }
   #modal { position:fixed; inset:0; background:#000a; display:none; place-items:center; z-index:40; }
   #modal.on { display:grid; } #modal .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; max-width:440px; display:flex; flex-direction:column; gap:12px; }
   #modal .btns { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
@@ -91,7 +97,8 @@
     <button id="btn-import" title="Importe un fichier de scène exporté">Importer une scène…</button>
     <button id="btn-reset" class="danger" title="Revient aux 24 objets d'origine">Réinitialiser</button>
     <input type="file" id="file-scene" accept=".json,application/json" hidden>
-    <input type="file" id="file-glb" accept=".glb,model/gltf-binary" multiple hidden>
+    <input type="file" id="file-glb" accept=".glb,.fbx,model/gltf-binary" multiple hidden>
+    <input type="file" id="file-scene3d" accept=".glb,.fbx" hidden>
   </header>
   <main>
     <aside id="left">
@@ -101,22 +108,29 @@
       <div class="bar">
         <select id="new-shape" title="Forme"></select>
         <button id="btn-add" class="primary">+ Ajouter</button>
-        <button id="btn-glb" title="Importer un modèle 3D (.glb) puis l'ajouter à la scène">Importer .glb</button>
+        <button id="btn-glb" title="Importer un modèle 3D (.glb ou .fbx) puis l'ajouter à la scène">Importer .glb / .fbx</button>
+        <button id="btn-scene3d" title="Importer une SCÈNE (.fbx ou .glb contenant plusieurs objets) : un objet XR par objet du fichier, avec ses paramètres">Scène 3D…</button>
       </div>
       <div id="list"></div>
       <h2>Bibliothèque de modèles <span class="sp"></span><span id="mcount" class="badge">0</span></h2>
       <div class="models" id="models"></div>
+      <h2>Joueurs connectés <span class="sp"></span><span id="pcount" class="badge">0</span></h2>
+      <div class="models" id="players"></div>
     </aside>
     <section class="center">
       <div id="mapwrap">
         <canvas id="map"></canvas>
         <div class="tools">
           <label><input type="checkbox" id="snap" checked> Aimanter (0,25 m)</label>
+          <label title="Rayon où les joueurs peuvent marcher et se téléporter">Zone navigable <input type="number" id="floor-radius" min="6" max="300" step="1" style="width:64px"> m</label>
+          <label title="Objets non sélectionnables (décor) : en contour pointillé ou masqués sur le plan">Décor <select id="decor"><option value="outline">contour</option><option value="hidden">masqué</option></select></label>
           <button id="btn-fit" title="Recentrer la vue">Recentrer</button>
           <button id="btn-zoom-in">+</button><button id="btn-zoom-out">−</button>
+          <button id="btn-undo" title="Annuler (Ctrl+Z)">↶</button><button id="btn-redo" title="Rétablir (Ctrl+Y)">↷</button>
+          <button id="btn-settings" title="Zone navigable, mode de sélection, mélange des couleurs, pupitre 3D…">Réglages…</button>
         </div>
         <div id="hint">Glisser un objet : le déplacer · fond : se déplacer dans le plan · molette : zoom · flèches : ajuster · Suppr : supprimer · Ctrl+D : dupliquer · déposer un .glb ici pour l'importer</div>
-        <div id="dropzone">Déposez un fichier .glb pour l'importer</div>
+        <div id="dropzone">Déposez un fichier .glb ou .fbx pour l'importer</div>
       </div>
     </section>
     <aside id="right">

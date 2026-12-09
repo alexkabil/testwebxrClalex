@@ -6,9 +6,11 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createMaterial, setShaderTime } from './materials.js';
 import { computeAnim } from './animation.js';
+import { mixColors } from './colormix.js';
 import { log } from './logger.js';
 
-export const FLOOR_HALF = 18; // demi-côté de la zone navigable (m)
+export const FLOOR_HALF = 18;                 // rayon par défaut de la zone navigable (m)
+export const floor = { half: FLOOR_HALF };    // rayon COURANT : réglé par l'administrateur (setFloorRadius), lu par les contrôles
 
 export function geometryFor(shape, s) {
   switch (shape) {
@@ -35,6 +37,32 @@ export function applyEnvironmentMap(renderer, scene, intensity = 0.3) {
   pmrem.dispose();
 }
 
+/** (Re)construit le sol, la grille et l'anneau de limite pour un rayon donné. */
+function fillFloor(env, r) {
+  for (const c of [...env.children]) { env.remove(c); c.geometry?.dispose(); c.material?.dispose(); }
+  const margin = Math.max(4, r * 0.2);
+  env.add(new THREE.Mesh(
+    new THREE.CircleGeometry(r + margin, 96).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0x151a26, roughness: 0.95, metalness: 0 }),
+  ));
+  const cells = Math.min(Math.round(r * 2), 400);          // une case = 1 m (plus grande au-delà de 200 m de rayon)
+  const grid = new THREE.GridHelper(r * 2, cells, 0x3b4a6b, 0x232c42);
+  grid.position.y = 0.002;
+  env.add(grid);
+  const edge = new THREE.Mesh(                              // anneau de limite de la zone navigable
+    new THREE.RingGeometry(r + 0.05, r + 0.2 + r * 0.004, 128).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x4d6bff }),
+  );
+  edge.position.y = 0.004;
+  env.add(edge);
+}
+
+/** Change le rayon de la zone navigable (réglage de l'administrateur) : sol, grille et limite suivent. */
+export function setFloorRadius(env, r) {
+  floor.half = r;
+  fillFloor(env, r);
+}
+
 export function buildEnvironment(scene) {
   scene.add(new THREE.HemisphereLight(0xcfd8ff, 0x1a1d28, 1.6));
   const sun = new THREE.DirectionalLight(0xffffff, 1.8);
@@ -43,21 +71,7 @@ export function buildEnvironment(scene) {
 
   const env = new THREE.Group();
   env.name = 'environment';
-  const floor = new THREE.Mesh(
-    new THREE.CircleGeometry(FLOOR_HALF + 4, 64).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0x151a26, roughness: 0.95, metalness: 0 }),
-  );
-  env.add(floor);
-  const grid = new THREE.GridHelper(FLOOR_HALF * 2, FLOOR_HALF * 2, 0x3b4a6b, 0x232c42);
-  grid.position.y = 0.002;
-  env.add(grid);
-  // Anneau de limite de la zone
-  const edge = new THREE.Mesh(
-    new THREE.RingGeometry(FLOOR_HALF + 0.05, FLOOR_HALF + 0.2, 96).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0x4d6bff }),
-  );
-  edge.position.y = 0.004;
-  env.add(edge);
+  fillFloor(env, floor.half);
   scene.add(env);
   return env;
 }
@@ -68,6 +82,13 @@ export function unitGeometry(shape) {
   let g = unitGeos.get(shape);
   if (!g) { g = geometryFor(shape, 1); unitGeos.set(shape, g); }
   return g;
+}
+
+/** Formes « de sélection », une par joueur (on reconnaît qui tient l'objet même sans voir la couleur). */
+export const SHAPE_BY_RANK = ['octa', 'icosa', 'torus', 'cone', 'cylinder', 'sphere', 'box'];
+export function shapeForUser(userId) {                     // "u7" -> 7 -> forme n° 7 % 7 : identique chez tous les clients
+  const n = parseInt(String(userId).slice(1), 10) || 0;
+  return SHAPE_BY_RANK[n % SHAPE_BY_RANK.length];
 }
 
 const AXES = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
@@ -89,7 +110,12 @@ export class SceneObjects {
     scene.add(this.group);
     this.items = new Map();   // id -> item
     this.meshes = [];         // les `pick` : liste donnée au Raycaster (chaque mesh porte userData.id)
+    this._occ = null;         // cache de occluders() ; null = à reconstruire
     this.colorOf = () => '#ffffff';                    // résolu par main.js (userId -> couleur)
+    this.meId = null;                                  // mon identifiant (pour mon propre survol)
+    this.hoverBy = new Map();                          // userId -> Set d'objets pointés (MOI et les autres joueurs)
+    this.shapeOf = shapeForUser;                       // userId -> forme prise par l'objet qu'il tient
+    this.opts = { colorMix: 'additive', conflictColor: '#ffffff' };   // réglages de la scène (voir applyOptions)
     this.clock = () => performance.now() / 1000;       // remplacé par l'horloge du SERVEUR (main.js) : animations synchronisées
     this.loader = new GLTFLoader();
     this.modelCache = new Map();                       // id de modèle -> Promise<gltf>
@@ -111,9 +137,9 @@ export class SceneObjects {
     const it = {
       id: def.id, def: null, root, body: null, pick: null, halo: null,
       haloMat: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0.95, depthWrite: false }),
-      sel: def.sel ?? null, hoverColor: null,
+      sel: def.sel ?? null, extra: [], haloBase: 1.14, shape: null, k: 1,
       cur: new THREE.Vector3(...def.p), target: new THREE.Vector3(...def.p),
-      mat: null, matKey: '', bodyKey: '', baseEmissive: null,
+      mat: null, matKey: '', bodyKey: '', baseEmissive: null, dims: { x: 1, y: 1, z: 1 },
       holder: null, meshes: [], mixer: null, clips: [], clipKey: '', token: 0, ownedGeos: [],
     };
     this.items.set(def.id, it);
@@ -127,8 +153,10 @@ export class SceneObjects {
     this.disposeBody(it);
     it.mat?.dispose();
     it.haloMat.dispose();
+    for (const h of it.extra) h.material.dispose();
     this.group.remove(it.root);
     this.items.delete(id);
+    this._occ = null;
   }
 
   /** Met à jour un objet existant d'après la description du serveur (création si inconnu). */
@@ -139,6 +167,8 @@ export class SceneObjects {
     it.sel = def.sel ?? null;
     const bodyKey = def.kind === 'model' ? `m:${def.model}` : `p:${def.shape}`;
     if (it.bodyKey !== bodyKey) this.buildBody(it, def, bodyKey);
+    this.syncPickable(it);
+    this._occ = null;
     const matKey = JSON.stringify([def.kind, def.material]);
     if (it.matKey !== matKey) this.buildMaterial(it, def, matKey);
     this.updateClip(it);
@@ -154,6 +184,8 @@ export class SceneObjects {
     if (it.body) it.root.remove(it.body);
     if (it.pick && it.pick !== it.body) it.root.remove(it.pick);
     if (it.halo) it.root.remove(it.halo);
+    for (const h of it.extra) { it.root.remove(h); h.material.dispose(); }
+    it.extra = [];
     for (const g of it.ownedGeos) g.dispose();
     it.ownedGeos = [];
     if (it.mixer) { it.mixer.stopAllAction(); it.mixer = null; }
@@ -175,6 +207,7 @@ export class SceneObjects {
       it.root.add(it.pick);
       it.halo = new THREE.Mesh(geo, it.haloMat);
       it.halo.scale.setScalar(1.12);
+      it.haloBase = 1.12;
       it.root.add(it.halo);
       const token = it.token;
       this.getModel(def.model).then((gltf) => {
@@ -183,15 +216,46 @@ export class SceneObjects {
       }).catch((e) => log('error', 'model', `Chargement du modèle ${def.model} impossible : ${e.message || e}`));
     } else {
       const geo = unitGeometry(def.shape);              // partagée : jamais libérée avec l'objet
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox.getSize(new THREE.Vector3());
+      it.dims = { x: bb.x, y: bb.y, z: bb.z };
       it.pick = it.body = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
       it.root.add(it.body);
       it.halo = new THREE.Mesh(geo, it.haloMat);
       it.halo.scale.setScalar(1.14);
+      it.haloBase = 1.14;
+      it.shape = def.shape;
       it.root.add(it.halo);
     }
     it.pick.userData.id = it.id;
-    this.meshes.push(it.pick);
     it.matKey = '';                                      // force la réapplication du matériau sur le nouveau corps
+  }
+
+  /**
+   * Un objet NON sélectionnable (décor : une ville, un sol…) n'est pas dans la liste des objets visables : on ne peut ni le survoler ni le
+   * sélectionner. Il ARRÊTE pourtant le rayon (voir occluders) : on ne vise pas à travers un mur.
+   */
+  syncPickable(it) {
+    if (!it.pick) return;
+    const want = it.def.selectable !== false;
+    const i = this.meshes.indexOf(it.pick);
+    if (want && i < 0) this.meshes.push(it.pick);
+    else if (!want && i >= 0) { this.meshes.splice(i, 1); this.refresh(it.id); }
+  }
+
+  /**
+   * Les objets qui ARRÊTENT le rayon sans être sélectionnables : le décor (ville, sol, murs…). Pour un modèle ce sont ses vrais maillages
+   * (pas une boîte : on doit pouvoir viser à travers une fenêtre). Un objet dont `blocksRay` est faux est ignoré (sol géant, décor creux…).
+   * Liste mise en cache, reconstruite quand un objet change.
+   */
+  occluders() {
+    if (this._occ) return this._occ;
+    const out = [];
+    for (const it of this.items.values()) {
+      if (it.def?.selectable !== false || it.def.blocksRay === false) continue;
+      if (it.def.kind === 'model') out.push(...it.meshes); else if (it.pick) out.push(it.pick);
+    }
+    return (this._occ = out);
   }
 
   getModel(id) {
@@ -210,7 +274,8 @@ export class SceneObjects {
     const box = new THREE.Box3().setFromObject(inst);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    const k = 1 / (Math.max(size.x, size.y, size.z) || 1);
+    const k = 2 / (Math.max(size.x, size.y, size.z) || 1);      // 2 unités dans la plus grande dimension : taille réelle = 2·s mètres
+    it.dims = { x: size.x * k, y: size.y * k, z: size.z * k };  // dimensions normalisées (avant l'échelle de l'objet)
     inst.position.copy(center).negate();
     const holder = new THREE.Group();
     holder.scale.setScalar(k);
@@ -228,9 +293,12 @@ export class SceneObjects {
     it.ownedGeos = [pickGeo, haloGeo];
     it.pick.geometry = pickGeo;
     it.halo.geometry = haloGeo;
+    it.extra.forEach((h) => { h.geometry = haloGeo; });
+    it.haloBase = 1;
     it.halo.scale.setScalar(1);
     oldGeos.forEach((g) => g.dispose());
 
+    this._occ = null;                                   // les vrais maillages sont maintenant connus
     it.clips = gltf.animations || [];
     it.mixer = it.clips.length ? new THREE.AnimationMixer(inst) : null;
     it.clipKey = '';
@@ -269,6 +337,7 @@ export class SceneObjects {
   }
 
   /* -------------------------------------------------------------- sélection */
+  /** Propriétaire d'un objet (un seul : le dernier qui a sélectionné). */
   setSelected(id, userId) {
     const it = this.items.get(id);
     if (!it) return;
@@ -276,26 +345,82 @@ export class SceneObjects {
     this.refresh(id);
   }
 
-  /** Survol local : coque légère dans MA couleur (le halo plein est réservé à la sélection). */
-  setHover(ids, color) {
-    for (const [oid, it] of this.items) {
-      const want = ids.has(oid) ? color : null;
-      if (it.hoverColor !== want) { it.hoverColor = want; this.refresh(oid); }
+  /** Les objets que `uid` pointe (moi ou un autre joueur). Le survol COMMUN de plusieurs joueurs mélange leurs couleurs. */
+  setHoverOf(uid, ids) {
+    const prev = this.hoverBy.get(uid) ?? new Set();
+    const next = new Set(ids);
+    if (next.size) this.hoverBy.set(uid, next); else this.hoverBy.delete(uid);
+    for (const id of new Set([...prev, ...next])) if (prev.has(id) !== next.has(id)) this.refresh(id);
+  }
+
+  setLocalHover(ids) { if (this.meId) this.setHoverOf(this.meId, ids); }
+
+  /** Réglages de la scène : mode de mélange des couleurs et couleur de conflit. (Le changement de forme est un attribut de chaque objet.) */
+  applyOptions({ colorMix, conflictColor } = {}) {
+    const next = { colorMix: colorMix ?? this.opts.colorMix, conflictColor: conflictColor ?? this.opts.conflictColor };
+    if (JSON.stringify(next) === JSON.stringify(this.opts)) return;
+    this.opts = next;
+    this.refreshAll();
+  }
+
+  ensureExtraHalos(it, n) {
+    while (it.extra.length < n) {
+      const m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0.4, depthWrite: false });
+      const h = new THREE.Mesh(it.halo.geometry, m);
+      h.visible = false;
+      it.root.add(h);
+      it.extra.push(h);
     }
   }
 
+  /** Forme affichée : celle de l'objet, ou — s'il est tenu et que la scène l'autorise — celle de son propriétaire (formes simples seulement). */
+  applyShape(it) {
+    if (it.def?.kind !== 'primitive' || !it.body) return;
+    let shape = it.def.shape;
+    if (it.def.morph !== false && it.sel) {            // attribut de l'objet (case à cocher de l'administrateur)
+      shape = this.shapeOf(it.sel);
+      if (shape === it.def.shape) shape = SHAPE_BY_RANK[(SHAPE_BY_RANK.indexOf(shape) + 1) % SHAPE_BY_RANK.length];   // sinon rien ne changerait
+    }
+    if (it.shape === shape) return;
+    const g = unitGeometry(shape);                      // géométries unitaires PARTAGÉES : rien à libérer
+    it.body.geometry = g; it.halo.geometry = g;
+    it.extra.forEach((h) => { h.geometry = g; });
+    it.shape = shape;
+  }
+
+  /**
+   * Apparence d'un objet = propriétaire (s'il y en a un) + joueurs qui le SURVOLENT. Les participants sont dessinés avec le mode de
+   * mélange de la scène : additif / moyenne (un halo de la couleur mélangée), couleur fixe de conflit, ou anneaux (un halo par joueur).
+   * Un propriétaire donne un halo net ; un simple survol, un halo léger.
+   */
   refresh(id) {
     const it = this.items.get(id);
     if (!it || !it.halo) return;
-    const color = it.sel ? this.colorOf(it.sel) : it.hoverColor;
-    it.halo.visible = !!color;
-    if (color) { it.haloMat.color.set(color); it.haloMat.opacity = it.sel ? 0.95 : 0.3; }
+    const owner = it.sel;
+    const hovering = [...this.hoverBy].filter(([uid, set]) => uid !== owner && set.has(id)).map(([uid]) => uid);
+    const parts = (owner ? [owner] : []).concat(hovering);
+    const colors = parts.map((u) => this.colorOf(u));
+    const mode = this.opts.colorMix;
+    for (const h of [it.halo, ...it.extra]) h.visible = false;
+    let tint = null;
+    if (parts.length) {
+      const show = (h, color, opacity, scale) => { h.visible = true; h.material.color.set(color); h.material.opacity = opacity; h.scale.setScalar(scale); };
+      if (mode === 'rings' && parts.length > 1) {
+        this.ensureExtraHalos(it, parts.length - 1);
+        [it.halo, ...it.extra].forEach((h, i) => { if (i < parts.length) show(h, colors[i], i === 0 && owner ? 0.95 : 0.4, it.haloBase * (1 + 0.07 * i)); });
+        tint = mixColors(colors, 'additive');
+      } else {
+        tint = mixColors(colors, mode, this.opts.conflictColor);
+        show(it.halo, tint, owner ? 0.95 : 0.3, it.haloBase);
+      }
+    }
     // teinte d'émission (matériaux qui en ont) : ajoutée à l'émission choisie par l'administrateur
     const m = it.mat;
     if (m?.emissive && it.baseEmissive) {
       m.emissive.copy(it.baseEmissive);
-      if (color) m.emissive.add(this._c.set(color).multiplyScalar(it.sel ? 0.35 : 0.22));
+      if (tint) m.emissive.add(this._c.set(tint).multiplyScalar(owner ? 0.35 : 0.22));
     }
+    this.applyShape(it);
   }
 
   refreshAll() { for (const id of this.items.keys()) this.refresh(id); }
@@ -315,7 +440,8 @@ export class SceneObjects {
       this._e.set(deg(def.r[0]), deg(def.r[1]), deg(def.r[2]));
       it.root.quaternion.setFromEuler(this._e);
       if (anim?.spinAngle) it.root.quaternion.multiply(this._q.setFromAxisAngle(AXES[anim.spinAxis], anim.spinAngle));
-      it.root.scale.setScalar(def.s * (anim?.scale ?? 1));
+      it.k += (((def.morph !== false && it.sel) ? 1.25 : 1) - it.k) * (1 - Math.exp(-10 * dt));   // grossit en douceur quand il est tenu
+      it.root.scale.setScalar(def.s * (anim?.scale ?? 1) * it.k);
       if (it.action) it.mixer.setTime(T);              // clip du modèle : position DÉDUITE de l'horloge, donc synchronisée
       if (it.sel && it.halo?.visible) it.haloMat.opacity = 0.85 + Math.sin(T * 5) * 0.1;
     }

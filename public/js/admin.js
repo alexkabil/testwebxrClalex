@@ -1,9 +1,11 @@
 // Interface d'administration 2D : plan de dessus, liste, inspecteur (objet / matériau / animation), aperçu 3D, import de modèles.
 // Toutes les modifications partent au serveur (WebSocket rôle « admin ») qui valide, sauvegarde et diffuse aux joueurs.
 import * as THREE from 'three';
-import { SceneObjects, FLOOR_HALF, applyEnvironmentMap } from './scene.js';
+import { SceneObjects, applyEnvironmentMap } from './scene.js';
+import { MIX_MODES } from './colormix.js';
+import { readModelFile, wholeToGlb, sceneNodes, nodeToGlb, normalizeParams, MODEL_EXTENSIONS, UNITS } from './convert.js';
 import {
-  CATEGORY_LABELS, MATERIAL_TYPES, SHADER_PRESETS, ANIM_PRESETS, CUSTOM_TEMPLATE, LIMITS, SHAPES, validateGlsl,
+  CATEGORY_LABELS, SELECTION_MODES, MIX_MODE_KEYS, EXP_TAGS, EXP_LEVEL_MAX, MATERIAL_TYPES, SHADER_PRESETS, ANIM_PRESETS, CUSTOM_TEMPLATE, LIMITS, SHAPES, validateGlsl,
 } from './shared.js';
 
 const $ = (s) => document.querySelector(s);
@@ -12,6 +14,9 @@ const SHAPE_LABELS = { box: 'Cube', sphere: 'Sphère', icosa: 'Icosaèdre', cyli
 const TOKEN = new URLSearchParams(location.search).get('token');
 
 const state = {
+  settings: { floorRadius: 18, selectionMode: 'takeover', colorMix: 'additive', conflictColor: '#ffffff', panel: { enabled: true, x: 0, z: 0, h: 1.12 } },
+  decor: (() => { try { return localStorage.getItem('xr-admin-decor') || 'outline'; } catch { return 'outline'; } })(),   // objets non sélectionnables sur le plan : contour / masqué
+  alias: new Map(), expectAdd: 0, aliasNext: null,
   objects: new Map(), models: [], players: [], selId: null, maxObjects: 200,
   filter: 'all', search: '', tab: 'object', snap: true, selectNext: false, connected: false,
 };
@@ -95,6 +100,7 @@ function commitObject(obj) {
 function onMessage(m) {
   switch (m.t) {
     case 'admin:init':
+      state.settings = m.settings ?? state.settings; syncSettings();
       state.objects = new Map(m.objects.map((o) => [o.id, o]));
       state.maxObjects = m.maxObjects;
       if (m.savedAt) setSaved(`✓ Sauvegardé ${hms(m.savedAt)}`, 'ok'); else setSaved('scène d’origine (pas encore sauvegardée)');
@@ -104,6 +110,10 @@ function onMessage(m) {
     case 'admin:models': state.models = m.models; renderModels(); if (selected()?.kind === 'model') buildInspector(); break;
     case 'objAdd':
       state.objects.set(m.obj.id, m.obj); renderList(); requestRender();
+      if (state.aliasNext) {                                   // ajout provoqué par un annuler / rétablir : le NOUVEL id remplace l'ancien
+        const e = state.aliasNext; state.aliasNext = null;
+        state.alias.set(e.id, m.obj.id); e.id = m.obj.id;
+      } else if (state.expectAdd > 0) { state.expectAdd--; pushHistory({ type: 'add', id: m.obj.id }); }
       if (state.selectNext) { state.selectNext = false; select(m.obj.id); }
       break;
     case 'objUpdate': applyEcho(m.obj); break;
@@ -112,13 +122,18 @@ function onMessage(m) {
       renderList(); requestRender();
       break;
     case 'objectsReset':
-      state.objects = new Map(m.objects.map((o) => [o.id, o])); select(null);
+      state.objects = new Map(m.objects.map((o) => [o.id, o])); select(null); clearHistory();
       renderList(); requestRender();
       break;
+    case 'settings': {
+      const mine = drag?.panel ? state.settings.panel : null;      // pendant un glisser, l'écho (ancienne position) ne doit pas faire revenir le pupitre
+      state.settings = m.settings; if (mine) state.settings.panel = mine;
+      syncSettings(); requestRender(); break;
+    }
     case 'admin:saved': setSaved(`✓ Sauvegardé ${hms(m.at)}`, 'ok'); break;
     case 'admin:error': toast(m.msg, 'err', 7000); break;
     case 'state':
-      state.players = m.users;
+      state.players = m.users; renderPlayers();
       for (const lite of m.objects) { const o = state.objects.get(lite.id); if (o) o.sel = lite.sel; }
       requestRender();
       break;
@@ -153,11 +168,72 @@ function setPath(path, value) {
     let cur = patch;
     parts.forEach((k, i) => { if (i === parts.length - 1) cur[k] = value; else cur = (cur[k] = {}); });
   }
+  const keys = Object.keys(patch);
+  const before = Object.fromEntries(keys.map((k) => [k, clone(o[k])]));     // pour annuler : l'ancienne valeur de chaque champ touché
   deepMerge(o, patch);
+  pushSet(o.id, before, Object.fromEntries(keys.map((k) => [k, clone(o[k])])));
   queuePatch(o.id, patch);
   renderList(); requestRender();
   if (parts[0] !== 'p') preview.set(o);
 }
+
+/* ------------------------------------------------------------ annuler / rétablir (Ctrl+Z / Ctrl+Y) */
+// Une entrée = { type:'set', id, before, after } | { type:'add', id } | { type:'remove', id, def }.
+// L'annulation d'une suppression recrée l'objet sous un NOUVEL identifiant (le serveur ne réutilise jamais un id) :
+// `alias` relie l'ancien au nouveau pour que les entrées plus anciennes continuent de viser le bon objet.
+const undoStack = [], redoStack = [];
+let replaying = false, lastPush = 0;
+const resolveId = (id) => { let x = id; for (let i = 0; i < 20 && state.alias.has(x); i++) x = state.alias.get(x); return x; };
+
+function pushHistory(entry) {
+  if (replaying) return;
+  undoStack.push(entry); if (undoStack.length > 200) undoStack.shift();
+  redoStack.length = 0;
+  lastPush = Date.now();
+  syncHistoryButtons();
+}
+/** Les réglages successifs d'un même champ (un curseur, une flèche tenue) forment UNE seule étape d'annulation. */
+function pushSet(id, before, after) {
+  if (replaying) return;
+  const last = undoStack[undoStack.length - 1];
+  const keys = Object.keys(after).sort().join();
+  if (last && last.type === 'set' && last.id === id && Date.now() - lastPush < 700 && Object.keys(last.after).sort().join() === keys) {
+    last.after = after; lastPush = Date.now(); redoStack.length = 0; syncHistoryButtons(); return;
+  }
+  pushHistory({ type: 'set', id, before, after });
+}
+function clearHistory() { undoStack.length = 0; redoStack.length = 0; syncHistoryButtons(); }
+function syncHistoryButtons() {
+  const u = $('#btn-undo'), r = $('#btn-redo');
+  if (u) { u.disabled = !undoStack.length; r.disabled = !redoStack.length; }
+}
+function doAdd(e) {
+  const { id, sel, ...def } = e.def;
+  state.aliasNext = e;
+  send({ t: 'a:add', obj: def });
+}
+function doRemove(e) {
+  const id = resolveId(e.id), o = state.objects.get(id);
+  if (o) e.def = clone(o);
+  send({ t: 'a:remove', id });
+}
+function stepHistory(from, to, dir) {
+  const e = from.pop();
+  if (!e) return;
+  replaying = true;
+  try {
+    if (e.type === 'set') {
+      const id = resolveId(e.id), o = state.objects.get(id), patch = dir === 'undo' ? e.before : e.after;
+      if (o) { deepMerge(o, clone(patch)); queuePatch(id, clone(patch)); if (id === state.selId) { syncInspector(); preview.set(o); } renderList(); requestRender(); }
+    } else if ((e.type === 'add') === (dir === 'undo')) doRemove(e);   // annuler un ajout / rétablir une suppression
+    else doAdd(e);                                                    // annuler une suppression / rétablir un ajout
+  } finally { replaying = false; }
+  to.push(e);
+  toast(`${dir === 'undo' ? 'Annulé' : 'Rétabli'} : ${e.type === 'set' ? 'modification' : e.type === 'add' ? 'ajout' : 'suppression'}`, 'info', 1500);
+  syncHistoryButtons();
+}
+const undo = () => stepHistory(undoStack, redoStack, 'undo');
+const redo = () => stepHistory(redoStack, undoStack, 'redo');
 
 /* ---------------------------------------------------------------------- liste */
 const matColor = (o) => (o.material.type === 'shader' ? o.material.shader.colorA : o.material.type === 'original' ? '#9aa7c2' : o.material.color);
@@ -184,6 +260,7 @@ function renderList() {
       <span class="dot" style="background:${esc(matColor(o))}"></span>
       <span class="name">${esc(o.label)}</span>
       ${o.category === 'animated' ? '<span class="badge anim" title="Animé">↻</span>' : ''}
+      ${o.selectable === false ? '<span class="badge" title="Non sélectionnable par les joueurs">🔒</span>' : ''}
       ${o.kind === 'model' ? '<span class="badge model">glb</span>' : `<span class="badge">${esc(SHAPE_LABELS[o.shape] ?? o.shape)}</span>`}
       ${owner ? `<span class="dot" title="Tenu par ${esc(owner.name)}" style="background:${esc(owner.color)}"></span>` : ''}
     </div>`;
@@ -222,7 +299,7 @@ const toScreen = (x, z) => [map.clientWidth / 2 + (x - view.cx) * view.k, map.cl
 const toWorld = (sx, sy) => [view.cx + (sx - map.clientWidth / 2) / view.k, view.cz + (sy - map.clientHeight / 2) / view.k];
 const snap = (v) => (state.snap ? Math.round(v / 0.25) * 0.25 : Math.round(v * 100) / 100);
 const clampXZ = (v) => Math.max(-LIMITS.xz, Math.min(LIMITS.xz, v));
-const objRadius = (o) => Math.max(7, Math.min(70, o.s * (o.kind === 'model' ? 2 : 1.7) * view.k));
+const objRadius = (o) => Math.max(7, Math.min(6000, o.s * (o.kind === 'model' ? 1.05 : 1.7) * view.k));   // un modèle de 400 m doit pouvoir remplir le plan
 
 function drawShape(g, shape, x, y, r) {
   g.beginPath();
@@ -244,14 +321,14 @@ function draw() {
   g.clearRect(0, 0, W, H);
   // grille
   const [x0, z0] = toWorld(0, 0), [x1, z1] = toWorld(W, H);
-  const step = k >= 60 ? 0.5 : k >= 18 ? 1 : k >= 8 ? 5 : 10;
+  const step = k >= 60 ? 0.5 : k >= 18 ? 1 : k >= 8 ? 5 : k >= 2.5 ? 10 : 50;
   g.lineWidth = 1;
   for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) { const [sx] = toScreen(x, 0); g.strokeStyle = Math.abs(x) < 1e-6 ? '#2d3a60' : Math.round(x / step) % 5 === 0 ? '#1b2540' : '#131b30'; g.beginPath(); g.moveTo(sx, 0); g.lineTo(sx, H); g.stroke(); }
   for (let z = Math.ceil(z0 / step) * step; z <= z1; z += step) { const [, sy] = toScreen(0, z); g.strokeStyle = Math.abs(z) < 1e-6 ? '#2d3a60' : Math.round(z / step) % 5 === 0 ? '#1b2540' : '#131b30'; g.beginPath(); g.moveTo(0, sy); g.lineTo(W, sy); g.stroke(); }
   // zone navigable
   const [cx, cy] = toScreen(0, 0);
-  g.strokeStyle = '#3552c9'; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, FLOOR_HALF * k, 0, 7); g.stroke();
-  g.fillStyle = '#51608a'; g.font = '11px system-ui'; g.fillText('zone navigable (18 m)', cx - 50, cy - FLOOR_HALF * k - 6);
+  g.strokeStyle = '#3552c9'; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, state.settings.floorRadius * k, 0, 7); g.stroke();
+  g.fillStyle = '#51608a'; g.font = '11px system-ui'; g.fillText(`zone navigable (${state.settings.floorRadius} m)`, cx - 50, cy - state.settings.floorRadius * k - 6);
 
   const byId = new Map(state.players.map((u) => [u.id, u]));
   // trajectoires d'orbite
@@ -261,15 +338,27 @@ function draw() {
       g.setLineDash([4, 5]); g.strokeStyle = '#7a63d6aa'; g.lineWidth = 1.5; g.beginPath(); g.arc(sx, sy, o.anim.orbit.radius * k, 0, 7); g.stroke(); g.setLineDash([]);
     }
   }
-  // objets
-  for (const o of state.objects.values()) {
+  // objets : le DÉCOR (non sélectionnable : une ville, un sol…) est dessiné en premier, en simple contour pointillé et sans remplissage :
+  // un grand modèle ne cache plus les objets qu'il recouvre. Le réglage « Décor » du plan permet aussi de le masquer.
+  const ordered = [...state.objects.values()].sort((a, b) => (a.selectable === false ? 0 : 1) - (b.selectable === false ? 0 : 1));
+  for (const o of ordered) {
     const [sx, sy] = toScreen(o.p[0], o.p[2]);
-    if (sx < -80 || sy < -80 || sx > W + 80 || sy > H + 80) continue;
-    const r = objRadius(o);
+    const decor = o.selectable === false;
+    if (decor && state.decor === 'hidden' && o.id !== state.selId) continue;
+    const r0 = objRadius(o);
+    if (sx < -r0 - 80 || sy < -r0 - 80 || sx > W + r0 + 80 || sy > H + r0 + 80) continue;
+    const r = r0;
+    if (decor) {
+      drawShape(g, o.kind === 'model' ? 'box' : o.shape, sx, sy, r);
+      g.setLineDash([7, 5]); g.lineWidth = o.id === state.selId ? 2.5 : 1.5; g.strokeStyle = o.id === state.selId ? '#ffffff' : '#8fa0c8bb'; g.stroke(); g.setLineDash([]);
+      if (o.id === state.selId || o.id === hoverId || r < 60) { g.fillStyle = '#8fa0c8'; g.font = '11px system-ui'; g.textAlign = 'center'; g.fillText(`${o.label} (décor)`, sx, sy - r * (o.kind === 'model' ? 0.85 : 1) - 6); g.textAlign = 'left'; }
+      continue;
+    }
     drawShape(g, o.kind === 'model' ? 'box' : o.shape, sx, sy, r);
-    g.fillStyle = matColor(o) + (o.material.opacity < 1 ? '99' : 'e6'); g.fill();
+    g.fillStyle = matColor(o) + (o.material.opacity < 1 || r > 150 ? '66' : 'e6'); g.fill();   // un grand modèle reste transparent : on voit ce qu'il recouvre
     g.strokeStyle = '#0b0e16'; g.lineWidth = 1.5; g.stroke();
-    if (o.kind === 'model') { g.fillStyle = '#0b0e16'; g.font = `bold ${Math.max(8, r * 0.7)}px system-ui`; g.textAlign = 'center'; g.fillText('glb', sx, sy + r * 0.25); g.textAlign = 'left'; }
+    if (o.selectable === false) { g.setLineDash([4, 3]); g.strokeStyle = '#ffffffb0'; g.lineWidth = 1.5; drawShape(g, o.kind === 'model' ? 'box' : o.shape, sx, sy, r); g.stroke(); g.setLineDash([]); }   // pointillés : décor non sélectionnable
+    if (o.kind === 'model') { g.fillStyle = '#0b0e16'; g.font = `bold ${Math.max(8, Math.min(26, r * 0.7))}px system-ui`; g.textAlign = 'center'; g.fillText('glb', sx, sy + r * 0.25); g.textAlign = 'left'; }
     const owner = o.sel && byId.get(o.sel);
     if (owner) { g.strokeStyle = owner.color; g.lineWidth = 3; g.beginPath(); g.arc(sx, sy, r + 4, 0, 7); g.stroke(); }
     if (o.category === 'animated') { g.fillStyle = '#b9a3ff'; g.font = `${Math.max(10, r * 0.8)}px system-ui`; g.fillText('↻', sx + r * 0.7, sy - r * 0.7); }
@@ -280,6 +369,14 @@ function draw() {
       g.fillStyle = o.id === state.selId ? '#fff' : '#aab4cc'; g.font = '11px system-ui'; g.textAlign = 'center';
       g.fillText(`${o.label}${o.id === state.selId ? `  (y ${o.p[1].toFixed(2)})` : ''}`, sx, sy + r + 16); g.textAlign = 'left';
     }
+  }
+  // pupitre 3D (se déplace à la souris)
+  if (state.settings.panel?.enabled) {
+    const [px, py] = toScreen(state.settings.panel.x, state.settings.panel.z);
+    g.fillStyle = drag?.panel ? '#ffd60a' : '#ffb300'; g.strokeStyle = '#0b0e16'; g.lineWidth = 2;
+    g.beginPath(); g.roundRect(px - 12, py - 12, 24, 24, 5); g.fill(); g.stroke();
+    g.fillStyle = '#0b0e16'; g.font = '700 14px system-ui'; g.textAlign = 'center'; g.fillText('P', px, py + 5);
+    g.fillStyle = '#ffd98a'; g.font = '11px system-ui'; g.fillText('pupitre 3D', px, py + 26); g.textAlign = 'left';
   }
   // joueurs
   for (const u of state.players) {
@@ -294,12 +391,33 @@ function draw() {
 
 function hitTest(sx, sy) {
   let best = null, bd = Infinity;
-  for (const o of state.objects.values()) {
+  for (const o of state.objects.values()) {                // 1) les objets sélectionnables : toujours prioritaires
+    if (o.selectable === false) continue;
     const [x, y] = toScreen(o.p[0], o.p[2]);
     const d = Math.hypot(x - sx, y - sy), r = objRadius(o) + 4;
     if (d <= r && d < bd) { best = o; bd = d; }
   }
+  if (best) return best;
+  // 2) le décor : seulement sur son CONTOUR (ou son centre) : cliquer « dans » la ville sélectionne ce qui s'y trouve, pas la ville
+  for (const o of state.objects.values()) {
+    if (o.selectable !== false || (state.decor === 'hidden' && o.id !== state.selId)) continue;
+    const [x, y] = toScreen(o.p[0], o.p[2]);
+    const r = objRadius(o), dx = Math.abs(x - sx), dy = Math.abs(y - sy);
+    const edge = o.kind === 'model' ? Math.abs(Math.max(dx, dy) - r * 0.85) : Math.abs(Math.hypot(dx, dy) - r);
+    const e = Math.min(edge, Math.hypot(dx, dy) <= 10 ? 0 : Infinity);
+    if (e <= 8 && e < bd) { best = o; bd = e; }
+  }
   return best;
+}
+
+/* Pupitre 3D : position envoyée au plus ~15 fois/s pendant le glisser. */
+let panelTimer = null, panelMoved = false;
+function queuePanel() { if (!panelTimer) panelTimer = setTimeout(flushPanel, 70); }
+function flushPanel() {
+  clearTimeout(panelTimer); panelTimer = null;
+  if (!panelMoved) return;
+  panelMoved = false;
+  send({ t: 'a:settings', settings: { panel: { x: state.settings.panel.x, z: state.settings.panel.z } } });
 }
 
 function bindMap() {
@@ -308,17 +426,26 @@ function bindMap() {
     map.setPointerCapture(e.pointerId);
     const [sx, sy] = pos(e);
     const hit = e.button === 0 ? hitTest(sx, sy) : null;
+    const pp = state.settings.panel;
+    if (!hit && e.button === 0 && pp?.enabled) {                   // le pupitre 3D : carré orange « P »
+      const [qx, qy] = toScreen(pp.x, pp.z);
+      if (Math.abs(qx - sx) <= 14 && Math.abs(qy - sy) <= 14) { const [wx, wz] = toWorld(sx, sy); drag = { panel: true, ox: pp.x - wx, oz: pp.z - wz }; requestRender(); return; }
+    }
     if (hit) {
       select(hit.id);
       const [wx, wz] = toWorld(sx, sy);
-      drag = { id: hit.id, ox: hit.p[0] - wx, oz: hit.p[2] - wz };
+      drag = { id: hit.id, ox: hit.p[0] - wx, oz: hit.p[2] - wz, start: [...hit.p] };
     } else {
       pan = { x: sx, y: sy, cx: view.cx, cz: view.cz, moved: false };
     }
   });
   map.addEventListener('pointermove', (e) => {
     const [sx, sy] = pos(e);
-    if (drag) {
+    if (drag?.panel) {
+      const [wx, wz] = toWorld(sx, sy);
+      const x = clampXZ(snap(wx + drag.ox)), z = clampXZ(snap(wz + drag.oz));
+      if (x !== state.settings.panel.x || z !== state.settings.panel.z) { state.settings.panel = { ...state.settings.panel, x, z }; panelMoved = true; queuePanel(); requestRender(); }
+    } else if (drag) {
       const o = state.objects.get(drag.id); if (!o) return;
       const [wx, wz] = toWorld(sx, sy);
       const p = [clampXZ(snap(wx + drag.ox)), o.p[1], clampXZ(snap(wz + drag.oz))];
@@ -331,13 +458,23 @@ function bindMap() {
       if (h !== hoverId) { hoverId = h; map.style.cursor = h ? 'grab' : 'default'; requestRender(); }
     }
   });
-  const end = () => { if (drag) { flush(); drag = null; } if (pan && !pan.moved) select(null); pan = null; };
+  const end = () => {
+    if (drag?.panel) { flushPanel(); drag = null; requestRender(); pan = null; return; }
+    if (drag) {
+      flush();
+      const o = state.objects.get(drag.id);
+      if (o && (o.p[0] !== drag.start[0] || o.p[2] !== drag.start[2])) pushSet(o.id, { p: drag.start }, { p: [...o.p] });
+      drag = null;
+    }
+    if (pan && !pan.moved) select(null);
+    pan = null;
+  };
   map.addEventListener('pointerup', end);
   map.addEventListener('pointercancel', end);
   map.addEventListener('wheel', (e) => {
     e.preventDefault();
     const [sx, sy] = pos(e); const [wx, wz] = toWorld(sx, sy);
-    view.k = Math.max(5, Math.min(140, view.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    view.k = Math.max(0.5, Math.min(140, view.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
     view.cx = wx - (sx - map.clientWidth / 2) / view.k; view.cz = wz - (sy - map.clientHeight / 2) / view.k;
     requestRender();
   }, { passive: false });
@@ -349,32 +486,226 @@ function bindMap() {
   });
 }
 
-function fitView() { view.cx = 0; view.cz = 0; view.k = Math.max(8, Math.min(map.clientWidth, map.clientHeight) / 42); requestRender(); }
+function fitView() { view.cx = 0; view.cz = 0; view.k = Math.max(0.5, Math.min(map.clientWidth, map.clientHeight) / (2.3 * Math.max(18, state.settings.floorRadius))); requestRender(); }
+
+function syncSettings() {
+  const i = $('#floor-radius');
+  if (i && document.activeElement !== i) i.value = state.settings.floorRadius;
+  settingsSyncers.forEach((f) => f());
+}
+
+/* -------------------------------------------------------- réglages de la scène (fenêtre) */
+const settingsSyncers = [];
+function openSettings() {
+  if ($('#sdlg')) return;
+  settingsSyncers.length = 0;
+  const send2 = (patch) => send({ t: 'a:settings', settings: patch });
+  const bindNum = (key, min, max, step, sub) => {
+    const i = h('input', { type: 'number', min, max, step });
+    i.onchange = () => { const v = parseFloat(i.value); if (Number.isFinite(v)) send2(sub ? { panel: { [key]: v } } : { [key]: v }); else syncSettings(); };
+    settingsSyncers.push(() => { if (document.activeElement !== i) i.value = sub ? state.settings.panel[key] : state.settings[key]; });
+    return i;
+  };
+  const bindSel = (key, options) => {
+    const sl = h('select', { style: 'flex:1' }, options.map(([v, l]) => h('option', { value: v, text: l })));
+    sl.onchange = () => send2({ [key]: sl.value });
+    settingsSyncers.push(() => { sl.value = state.settings[key]; });
+    return sl;
+  };
+  const bindChk = (get, set) => {
+    const c = h('input', { type: 'checkbox' });
+    c.onchange = () => set(c.checked);
+    settingsSyncers.push(() => { c.checked = !!get(); });
+    return c;
+  };
+  const conflict = h('input', { type: 'color' });
+  conflict.oninput = () => send2({ conflictColor: conflict.value });
+  settingsSyncers.push(() => { if (document.activeElement !== conflict) conflict.value = state.settings.conflictColor; });
+  const centerBtn = h('button', { text: 'Centre de la vue', title: 'Place le pupitre au centre de ce que vous voyez sur le plan', onclick: () => send2({ panel: { x: Math.round(view.cx * 4) / 4, z: Math.round(view.cz * 4) / 4 } }) });
+  const box = h('div', { class: 'box', style: 'width:min(560px,94vw);gap:10px' },
+    h('div', { style: 'font-weight:700;font-size:15px', text: 'Réglages de la scène' }),
+    row('Zone navigable', bindNum('floorRadius', 6, 300, 1), h('span', { class: 'badge', text: 'mètres de rayon' })),
+    row('Sélection', bindSel('selectionMode', Object.entries(SELECTION_MODES))),
+    h('div', { class: 'msg info', text: 'Prise de contrôle : le dernier joueur qui sélectionne un objet le prend ; l’ancien propriétaire est prévenu (sons, vibration).' }),
+    row('Mélange des couleurs', bindSel('colorMix', MIX_MODE_KEYS.map((k) => [k, MIX_MODES[k]]))),
+    row('Couleur de conflit', conflict, h('span', { class: 'badge', text: 'mode « couleur fixe »' })),
+    h('div', { class: 'msg info', text: 'Quand plusieurs joueurs tiennent ou survolent le même objet : additif (rouge + vert = jaune), moyenne, un anneau par joueur, ou une couleur fixe.' }),
+    h('div', { class: 'msg info', text: 'Le changement de forme à la sélection se règle objet par objet (onglet « Objet » de l’inspecteur).' }),
+    row('Pupitre 3D', bindChk(() => state.settings.panel.enabled, (v) => send2({ panel: { enabled: v } })), h('span', { text: 'activé' })),
+    row('Position (x, z)', bindNum('x', -300, 300, 0.25, true), bindNum('z', -300, 300, 0.25, true), centerBtn),
+    row('Hauteur (m)', bindNum('h', 0.3, 2.5, 0.05, true), h('span', { class: 'badge', text: 'de la tablette, au-dessus du sol' })),
+    h('div', { class: 'msg info', text: 'Vous pouvez aussi faire glisser le pupitre (carré « P ») directement sur le plan. Le pupitre (ajout / retrait d’objets dans la scène) n’apparaît que pour les joueurs auxquels vous donnez le droit « Éditeur » (panneau « Joueurs connectés »).' }),
+    h('div', { class: 'btns', style: 'display:flex;justify-content:flex-end' }, h('button', { class: 'primary', text: 'Fermer', onclick: () => closeSettings() })));
+  const dlg = h('div', { id: 'sdlg', class: 'dlg' }, box);
+  dlg.addEventListener('pointerdown', (e) => { if (e.target === dlg) closeSettings(); });
+  document.body.appendChild(dlg);
+  syncSettings();
+}
+function closeSettings() { $('#sdlg')?.remove(); settingsSyncers.length = 0; }
+
+/* ----------------------------------------------------------------- joueurs connectés */
+let lastPlayersHtml = '';
+function renderPlayers() {
+  const el = $('#players');
+  if (!el) return;
+  const html = state.players.map((u) => `<div class="m"><span class="dot" style="background:${esc(u.color)}"></span>
+      <span class="n" title="${esc(u.id)} — double-clic : centrer le plan" data-center="${esc(u.id)}">${esc(u.name)}</span><span class="badge">${esc(u.mode)}</span>
+      <button data-grant="${esc(u.id)}" data-on="${u.canEdit ? 1 : 0}" class="${u.canEdit ? 'primary' : ''}" title="Droit d’utiliser le pupitre 3D (ajout / retrait d’objets) dans la scène">Éditeur${u.canEdit ? ' ✓' : ''}</button></div>`).join('')
+    || '<div class="empty" style="padding:12px">Aucun joueur connecté</div>';
+  if (html !== lastPlayersHtml) { lastPlayersHtml = html; el.innerHTML = html; }
+  $('#pcount').textContent = state.players.length;
+}
+
+/** Centre le plan sur un objet (double-clic dans la liste) en réduisant le zoom si l'objet est très grand. */
+function centerOn(id) {
+  const o = state.objects.get(id);
+  if (!o) return;
+  view.cx = o.p[0]; view.cz = o.p[2];
+  const half = o.s * (o.kind === 'model' ? 1.05 : 1.7);
+  view.k = Math.min(Math.max(view.k, 8), Math.max(0.5, (0.42 * Math.min(map.clientWidth, map.clientHeight)) / half));
+  requestRender();
+}
 
 /* ------------------------------------------------------------- actions sur la scène */
 function addPrimitive(shape, p) {
   if (state.objects.size >= state.maxObjects) return toast(`Limite de ${state.maxObjects} objets atteinte`, 'err');
-  state.selectNext = true;
+  state.selectNext = true; state.expectAdd++;
   send({ t: 'a:add', obj: { kind: 'primitive', shape, p: p ?? [snap(view.cx), 1.2, snap(view.cz)], s: 0.3, category: 'static' } });
 }
 function addModelObject(model, p) {
-  state.selectNext = true;
+  state.selectNext = true; state.expectAdd++;
   send({ t: 'a:add', obj: { kind: 'model', model: model.id, label: model.name.replace(/\.glb$/i, ''), p: p ?? [snap(view.cx), 1.2, snap(view.cz)], s: 0.5, category: 'static', material: { type: 'original' } } });
 }
-const removeSelected = () => { const o = selected(); if (o) send({ t: 'a:remove', id: o.id }); };
-const duplicateSelected = () => { const o = selected(); if (o) { state.selectNext = true; send({ t: 'a:duplicate', id: o.id }); } };
+const removeSelected = () => { const o = selected(); if (o) { pushHistory({ type: 'remove', id: o.id, def: clone(o) }); send({ t: 'a:remove', id: o.id }); } };
+const duplicateSelected = () => { const o = selected(); if (o) { state.selectNext = true; state.expectAdd++; send({ t: 'a:duplicate', id: o.id }); } };
 
-async function importGlb(file, at) {
-  if (!/\.glb$/i.test(file.name)) return toast(`« ${file.name} » : seuls les fichiers .glb sont acceptés (exportez votre modèle en glTF binaire)`, 'err');
-  toast(`Import de ${file.name}…`);
+/** Envoie un .glb (Blob) au serveur, qui le contrôle. @returns {Promise<{model?:object, error?:string}>} */
+async function uploadGlb(blob, name) {
   let res, j;
   try {
-    res = await api('/api/admin/models', { method: 'POST', body: file, headers: { 'x-filename': encodeURIComponent(file.name), 'content-type': 'application/octet-stream' } });
+    res = await api('/api/admin/models', { method: 'POST', body: blob, headers: { 'x-filename': encodeURIComponent(name), 'content-type': 'application/octet-stream' } });
     j = await res.json();
-  } catch (e) { return toast(`Import impossible : ${e.message}`, 'err'); }
-  if (!res.ok || !j.ok) return toast(`Import refusé : ${j.error || res.status}`, 'err', 8000);
-  toast(`${j.model.name} importé`, 'ok');
-  addModelObject(j.model, at);
+  } catch (e) { return { error: e.message }; }
+  if (!res.ok || !j.ok) return { error: j.error || String(res.status) };
+  return { model: j.model };
+}
+
+/** Importe UN modèle : .glb envoyé tel quel ; .fbx converti en .glb dans le navigateur (le serveur ne contrôle que du .glb). */
+async function importGlb(file, at) {
+  if (!MODEL_EXTENSIONS.test(file.name)) return toast(`« ${file.name} » : formats acceptés : .glb et .fbx (pour .obj, .gltf, .dae… : exportez en glTF binaire .glb)`, 'err');
+  let blob = file, name = file.name;
+  if (/\.fbx$/i.test(file.name)) {
+    toast(`Conversion de ${file.name} en .glb…`);
+    try { blob = new Blob([await wholeToGlb(await readModelFile(file))], { type: 'model/gltf-binary' }); } catch (e) { return toast(`Conversion impossible : ${e.message || e}`, 'err', 9000); }
+    name = file.name.replace(/\.fbx$/i, '.glb');
+  } else toast(`Import de ${file.name}…`);
+  const r = await uploadGlb(blob, name);
+  if (r.error) return toast(`Import refusé : ${r.error}`, 'err', 8000);
+  toast(`${r.model.name} importé`, 'ok');
+  addModelObject(r.model, at);
+}
+
+/* ------------------------------------------------- import d'une SCÈNE 3D (.fbx / .glb à plusieurs objets) */
+async function importScene3D(file) {
+  if (!MODEL_EXTENSIONS.test(file.name)) return toast('Formats acceptés : .fbx et .glb', 'err');
+  toast(`Lecture de ${file.name}…`);
+  let parsed;
+  try { parsed = await readModelFile(file); } catch (e) { return toast(`Lecture impossible : ${e.message || e}`, 'err', 9000); }
+  const nodes = sceneNodes(parsed);
+  if (!nodes.length) return toast('Aucun objet 3D (maillage) de premier niveau dans ce fichier', 'err', 7000);
+  openSceneDialog(file.name, parsed, nodes);
+}
+
+function openSceneDialog(fileName, parsed, nodes) {
+  if ($('#s3dlg')) return;
+  const room = Math.max(0, state.maxObjects - state.objects.size);
+  const rows = nodes.map((n, i) => ({
+    node: n.node, on: i < room, name: n.name,
+    selectable: true, blocksRay: true, morph: true, found: false, level: 0, tag: 'none',
+    ...Object.fromEntries(Object.entries(n.params).filter(([k]) => k !== 'exp')), ...(n.params.exp ?? {}),
+  }));
+  // unité : la plus proche de celle annoncée par le fichier
+  let unitKey = Object.entries(UNITS).sort((a, b) => Math.abs(Math.log(a[1][1] / parsed.unit)) - Math.abs(Math.log(b[1][1] / parsed.unit)))[0][0];
+  let ground = false;
+  const body = h('div', { style: 'max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:8px' });
+  const info = h('div', { class: 'msg info' });
+  const importBtn = h('button', { class: 'primary' });
+  const cb = (r, key) => { const c = h('input', { type: 'checkbox' }); c.checked = !!r[key]; c.onchange = () => { r[key] = c.checked; refresh(); }; return c; };
+  function renderRows() {
+    const head = h('div', { class: 'srow shead' }, ...['', 'Nom', 'Sélect.', 'Rayon', 'Forme', 'Trouvé', 'Conf.', 'Étiquette'].map((t) => h('span', { text: t })));
+    body.replaceChildren(head, ...rows.map((r) => {
+      const name = h('input', { type: 'text', value: r.name, maxLength: 40 }); name.oninput = () => { r.name = name.value; };
+      const lv = h('input', { type: 'number', min: 0, max: 5, step: 1, value: r.level }); lv.oninput = () => { r.level = Math.max(0, Math.min(5, Math.round(Number(lv.value) || 0))); };
+      const tag = h('select', {}, [['none', '—'], ['target', 'Cible'], ['decoy', 'Leurre'], ['neutral', 'Neutre']].map(([v, l]) => h('option', { value: v, text: l })));
+      tag.value = r.tag; tag.onchange = () => { r.tag = tag.value; };
+      return h('div', { class: 'srow' }, cb(r, 'on'), name, cb(r, 'selectable'), cb(r, 'blocksRay'), cb(r, 'morph'), cb(r, 'found'), lv, tag);
+    }));
+  }
+  function refresh() {
+    const n = rows.filter((r) => r.on).length;
+    importBtn.textContent = `Importer ${n} objet${n > 1 ? 's' : ''}`; importBtn.disabled = n === 0 || n > room;
+    info.textContent = n > room ? `Trop d’objets : ${room} place(s) restante(s) sur ${state.maxObjects}.` : `${nodes.length} objet(s) détecté(s). Chaque ligne cochée devient un objet XR distinct, placé comme dans le fichier.`;
+  }
+  const unitSel = h('select', {}, Object.entries(UNITS).map(([k, [l]]) => h('option', { value: k, text: l })));
+  unitSel.value = unitKey; unitSel.onchange = () => { unitKey = unitSel.value; };
+  const groundChk = h('input', { type: 'checkbox' }); groundChk.onchange = () => { ground = groundChk.checked; };
+  const jsonIn = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+  jsonIn.onchange = async () => {
+    try {
+      const map = JSON.parse(await jsonIn.files[0].text()); let n = 0;
+      for (const r of rows) {
+        const p = map?.[r.name] ?? map?.[r.node.name]; if (!p || typeof p !== 'object') continue;
+        const q = normalizeParams(p); Object.assign(r, Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'exp')), q.exp ?? {}); n++;
+      }
+      renderRows(); refresh(); toast(`Paramètres appliqués à ${n} objet(s)`, 'ok');
+    } catch { toast('Fichier de paramètres illisible (JSON attendu : { "nom": { "selectable": false, "found": true } })', 'err', 7000); }
+    jsonIn.value = '';
+  };
+  const dlg = h('div', { id: 's3dlg', class: 'dlg' }, h('div', { class: 'box', style: 'width:min(820px,96vw);gap:10px' },
+    h('div', { style: 'font-weight:700;font-size:15px', text: `Importer la scène « ${fileName} »` }),
+    info,
+    row('Unité du fichier', unitSel, h('span', { class: 'badge', text: parsed.kind === 'fbx' ? 'FBX : centimètres le plus souvent' : 'glTF : mètres' })),
+    row('Sol', groundChk, h('span', { text: 'poser la scène sur le sol (le point le plus bas à y = 0)' })),
+    body,
+    h('div', { class: 'msg info', text: 'Paramètres : lus dans le nom du nœud (Chaise__selectable=0__found=1__tag=cible), dans les propriétés personnalisées d’un .glb, ou saisis ici. Un fichier .json { "nom": { … } } peut aussi les fournir.' }),
+    h('div', { class: 'btns', style: 'display:flex;gap:8px;justify-content:flex-end' },
+      h('button', { text: 'Paramètres depuis un .json…', onclick: () => jsonIn.click() }),
+      h('button', { text: 'Annuler', onclick: () => dlg.remove() }), importBtn), jsonIn));
+  importBtn.onclick = async () => {
+    importBtn.disabled = true;
+    const chosen = rows.filter((r) => r.on);
+    dlg.remove();
+    await runSceneImport(chosen, UNITS[unitKey][1], ground);
+  };
+  document.body.appendChild(dlg);
+  renderRows(); refresh();
+}
+
+/** Convertit chaque nœud coché en .glb, l'envoie, puis crée l'objet XR avec ses paramètres. */
+async function runSceneImport(chosen, k, ground) {
+  const built = [];
+  for (const [i, r] of chosen.entries()) {
+    toast(`Conversion ${i + 1}/${chosen.length} : ${r.name}`, 'info', 4000);
+    try { built.push({ r, ...(await nodeToGlb(r.node, k)) }); } catch (e) { toast(`« ${r.name} » ignoré : ${e.message || e}`, 'err', 6000); }
+  }
+  const dy = ground && built.length ? -Math.min(...built.map((b) => b.center.y - b.size.y / 2)) : 0;
+  let ok = 0, clamped = 0;
+  for (const [i, b] of built.entries()) {
+    const up = await uploadGlb(new Blob([b.glb], { type: 'model/gltf-binary' }), `${b.r.name}.glb`);
+    if (up.error) { toast(`« ${b.r.name} » refusé : ${up.error}`, 'err', 8000); continue; }
+    const p = [b.center.x, b.center.y + dy, b.center.z];
+    if (Math.abs(p[0]) > LIMITS.xz || Math.abs(p[2]) > LIMITS.xz || p[1] < LIMITS.yMin || p[1] > LIMITS.yMax) clamped++;
+    const s = Math.min(LIMITS.scale[1], Math.max(LIMITS.scale[0], Math.max(b.size.x, b.size.y, b.size.z) / 2));
+    state.expectAdd++;
+    send({ t: 'a:add', obj: {
+      kind: 'model', model: up.model.id, label: b.r.name, p: p.map((v) => Math.round(v * 1000) / 1000), s: Math.round(s * 1000) / 1000, category: 'static',
+      material: { type: 'original' }, selectable: b.r.selectable, blocksRay: b.r.blocksRay, morph: b.r.morph,
+      exp: { found: b.r.found, level: b.r.level, tag: b.r.tag },
+    } });
+    ok++;
+    if ((i + 1) % 5 === 0) toast(`Import ${i + 1}/${built.length}…`, 'info', 2500);
+  }
+  toast(`${ok} objet(s) importé(s)${clamped ? ` — ${clamped} hors des limites de la scène (position ramenée)` : ''}`, ok ? 'ok' : 'err', 6000);
 }
 
 async function exportScene() {
@@ -487,12 +818,55 @@ function objectTab(o) {
     row('Catégorie', selCtl('category', Object.entries(CATEGORY_LABELS), () => { if (state.tab === 'anim') buildInspector(); })),
     vec('Position (m)', ['x', 'y', 'z'], { min: -LIMITS.xz, max: LIMITS.xz, step: 0.05 }),
     vec('Rotation (°)', ['x', 'y', 'z'], { min: -360, max: 360, step: 5, digits: 0 }),
-    row('Échelle', ...rangeCtl('s', { min: LIMITS.scale[0], max: 3, step: 0.01 })),
-    h('div', { class: 'msg info', text: o.kind === 'model' ? 'Taille = 2 × échelle mètres (plus grande dimension du modèle).' : 'Rayon ≈ échelle × 1 m.' }),
+    row('Échelle', ...scaleCtl()),
+    row('Taille (m)', sizeCtl()),
+    h('div', { class: 'msg info', text: 'Taille ≈ 2 × échelle (plus grande dimension). Pour se tenir DANS un grand modèle (ville, bâtiment), augmentez la taille jusqu\u2019à 400 m et agrandissez la zone navigable (au-dessus du plan).' }),
+    row('Joueurs', checkCtl('selectable', 'peuvent le sélectionner')),
+    row('Rayon', checkCtl('blocksRay', 'ne peut pas être traversé par le rayon de pointage')),
+    row('Forme', checkCtl('morph', 'change de forme (et grossit) quand il est sélectionné')),
+    o.kind === 'model' ? h('div', { class: 'msg info', text: 'Un modèle .glb ne change pas de forme : il grossit seulement. Pour un décor creux ou dont le sol gêne le pointage, décochez « Rayon ».' }) : null,
+    h('div', { style: 'font-weight:700;margin-top:6px', text: 'Expérimentation (valeurs fictives)' }),
+    row('Trouvé', checkCtl('exp.found', 'l’objet a été trouvé')),
+    row('Confiance', numCtl('exp.level', { min: 0, max: EXP_LEVEL_MAX, step: 1, digits: 0 }), h('span', { class: 'badge', text: `0 à ${EXP_LEVEL_MAX}` })),
+    row('Étiquette', selCtl('exp.tag', Object.entries(EXP_TAGS))),
+    h('div', { class: 'msg info', text: 'Le joueur qui TIENT l’objet règle ces trois paramètres depuis son info-bulle ; vous pouvez aussi les modifier ici.' }),
+    h('div', { class: 'quick' }, h('button', { text: 'Poser au sol', title: 'Place l\u2019objet pour que sa base touche le sol (y = 0)', onclick: groundSelected })),
     h('div', { class: 'quick' },
       h('button', { text: 'Dupliquer (Ctrl+D)', onclick: duplicateSelected }),
       h('button', { text: 'Supprimer (Suppr)', className: 'danger', onclick: removeSelected })),
   ];
+}
+
+const LOG_SCALE = (() => { const [lo, hi] = LIMITS.scale; return { lo, hi, toS: (t) => lo * Math.pow(hi / lo, t / 1000), toT: (v) => (1000 * Math.log(v / lo)) / Math.log(hi / lo) }; })();
+
+/** Échelle : curseur LOGARITHMIQUE (précis pour un bouton de 5 cm comme pour une ville de 300 m) + saisie exacte. */
+function scaleCtl() {
+  const r = h('input', { type: 'range', min: 0, max: 1000, step: 1 });
+  const n = h('input', { type: 'number', min: LOG_SCALE.lo, max: LOG_SCALE.hi, step: 0.05, title: 'échelle' });
+  r.oninput = () => setPath('s', Math.round(LOG_SCALE.toS(Number(r.value)) * 1000) / 1000);
+  n.oninput = () => { const v = parseFloat(n.value); if (Number.isFinite(v)) setPath('s', Math.min(LOG_SCALE.hi, Math.max(LOG_SCALE.lo, v))); };
+  syncers.push(() => {
+    const s = selected().s;
+    if (document.activeElement !== r) r.value = LOG_SCALE.toT(s);
+    if (document.activeElement !== n) n.value = Number(s.toFixed(3));
+  });
+  return [r, n];
+}
+
+/** Taille en mètres (grande dimension ≈ 2 × échelle) : plus parlant que l'échelle pour caler un modèle sur la scène. */
+function sizeCtl() {
+  const i = h('input', { type: 'number', min: LOG_SCALE.lo * 2, max: LOG_SCALE.hi * 2, step: 0.5 });
+  i.oninput = () => { const v = parseFloat(i.value); if (Number.isFinite(v)) setPath('s', Math.min(LOG_SCALE.hi, Math.max(LOG_SCALE.lo, v / 2))); };
+  syncers.push(() => { if (document.activeElement !== i) i.value = Number((selected().s * 2).toFixed(2)); });
+  return i;
+}
+
+/** Pose la base de l'objet sur le sol : y = demi-hauteur (la hauteur normalisée vient de l'aperçu une fois le modèle chargé). */
+function groundSelected() {
+  const o = selected();
+  if (!o) return;
+  const dims = preview.objects.items.get(o.id)?.dims ?? { y: 2 };
+  setPath('p.1', Number(((dims.y * o.s) / 2).toFixed(3)));
 }
 
 function materialTab(o) {
@@ -597,7 +971,7 @@ class Preview {
     this.scene.add(new THREE.HemisphereLight(0xcfd8ff, 0x1a1d28, 1.7));
     const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(3, 5, 4); this.scene.add(sun);
     this.objects = new SceneObjects(this.scene);
-    this.camera = new THREE.PerspectiveCamera(38, 2, 0.05, 100);
+    this.camera = new THREE.PerspectiveCamera(38, 2, 0.05, 5000);
     this.yaw = 0.7; this.pitch = 0.35; this.dist = 3;
     this.shaderError = null; this.clipSig = '';
     this.def = null;
@@ -613,7 +987,7 @@ class Preview {
 
   set(def) {
     if (!def) { this.objects.load([]); this.def = null; return; }
-    if (!this.def || this.def.id !== def.id) this.dist = Math.max(1.4, def.s * (def.kind === 'model' ? 5 : 4.2));
+    if (!this.def || this.def.id !== def.id) this.dist = Math.max(1.4, def.s * (def.kind === 'model' ? 5 : 4.2));   // recule d'autant que l'objet est grand
     this.def = def;
     this.apply(def);
   }
@@ -658,6 +1032,8 @@ function bindUi() {
   $('#btn-add').onclick = () => addPrimitive($('#new-shape').value);
   $('#btn-glb').onclick = () => $('#file-glb').click();
   $('#file-glb').onchange = async (e) => { for (const f of e.target.files) await importGlb(f); e.target.value = ''; };
+  $('#btn-scene3d').onclick = () => $('#file-scene3d').click();
+  $('#file-scene3d').onchange = (e) => { if (e.target.files[0]) importScene3D(e.target.files[0]); e.target.value = ''; };
   $('#btn-export').onclick = exportScene;
   $('#btn-import').onclick = () => $('#file-scene').click();
   $('#file-scene').onchange = (e) => { if (e.target.files[0]) importScene(e.target.files[0]); e.target.value = ''; };
@@ -673,8 +1049,9 @@ function bindUi() {
   $('#tabs').onclick = (e) => { const t = e.target.dataset.tab; if (t) { state.tab = t; buildInspector(); } };
   $('#snap').onchange = (e) => { state.snap = e.target.checked; };
   $('#btn-fit').onclick = fitView;
+  $('#floor-radius').onchange = (e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) send({ t: 'a:settings', settings: { floorRadius: v } }); else syncSettings(); };
   $('#btn-zoom-in').onclick = () => { view.k = Math.min(140, view.k * 1.3); requestRender(); };
-  $('#btn-zoom-out').onclick = () => { view.k = Math.max(5, view.k / 1.3); requestRender(); };
+  $('#btn-zoom-out').onclick = () => { view.k = Math.max(0.5, view.k / 1.3); requestRender(); };
 
   // déposer un .glb sur le plan
   const wrap = $('#mapwrap'), dz = $('#dropzone');
@@ -690,14 +1067,17 @@ function bindUi() {
   addEventListener('keydown', (e) => {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable) return;
     const o = selected();
-    if (e.key === 'Delete' || e.key === 'Backspace') { if (o) { e.preventDefault(); removeSelected(); } }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+    else if (e.key === 'Delete' || e.key === 'Backspace') { if (o) { e.preventDefault(); removeSelected(); } }
     else if (e.key === 'Escape') select(null);
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); }
     else if (o && e.key.startsWith('Arrow')) {
       e.preventDefault();
       const s = e.shiftKey ? 1 : 0.25;
       const p = [...o.p]; if (e.key === 'ArrowLeft') p[0] -= s; if (e.key === 'ArrowRight') p[0] += s; if (e.key === 'ArrowUp') p[2] -= s; if (e.key === 'ArrowDown') p[2] += s;
-      o.p = p.map((v, i) => (i === 1 ? v : clampXZ(Math.round(v * 100) / 100))); queuePatch(o.id, { p: o.p }); syncInspector(); requestRender();
+      const old = [...o.p];
+      o.p = p.map((v, i) => (i === 1 ? v : clampXZ(Math.round(v * 100) / 100))); pushSet(o.id, { p: old }, { p: [...o.p] }); queuePatch(o.id, { p: o.p }); syncInspector(); requestRender();
     }
   });
   new ResizeObserver(resizeMap).observe($('#mapwrap'));
@@ -706,6 +1086,21 @@ function bindUi() {
 
 preview = new Preview($('#preview'));
 bindUi();
+(function bindExtras() {
+  $('#decor').value = state.decor;
+  $('#decor').onchange = (e) => { state.decor = e.target.value; try { localStorage.setItem('xr-admin-decor', state.decor); } catch { /* ignoré */ } requestRender(); };
+  $('#btn-undo').onclick = undo; $('#btn-redo').onclick = redo; syncHistoryButtons();
+  $('#btn-settings').onclick = openSettings;
+  $('#list').ondblclick = (e) => { const it = e.target.closest('.item'); if (it) centerOn(it.dataset.id); };
+  $('#players').onclick = (e) => {
+    const g = e.target.closest('[data-grant]');
+    if (g) send({ t: 'a:grant', uid: g.dataset.grant, canEdit: g.dataset.on !== '1' });
+  };
+  $('#players').ondblclick = (e) => {
+    const c = e.target.closest('[data-center]'); const u = c && state.players.find((x) => x.id === c.dataset.center);
+    if (u?.head) { view.cx = u.head[0]; view.cz = u.head[2]; requestRender(); }
+  };
+})();
 renderFilters(); setConn(); resizeMap(); fitView(); buildInspector();
 (function frame() { if (needsRender) draw(); requestAnimationFrame(frame); })();
 connect();

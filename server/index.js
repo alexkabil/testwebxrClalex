@@ -7,9 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { ensureCert, lanAddresses } from './cert.js';
-import { World } from './world.js';
+import { World, PALETTE, SHAPES } from './world.js';
 import { Store } from './store.js';
 import { createAdmin } from './admin.js';
+import { Recorder, createRecApi } from './recorder.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -37,6 +38,24 @@ const stats = { in: 0, out: 0, inPerSec: 0, outPerSec: 0, errors: 0, warns: 0, d
 let logSeq = 0;
 const monitors = new Set();   // moniteurs ET administrateurs (lecture de l'état)
 const admins = new Set();     // administrateurs seulement (peuvent modifier la scène)
+
+/* ------------------------------------------------------------ enregistrement */
+/** Position de la tête et direction du regard (yaw en degrés, 0 = vers -Z) à partir de `h` = [x,y,z,qx,qy,qz,qw]. */
+function headInfo(h) {
+  const [qx, qy, qz, qw] = [h[3], h[4], h[5], h[6]];
+  const fx = -2 * (qx * qz + qw * qy), fz = -(1 - 2 * (qx * qx + qy * qy));
+  return { p: [Math.round(h[0] * 1000) / 1000, Math.round(h[1] * 1000) / 1000, Math.round(h[2] * 1000) / 1000], yaw: Math.round((Math.atan2(fx, -fz) * 180) / Math.PI * 10) / 10 };
+}
+const rec = new Recorder(path.join(DATA_DIR, 'recordings'), {
+  onAutoStop: (reason, id) => slog('warn', 'rec', `Enregistrement ${id} arrêté automatiquement (${reason})`),
+});
+const recApi = createRecApi({
+  rec, slog,
+  snapshot: () => ({   // ce que l'enregistrement doit savoir au démarrage : la scène et les joueurs déjà connectés
+    objects: world.liteObjects(),
+    users: [...world.users.values()].map((u) => ({ uid: u.id, name: u.name, color: u.color, device: u.device, mode: u.mode, pose: u.pose ? headInfo(u.pose.h) : null })),
+  }),
+});
 
 const COLORS = { debug: '\x1b[90m', info: '\x1b[36m', warn: '\x1b[33m', error: '\x1b[31m' };
 
@@ -100,6 +119,17 @@ const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ''
 const finiteArr = (a, n, lim = 1000) =>
   Array.isArray(a) && a.length === n && a.every((x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= lim);
 
+/** Seau à jetons par joueur et par type d'action : `burst` actions d'un coup, puis `perSec` par seconde. */
+function takeToken(user, key, burst, perSec) {
+  const now = Date.now();
+  const b = (user[key] ??= { v: burst, t: now });
+  b.v = Math.min(burst, b.v + ((now - b.t) / 1000) * perSec);
+  b.t = now;
+  if (b.v < 1) return false;
+  b.v -= 1;
+  return true;
+}
+
 function snapshot() {
   const users = [...world.users.values()].map((u) => ({
     ...world.publicUser(u),
@@ -107,6 +137,7 @@ function snapshot() {
     head: u.pose?.h ?? null, hands: u.pose?.c ?? [],
     sel: [...world.objects.values()].filter((o) => o.sel === u.id).map((o) => o.id),
     connectedAt: u.connectedAt, msgIn: u.conn.msgIn, msgOut: u.conn.msgOut, errors: u.errors,
+    canEdit: world.isEditor(u), hover: u.hover,
   }));
   return {
     t: 'state', ts: Date.now(), uptime: Date.now() - startedAt,
@@ -116,6 +147,8 @@ function snapshot() {
     },
     users,
     objects: world.liteObjects(),
+    settings: world.settings,
+    recording: rec.status(),
   };
 }
 
@@ -142,9 +175,14 @@ function handleClientMessage(conn, msg) {
       objects: world.publicObjects(),
       serverTime: Date.now(),   // pour synchroniser les animations entre tous les clients
       epoch: startedAt,
+      settings: world.settings,
+      palette: PALETTE,                       // couleurs proposées dans le menu (la liste appartient au serveur)
+      canEdit: world.isEditor(u),             // droit « éditeur » : pupitre 3D d'ajout / retrait d'objets
+      hovers: Object.fromEntries([...world.users.values()].filter((x) => x.id !== u.id && x.hover.length).map((x) => [x.id, x.hover])),
       poseHz: POSE_HZ,
     });
     broadcast({ t: 'join', user: world.publicUser(u) }, u.id);
+    rec.record({ e: 'join', uid: u.id, name: u.name, color: u.color, device: u.device });
     slog('info', 'net', `${u.name} connecté (${u.device}, ${conn.ip}) — couleur ${u.color}`, u, { pub: true });
     return;
   }
@@ -156,16 +194,22 @@ function handleClientMessage(conn, msg) {
       if (!finiteArr(msg.h, 7) || !c.every((x) => finiteArr(x, 8))) return;
       user.pose = { h: msg.h, c };
       user.poseDirty = true;
+      if (rec.active) rec.record({ e: 'pose', uid: user.id, ...headInfo(msg.h) });   // échantillonné à 5 Hz par l'enregistreur
       break;
     }
     case 'select': {
       const o = world.objects.get(msg.id);
       const r = world.select(user.id, msg.id);
       if (r.ok) {
-        broadcast({ t: 'sel', id: msg.id, by: user.id });
-        slog('info', 'interaction', `${user.name} sélectionne ${o.label}`, user, { pub: true });
+        // `prev` : l'ancien propriétaire (mode « takeover », le dernier qui sélectionne prend l'objet) : son client est prévenu
+        broadcast({ t: 'sel', id: msg.id, by: user.id, prev: r.prev });
+        if (r.prev) rec.record({ e: 'deselect', uid: r.prev, obj: msg.id, cause: 'takeover', by: user.id });   // l'analyse clôt SA sélection
+        rec.record({ e: 'select', uid: user.id, obj: msg.id, ...(r.prev ? { from: r.prev } : {}) });
+        const prevName = r.prev && world.users.get(r.prev)?.name;
+        slog('info', 'interaction', `${user.name} ${prevName ? `prend ${o.label} à ${prevName}` : `sélectionne ${o.label}`}`, user, { pub: true });
       } else {
         send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null });
+        rec.record({ e: 'deny', uid: user.id, obj: msg.id, reason: r.reason, action: 'select' });
         const owner = r.owner && world.users.get(r.owner)?.name;
         slog('warn', 'interaction', `Sélection de ${o?.label ?? msg.id} refusée (${r.reason}${owner ? ` : ${owner}` : ''})`, user, { to: user });
       }
@@ -176,10 +220,91 @@ function handleClientMessage(conn, msg) {
       const r = world.deselect(user.id, msg.id);
       if (r.ok) {
         broadcast({ t: 'sel', id: msg.id, by: null });
+        rec.record({ e: 'deselect', uid: user.id, obj: msg.id });
         slog('info', 'interaction', `${user.name} désélectionne ${o.label}`, user, { pub: true });
       } else {
         send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null });
+        rec.record({ e: 'deny', uid: user.id, obj: msg.id, reason: r.reason, action: 'deselect' });
         slog('warn', 'interaction', `Désélection de ${o?.label ?? msg.id} refusée (${r.reason})`, user, { to: user });
+      }
+      break;
+    }
+    case 'hover': {
+      // les objets que ce joueur pointe : diffusés aux autres (le survol commun de plusieurs joueurs mélange les couleurs)
+      if (!takeToken(user, 'hoverBucket', 20, 15)) return;
+      const h = world.setHover(user.id, msg.ids);
+      if (h.changed) {
+        broadcast({ t: 'hover', uid: user.id, ids: h.ids }, user.id);
+        rec.record({ e: 'hover', uid: user.id, ids: h.ids });
+      }
+      break;
+    }
+    case 'setColor': {
+      const color = clean(msg.color, 7).toLowerCase();
+      const r = world.setColor(user.id, color);
+      if (r.ok) {
+        broadcast({ t: 'user', user: world.publicUser(user) });
+        rec.record({ e: 'color', uid: user.id, color });
+        slog('info', 'interaction', `${user.name} change de couleur (${color})`, user, { pub: true });
+      } else {
+        send(conn, { t: 'colorRejected', color, reason: r.reason });
+        slog('warn', 'net', `Couleur ${color} refusée (${r.reason})`, user, { to: user });
+      }
+      break;
+    }
+    case 'addObject':
+    case 'removeObject': {
+      // pupitre 3D : réservé aux « éditeurs » (droit donné par l'administrateur) ; limité en débit
+      const deny = (reason) => { send(conn, { t: 'deny', id: msg.id ?? null, reason, owner: null }); slog('warn', 'interaction', `${msg.t === 'addObject' ? 'Ajout' : 'Retrait'} d'objet refusé (${reason})`, user, { to: user }); };
+      if (!world.isEditor(user)) return deny('not-editor');
+      if (!takeToken(user, 'editBucket', 8, 2)) return deny('rate-limit');
+      if (msg.t === 'addObject') {
+        const p = msg.p;
+        const lim = world.settings.floorRadius;
+        if (!SHAPES.includes(msg.shape) || !finiteArr(p, 3, 1000)) return deny('invalid');
+        if (Math.hypot(p[0], p[2]) > lim || p[1] < 0.2 || p[1] > 6) return deny('out-of-bounds');
+        const r = world.addObject({ kind: 'primitive', shape: msg.shape, p: p.map((x) => Math.round(x * 100) / 100), s: 0.3, category: 'static' });
+        if (!r.ok) return deny(r.reason);
+        toPlayers({ t: 'objAdd', obj: r.obj });
+        rec.record({ e: 'scene', op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p, by: user.id });
+        slog('info', 'interaction', `${user.name} (éditeur) ajoute ${r.obj.label} (${r.obj.shape})`, user, { pub: true });
+      } else {
+        // le décor (non sélectionnable : ville, sol…) ne se retire que depuis l'interface d'administration
+        if (world.objects.get(msg.id)?.selectable === false) return deny('not-selectable');
+        const r = world.removeObject(msg.id);
+        if (!r.ok) return deny(r.reason);
+        toPlayers({ t: 'objRemove', id: msg.id });
+        rec.record({ e: 'scene', op: 'remove', id: msg.id, by: user.id });
+        slog('info', 'interaction', `${user.name} (éditeur) retire ${r.label}`, user, { pub: true });
+      }
+      store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
+      break;
+    }
+    case 'setParam': {
+      // paramètre d'expérimentation de l'objet que CE joueur tient (info-bulle interactive)
+      if (!takeToken(user, 'paramBucket', 10, 4)) return send(conn, { t: 'deny', id: msg.id ?? null, reason: 'rate-limit', owner: null });
+      const r = world.setParam(user.id, clean(msg.id, 40), clean(msg.key, 12), msg.value);
+      if (r.ok) {
+        toPlayers({ t: 'objUpdate', obj: r.obj });
+        rec.record({ e: 'param', uid: user.id, obj: r.obj.id, key: r.key, value: r.value });
+        slog('info', 'interaction', `${user.name} règle ${r.obj.label} : ${r.key} = ${r.value}`, user, { pub: true });
+        store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
+      } else if (r.reason !== 'unchanged') {
+        send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: null });
+        slog('warn', 'interaction', `Réglage d'objet refusé (${r.reason})`, user, { to: user });
+      }
+      break;
+    }
+    case 'point': {
+      // « je pointe mon rayon sur ce joueur » : mesuré par le client du pointeur ; le serveur prévient la personne pointée
+      if (!takeToken(user, 'pointBucket', 20, 10)) return;
+      const r = world.setPointing(user.id, msg.uid);
+      if (r.changed) {
+        for (const id of new Set([r.prev, r.target])) {
+          const to = id && world.users.get(id);
+          if (to) send(to.conn, { t: 'pointed', by: world.pointersOf(id) });
+        }
+        rec.record({ e: 'point', uid: user.id, target: r.target });
       }
       break;
     }
@@ -192,7 +317,14 @@ function handleClientMessage(conn, msg) {
       user.bucket -= 1;
       const level = ['debug', 'info', 'warn', 'error'].includes(msg.level) ? msg.level : 'info';
       if (level === 'error') user.errors++;
-      slog(level, clean(msg.cat, 24) || 'client', clean(msg.msg, 400), user, { data: clean(msg.data, 800) || undefined });
+      const cat = clean(msg.cat, 24) || 'client', text = clean(msg.msg, 400), data = clean(msg.data, 800) || undefined;
+      slog(level, cat, text, user, { data });
+      if (rec.active) {
+        if (cat === 'locomotion' && data) {                       // téléportation : le client joint { x, z, via }
+          try { const t = JSON.parse(data); if (Number.isFinite(t.x) && Number.isFinite(t.z)) rec.record({ e: 'teleport', uid: user.id, x: t.x, z: t.z, via: clean(t.via, 12) }); } catch { /* données illisibles : ignorées */ }
+        }
+        if (level === 'error') rec.record({ e: 'error', uid: user.id, cat, msg: text.slice(0, 200) });
+      }
       break;
     }
     case 'ping':
@@ -206,6 +338,7 @@ function handleClientMessage(conn, msg) {
       const mode = ['desktop', 'vr', 'ar'].includes(msg.mode) ? msg.mode : 'desktop';
       user.mode = mode; user.xr = mode !== 'desktop';
       user.device = user.xr ? 'xr' : 'desktop';
+      rec.record({ e: 'mode', uid: user.id, mode });
       slog('info', 'xr', `${user.name} passe en mode ${mode}`, user, { pub: true });
       broadcast({ t: 'user', user: world.publicUser(user) });
       break;
@@ -215,6 +348,7 @@ function handleClientMessage(conn, msg) {
       if (name && name !== user.name) {
         slog('info', 'net', `${user.name} devient ${name}`, user, { pub: true });
         user.name = name;
+        rec.record({ e: 'rename', uid: user.id, name });
         broadcast({ t: 'user', user: world.publicUser(user) });
       }
       break;
@@ -228,8 +362,13 @@ function handleClose(conn) {
   if (conn.isMonitor) { monitors.delete(conn); admins.delete(conn); return; }
   const user = conn.user;
   if (!user) return;
+  const pointedAt = user.pointing && world.users.get(user.pointing) ? user.pointing : null;
   const released = world.removeUser(user.id);
+  rec.record({ e: 'leave', uid: user.id, released });
+  if (pointedAt) send(world.users.get(pointedAt).conn, { t: 'pointed', by: world.pointersOf(pointedAt) });
+  for (const u of world.users.values()) if (u.pointing === user.id) u.pointing = null;   // ceux qui le pointaient ne pointent plus personne
   for (const id of released) broadcast({ t: 'sel', id, by: null });
+  if (user.hover?.length) broadcast({ t: 'hover', uid: user.id, ids: [] });
   broadcast({ t: 'leave', id: user.id });
   slog('info', 'net', `${user.name} déconnecté${released.length ? ` (${released.length} objet(s) libéré(s))` : ''}`, user, { pub: true });
 }
@@ -261,6 +400,7 @@ function originOk(req) {
 
 const admin = createAdmin({
   world, store, slog, send,
+  onScene: (ev) => rec.record({ e: 'scene', ...ev }),
   toPlayers: (m) => toPlayers(m),
   toAdmins: (m) => toAdmins(m),
 });
@@ -285,6 +425,13 @@ function requestHandler(req, res) {
   if (MONITOR_PATHS.has(p) && !ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) {
     res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
     return res.end("Monitoring réservé à la machine serveur (ALLOW_REMOTE_MONITOR=1 pour l'ouvrir au réseau).");
+  }
+  if (p === '/api/rec' || p.startsWith('/api/rec/')) {
+    // même règle que le monitoring : machine serveur seulement (sauf ALLOW_REMOTE_MONITOR), et jamais depuis un autre site web
+    if ((!ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) || !originOk(req)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Enregistrement réservé à la machine serveur.'); }
+    if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'xr-monitor') { res.writeHead(400); return res.end('en-tête X-Requested-With: xr-monitor manquant'); }
+    recApi(req, res, url).then((done) => { if (!done) { res.writeHead(404); res.end('404'); } });
+    return;
   }
   const isAdminRoute = ADMIN_PATHS.has(p) || p.startsWith('/api/admin/');
   if (isAdminRoute) {
@@ -432,7 +579,7 @@ httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => { console.log('\nArrêt…'); process.exit(0); });
+  process.on(sig, () => { console.log('\nArrêt…'); if (rec.active) rec.stop('shutdown'); process.exit(0); });
 }
 process.on('uncaughtException', (err) => slog('error', 'server', `uncaughtException: ${err.stack || err}`));
 process.on('unhandledRejection', (err) => slog('error', 'server', `unhandledRejection: ${err?.stack || err}`));

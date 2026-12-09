@@ -2,10 +2,17 @@
 import * as THREE from 'three';
 import { installErrorHooks, log, onLog, entries } from './logger.js';
 import { Net } from './net.js';
-import { buildEnvironment, applyEnvironmentMap, SceneObjects } from './scene.js';
+import { buildEnvironment, applyEnvironmentMap, setFloorRadius, floor, SceneObjects } from './scene.js';
 import { RemoteUsers } from './avatars.js';
 import { Controls } from './controls.js';
 import { XRHud } from './hud.js';
+import { XRMenu } from './menu.js';
+import { createPanel3D } from './panel3d.js';
+import { Sfx } from './audio.js';
+import { Tooltip } from './tooltip.js';
+import { PointAlert } from './pointalert.js';
+import { mixColors } from './colormix.js';
+import { Fade } from './fade.js';
 
 installErrorHooks();
 
@@ -26,7 +33,8 @@ $('app').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const BG = new THREE.Color(0x0b0e16);
 scene.background = BG;
-scene.fog = new THREE.Fog(BG, 25, 60);
+const makeFog = () => new THREE.Fog(BG, Math.max(25, floor.half * 1.4), Math.max(60, floor.half * 3.3));   // la brume suit la taille de la zone
+scene.fog = makeFog();
 
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 120);
 const rig = new THREE.Group(); // « chariot » : on déplace le rig, jamais la caméra XR directement
@@ -34,6 +42,19 @@ rig.add(camera);
 scene.add(rig);
 
 const env = buildEnvironment(scene);
+
+/** Réglages de la scène (zone navigable) envoyés par le serveur : sol, brume et distance de vue suivent. */
+function applySettings(st) {
+  if (!st) return;
+  settings = st;
+  objects.applyOptions(st);          // mélange des couleurs, couleur de conflit, changement de forme
+  refreshPanel();                    // position / activation du pupitre 3D
+  if (st.floorRadius === floor.half) return;
+  setFloorRadius(env, st.floorRadius);
+  if (scene.fog) { scene.fog.near = Math.max(25, floor.half * 1.4); scene.fog.far = Math.max(60, floor.half * 3.3); }
+  camera.far = Math.max(120, floor.half * 6);
+  camera.updateProjectionMatrix();
+}
 applyEnvironmentMap(renderer, scene);   // reflets pour les matériaux métalliques / vernis
 const objects = new SceneObjects(scene);
 const users = new RemoteUsers(scene);
@@ -43,7 +64,22 @@ const controls = new Controls({ renderer, scene, camera, rig, objects, net, canv
 const hud = new XRHud(camera);
 controls.userColor = (uid) => users.users.get(uid)?.color;
 
-const me = { id: null, name: '', color: '#888888', mode: 'desktop' };
+const me = { id: null, name: '', color: '#888888', mode: 'desktop', palette: [], canEdit: false };
+let settings = null;   // réglages de la scène (dernier état reçu du serveur)
+
+/* ------------------------------------------------------------ confort : sons, fondu, info-bulle */
+const sfx = new Sfx();
+const fade = new Fade(camera);
+const tooltip = new Tooltip(scene);
+const pointAlert = new PointAlert(camera);
+controls.tooltip = tooltip; controls.users = users;
+controls.sfx = sfx; controls.fade = fade;
+const prefs = (() => { try { return JSON.parse(store.get('xr-prefs') || '{}'); } catch { return {}; } })();
+sfx.enabled = prefs.sound !== false;
+fade.enabled = prefs.blink !== false;
+pointAlert.enabled = prefs.pointAlert !== false;
+const savePrefs = () => store.set('xr-prefs', JSON.stringify({ sound: sfx.enabled, blink: fade.enabled, pointAlert: pointAlert.enabled }));
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => sfx.unlock(), { passive: true });   // l'audio exige un geste de l'utilisateur
 
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
@@ -70,14 +106,125 @@ onLog((e, dup) => {
   if (!dup && renderer.xr.isPresenting && (e.level === 'error' || e.level === 'warn')) hud.toast(e.level, `${e.cat}: ${e.msg}`);
 });
 
+/* ------------------------------------------------ réglages : menu de manette (XR) + panneau HTML (écran) */
+const NAME_PRESETS = ['Pilote', 'Astro', 'Rôdeur', 'Lynx', 'Orion', 'Nova', 'Zeta', 'Kilo'];
+const homeName = (store.get('xr-name') || '').trim();   // pseudo de l'écran d'accueil : premier de la liste
+const colorsOfOthers = () => new Set([...users.users.values()].filter((u) => u.id !== me.id).map((u) => u.color));
+
+function setName(name) {
+  nameInput.value = name;
+  store.set('xr-name', name);
+  net.send({ t: 'rename', name });   // le serveur répond par `user` : c'est LUI qui fait foi
+}
+function cycleName(dir) {
+  const list = [...new Set([homeName, ...NAME_PRESETS].filter(Boolean))];
+  setName(list[(list.indexOf(me.name) + dir + list.length) % list.length]);
+}
+
+const menu = new XRMenu({
+  color: () => me.color,
+  name: () => me.name || '…',
+  speed: () => controls.speed,
+  palette: () => me.palette,
+  isTaken: (hex) => colorsOfOthers().has(hex),
+  changeSpeed: (d) => controls.setSpeed(controls.speed + d),
+  cycleName,
+  pickColor: (hex) => net.send({ t: 'setColor', color: hex }),   // demande : on attend la confirmation du serveur
+  sound: () => sfx.enabled,
+  blink: () => fade.enabled,
+  toggleSound: () => { sfx.enabled = !sfx.enabled; savePrefs(); syncPrefs(); if (sfx.enabled) sfx.play('ui'); },
+  toggleBlink: () => { fade.enabled = !fade.enabled; savePrefs(); syncPrefs(); },
+  home: () => controls.home(),
+});
+controls.menu = menu;
+
+let hudWasVisible = true;
+controls.onToggleMenu = () => {
+  menu.mesh.visible = !menu.mesh.visible;
+  menu.dirty = true;
+  // le menu et le journal occupent le même emplacement : un seul à la fois
+  if (menu.mesh.visible) { hudWasVisible = hud.panel.visible; hud.panel.visible = false; } else hud.panel.visible = hudWasVisible;
+};
 controls.onToggleHud = () => {
-  if (renderer.xr.isPresenting) hud.toggle();
+  if (renderer.xr.isPresenting) { if (!menu.mesh.visible) hud.toggle(); }
   else logEl.classList.toggle('hidden');
 };
 controls.onControllerConnected = (c, hand) => {
-  // le panneau de logs vit sur le contrôleur gauche (à défaut, le premier disponible)
-  if (hand === 'left' || !hud.panel.parent) c.add(hud.panel);
+  // journal ET menu vivent sur le contrôleur gauche (à défaut, le premier disponible)
+  if (hand === 'left' || !hud.panel.parent) { c.add(hud.panel); c.add(menu.mesh); }
 };
+
+// version « écran » des mêmes réglages (le HTML n'existe pas en VR, mais il est pratique au bureau)
+const speedInput = $('speed'), speedOut = $('speed-out'), swatchBox = $('swatches');
+controls.onSpeedChange = (v) => { speedInput.value = v; speedOut.textContent = `${v.toFixed(1)} m/s`; menu.dirty = true; };
+speedInput.addEventListener('input', () => controls.setSpeed(parseFloat(speedInput.value)));
+controls.onSpeedChange(controls.speed);
+function syncPrefs() { $('pref-sound').checked = sfx.enabled; $('pref-blink').checked = fade.enabled; $('pref-point').checked = pointAlert.enabled; menu.dirty = true; }
+$('pref-sound').addEventListener('change', (e) => { sfx.enabled = e.target.checked; savePrefs(); menu.dirty = true; if (sfx.enabled) sfx.play('ui'); });
+$('pref-blink').addEventListener('change', (e) => { fade.enabled = e.target.checked; savePrefs(); menu.dirty = true; });
+$('pref-point').addEventListener('change', (e) => { pointAlert.enabled = e.target.checked; if (!pointAlert.enabled) pointAlert.set(null); savePrefs(); });
+syncPrefs();
+
+function buildSwatches() {
+  if (!me.palette.length) return;
+  const taken = colorsOfOthers();
+  swatchBox.replaceChildren(...me.palette.map((hex) => {
+    const b = document.createElement('button');
+    b.className = `sw${hex === me.color ? ' current' : ''}`;
+    b.style.background = hex;
+    b.disabled = taken.has(hex);
+    b.title = b.disabled ? 'Déjà prise' : hex;
+    b.setAttribute('aria-label', `Couleur ${hex}${b.disabled ? ' (prise)' : ''}`);
+    b.addEventListener('click', () => net.send({ t: 'setColor', color: hex }));
+    return b;
+  }));
+  menu.dirty = true;
+}
+
+/** Identité confirmée par le serveur (message `user` qui me concerne). */
+function applyIdentity(u) {
+  const colorChanged = u.color !== me.color;
+  me.name = u.name;
+  if (colorChanged) {
+    me.color = u.color;
+    controls.setIdentity(me.id, me.color);   // rayons, anneaux, halos de MES objets
+    document.documentElement.style.setProperty('--me', me.color);
+    $('swatch').style.background = me.color;
+  }
+  $('me-name').textContent = $('me-name2').textContent = me.name;
+}
+
+/* ------------------------------------------------ pupitre 3D (éditeurs seulement) */
+const clampV = THREE.MathUtils.clamp;
+/** Point d'apparition d'un objet : 1,4 m devant la tête, un peu plus bas que les yeux, dans la zone navigable. */
+function spawnPointInFront() {
+  const head = camera.getWorldPosition(new THREE.Vector3());
+  const dir = camera.getWorldDirection(new THREE.Vector3());
+  dir.y = 0;
+  if (dir.lengthSq() < 1e-4) dir.set(0, 0, -1);
+  dir.normalize();
+  const side = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar((Math.random() - 0.5) * 0.4);   // évite d'empiler les objets
+  const p = head.clone().addScaledVector(dir, 1.4).add(side);
+  p.y = clampV(head.y - 0.3, 0.6, 2.2);
+  const r = Math.hypot(p.x, p.z), lim = floor.half - 0.6;
+  if (r > lim) { p.x *= lim / r; p.z *= lim / r; }
+  return [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)];
+}
+const panel = createPanel3D(scene, {
+  onAdd: (shape) => { sfx.play('add'); net.send({ t: 'addObject', shape, p: spawnPointInFront() }); },   // une DEMANDE : le serveur vérifie le droit
+  onRemoveMine: () => {
+    const mine = [...objects.items.values()].filter((it) => it.sel === me.id);
+    if (!mine.length) { log('info', 'interaction', 'Rien à retirer : sélectionnez d’abord un objet', { send: false }); return; }
+    for (const it of mine) net.send({ t: 'removeObject', id: it.def.id });
+  },
+});
+controls.ui = panel;
+const updateCount = () => panel.setCount(objects.items.size, 200);
+function refreshPanel() {
+  const p = settings?.panel;
+  panel.show(!!(me.canEdit && p?.enabled), p?.x ?? 0, p?.z ?? 0, p?.h ?? 1.12);
+  updateCount();
+}
 
 /* --------------------------------------------------------------- réseau */
 let token = store.get('xr-token');
@@ -90,17 +237,21 @@ nameInput.addEventListener('change', () => {
   if (name) net.send({ t: 'rename', name });
 });
 
-const REASONS = { busy: 'déjà sélectionné', 'not-owner': 'pas à vous', 'not-selected': 'non sélectionné', 'already-selected': 'déjà à vous' };
+const REASONS = { 'not-editor': 'réservé aux éditeurs', 'rate-limit': 'trop vite', invalid: 'valeur invalide', 'out-of-bounds': 'hors de la zone', 'too-many': 'trop d’objets', 'unknown-object': 'objet inconnu', 'not-selectable': 'non sélectionnable', busy: 'déjà sélectionné', 'not-owner': 'pas à vous', 'not-selected': 'non sélectionné', 'already-selected': 'déjà à vous' };
 
 net
   .on('welcome', (m) => {
-    Object.assign(me, { id: m.id, name: m.name, color: m.color });
+    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit });
     users.clear();
     users.users.clear();
     controls.setIdentity(m.id, m.color);
     for (const u of m.users) users.add(u);
     net.syncFromWelcome(m.serverTime, m.epoch);
+    applySettings(m.settings);
     objects.load(m.objects);
+    objects.hoverBy.clear();
+    for (const [uid, ids] of Object.entries(m.hovers ?? {})) objects.setHoverOf(uid, ids);   // qui pointe quoi, à mon arrivée
+    buildSwatches(); refreshPanel();
     controls.spawn(parseInt(m.id.slice(1), 10) || 1);
     document.documentElement.style.setProperty('--me', m.color);
     $('swatch').style.background = m.color;
@@ -109,18 +260,60 @@ net
     if (me.mode !== 'desktop') net.send({ t: 'mode', mode: me.mode });
     setStatus();
   })
-  .on('join', (m) => users.add(m.user))
-  .on('user', (m) => users.update(m.user))
-  .on('leave', (m) => users.remove(m.id))
+  .on('join', (m) => { users.add(m.user); buildSwatches(); })
+  .on('user', (m) => {
+    const u = m.user, prev = users.users.get(u.id);
+    if (u.id === me.id) { applyIdentity(u); buildSwatches(); return; }          // confirmation de MES réglages
+    users.update(u);                                                              // avatar : nom, pastille, couleurs
+    if (prev && prev.color !== u.color) { objects.refreshAll(); buildSwatches(); }   // halos de ses objets + couleurs libres
+  })
+  .on('leave', (m) => { users.remove(m.id); objects.setHoverOf(m.id, []); buildSwatches(); })
   .on('poses', (m) => users.poses(m.u))
-  .on('sel', (m) => objects.setSelected(m.id, m.by))
+  .on('hover', (m) => objects.setHoverOf(m.uid, m.ids))             // un autre joueur pointe ces objets : couleurs mélangées
+  .on('perm', (m) => {                                               // l'administrateur donne / retire le droit « éditeur »
+    me.canEdit = !!m.canEdit; refreshPanel();
+    log('info', 'net', me.canEdit ? 'Vous pouvez ajouter / retirer des objets (pupitre 3D)' : 'Droit d’édition retiré', { send: false });
+  })
+  .on('colorRejected', (m) => {
+    if (m.reason === 'same') return;   // déjà ma couleur : rien à signaler
+    log('warn', 'net', `Couleur refusée (${m.reason})`, { send: false });
+    if (renderer.xr.isPresenting) hud.toast('warn', m.reason === 'taken' ? 'couleur déjà prise' : `couleur refusée : ${m.reason}`);
+    controls.denied(); sfx.play('deny'); buildSwatches();
+  })
+  .on('pointed', (m) => {                                         // des joueurs pointent leur rayon sur MOI (liste complète, mise à jour à chaque changement)
+    const by = (m.by ?? []).filter((id) => id !== me.id);
+    const names = by.map((id) => users.users.get(id)?.name ?? id);
+    const colors = by.map((id) => users.users.get(id)?.color).filter(Boolean);
+    const mode = objects.opts.colorMix === 'rings' ? 'additive' : objects.opts.colorMix;   // plusieurs pointeurs : couleurs mélangées comme sur les objets
+    pointAlert.set(colors.length ? mixColors(colors, mode, objects.opts.conflictColor) : null);
+    const key = names.join(', ');
+    if (key && key !== lastPointedBy) {
+      sfx.play('alert');
+      log('info', 'interaction', `${key} ${by.length > 1 ? 'vous pointent' : 'vous pointe'}`, { send: false });
+      if (renderer.xr.isPresenting) hud.toast('info', `${key} ${by.length > 1 ? 'vous pointent' : 'vous pointe'}`);
+    }
+    lastPointedBy = key;
+  })
+  .on('sel', (m) => {
+    const before = objects.items.get(m.id)?.sel ?? null;
+    objects.setSelected(m.id, m.by);
+    const label = objects.items.get(m.id)?.def.label ?? m.id;
+    if (m.by === me.id) sfx.play(m.prev ? 'took' : 'select');
+    else if (m.prev === me.id) {                                  // quelqu'un m'a PRIS l'objet (le dernier qui sélectionne gagne)
+      const who = users.users.get(m.by)?.name ?? 'Un joueur';
+      sfx.play('lost'); controls.denied();
+      log('warn', 'interaction', `${who} vous a pris ${label}`, { send: false });
+      if (renderer.xr.isPresenting) hud.toast('warn', `${who} vous a pris ${label}`);
+    } else if (m.by === null && before === me.id) sfx.play('deselect');
+  })
   // scène modifiée par l'administrateur : le serveur envoie toujours l'objet COMPLET (aucun calcul de différence côté client)
-  .on('objAdd', (m) => objects.add(m.obj))
+  .on('objAdd', (m) => { objects.add(m.obj); updateCount(); })
   .on('objUpdate', (m) => objects.apply(m.obj))
-  .on('objRemove', (m) => objects.remove(m.id))
-  .on('objectsReset', (m) => objects.load(m.objects))
+  .on('objRemove', (m) => { objects.remove(m.id); updateCount(); })
+  .on('objectsReset', (m) => { objects.load(m.objects); updateCount(); })
+  .on('settings', (m) => applySettings(m.settings))
   .on('deny', (m) => {
-    controls.denied();
+    controls.denied(); sfx.play('deny');
     const owner = m.owner && users.users.get(m.owner)?.name;
     if (renderer.xr.isPresenting) hud.toast('warn', `${REASONS[m.reason] || m.reason}${owner ? ` (${owner})` : ''}`);
   })
@@ -177,7 +370,7 @@ $('btn-menu').addEventListener('click', () => $('overlay').classList.remove('hid
 renderer.xr.addEventListener('sessionstart', () => {
   const ar = me.mode === 'ar';
   scene.background = ar ? null : BG;
-  scene.fog = ar ? null : new THREE.Fog(BG, 25, 60);
+  scene.fog = ar ? null : makeFog();
   env.visible = !ar;
   renderer.setClearAlpha(ar ? 0 : 1);
   $('overlay').classList.add('hidden');
@@ -189,7 +382,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 renderer.xr.addEventListener('sessionend', () => {
   scene.background = BG;
-  scene.fog = new THREE.Fog(BG, 25, 60);
+  scene.fog = makeFog();
   env.visible = true;
   renderer.setClearAlpha(1);
   controls.resetDesktopCamera();
@@ -197,6 +390,58 @@ renderer.xr.addEventListener('sessionend', () => {
   log('info', 'xr', 'Session XR terminée');
   net.send({ t: 'mode', mode: 'desktop' });
 });
+
+let lastPointedBy = '';
+let focusId = null;   // l'objet dont l'info-bulle d'édition est affichée
+
+/**
+ * Info-bulle. Objet que JE tiens : panneau d'ÉDITION, qui reste affiché même quand mon rayon est ailleurs (on y règle les paramètres
+ * d'expérimentation) et disparaît dès que je relâche l'objet ; plusieurs objets tenus : celui que je pointe, sinon le dernier.
+ * Sinon : simple info (nom, qui le tient, qui le regarde) sur l'objet pointé, ou le nom du joueur pointé.
+ */
+function updateTooltip() {
+  const nameOf = (uid) => (uid === me.id ? 'vous' : users.users.get(uid)?.name ?? uid);
+  const colorOf = (uid) => (uid === me.id ? me.color : users.users.get(uid)?.color);
+  const mine = [...objects.items.values()].filter((it) => it.sel === me.id && it.def);
+  const pointedMine = mine.find((it) => it.id === controls.pointedId);
+  if (pointedMine) focusId = pointedMine.id;
+  else if (!mine.some((it) => it.id === focusId)) focusId = mine.at(-1)?.id ?? null;
+  const above = (it) => new THREE.Vector3(it.root.position.x, it.root.position.y + it.dims.y * it.def.s * it.k * 0.55 + 0.1, it.root.position.z);   // bord bas de l'info-bulle : juste au-dessus de l'objet
+
+  const held = focusId && objects.items.get(focusId);
+  if (held?.def) {
+    const others = [];
+    for (const [uid, set] of objects.hoverBy) if (uid !== me.id && set.has(held.id)) others.push({ text: `regardé par ${nameOf(uid)}`, color: colorOf(uid) });
+    tooltip.show({
+      title: held.def.label,
+      lines: others.length ? others.slice(0, 1) : [{ text: 'tenu par vous', color: me.color }],
+      edit: {
+        exp: held.def.exp,
+        get: () => held.def.exp,
+        set: (key, value) => {
+          held.def.exp = { ...held.def.exp, [key]: value };            // effet immédiat chez moi ; le serveur valide et diffuse (l'écho remplace)
+          net.send({ t: 'setParam', id: held.id, key, value });
+        },
+      },
+    }, above(held), camera);
+    return;
+  }
+  const it = controls.pointedId && objects.items.get(controls.pointedId);
+  if (it?.def) {
+    const lines = [];
+    if (it.sel) lines.push({ text: `tenu par ${nameOf(it.sel)}`, color: colorOf(it.sel) });
+    for (const [uid, set] of objects.hoverBy) if (uid !== it.sel && uid !== me.id && set.has(it.id)) lines.push({ text: `regardé par ${nameOf(uid)}`, color: colorOf(uid) });
+    tooltip.show({ title: it.def.label, lines: lines.slice(0, 2) }, above(it), camera);
+    return;
+  }
+  const av = controls.pointedUser && users.avatars.get(controls.pointedUser);
+  if (av?.hasPose) {
+    const p = av.head.position;
+    tooltip.show({ title: av.user.name, lines: [{ text: 'joueur', color: av.user.color }] }, new THREE.Vector3(p.x, p.y + 0.3, p.z), camera);
+    return;
+  }
+  tooltip.hide();
+}
 
 /* ----------------------------------------------------------- boucle */
 const v = new THREE.Vector3(), q = new THREE.Quaternion();
@@ -235,8 +480,13 @@ renderer.setAnimationLoop((time) => {
     setStatus();
   }
   hud.update(time);
+  menu.update(time);
+  panel.update(camera.getWorldPosition(v), time);
+  fade.update(dt);
+  pointAlert.update(dt);
+  updateTooltip();
   renderer.render(scene, camera);
 });
 
 // Pour le débogage / les tests automatisés
-window.__xr = { renderer, scene, camera, rig, controls, objects, users, net, me, hud };
+window.__xr = { renderer, scene, camera, rig, controls, objects, users, net, me, hud, menu, panel, sfx, fade, tooltip, pointAlert };

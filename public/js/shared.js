@@ -32,8 +32,9 @@ export const LIMITS = {
   code: 4000,        // taille max du code GLSL personnalisé
   maxLoops: 3,       // boucles `for` autorisées dans le code personnalisé
   maxLoopCount: 32,  // itérations max par boucle
-  xz: 30, yMin: -2, yMax: 12,
-  scale: [0.02, 5],
+  xz: 300, yMin: -5, yMax: 100,   // position des objets (m)
+  scale: [0.02, 200],            // échelle : un modèle mesure 2·s mètres dans sa plus grande dimension (jusqu'à 400 m)
+  floorRadius: [6, 300],         // rayon de la zone navigable (m)
 };
 
 export const MODEL_ID = /^m-[a-f0-9]{8}$/;
@@ -168,11 +169,60 @@ export const ANIM_PRESETS = {
   vitrine: { label: 'Vitrine (rotation + flottement)', anim: { spin: { on: true, axis: 'y', speed: 25 }, bob: { on: true, amp: 0.06, freq: 0.3 } } },
 };
 
+/* ---------------------------------------------------------------- réglages de la scène */
+export const SELECTION_MODES = { takeover: 'Le dernier qui sélectionne prend l’objet', exclusive: 'Un seul propriétaire (refus si déjà pris)' };
+export const MIX_MODE_KEYS = ['additive', 'average', 'rings', 'fixed'];
+
+export function defaultSettings() {
+  return {
+    floorRadius: 18,              // zone où les joueurs peuvent marcher / se téléporter (m)
+    selectionMode: 'takeover',    // takeover : le dernier qui sélectionne prend l'objet ; exclusive : refus si déjà pris
+    colorMix: 'additive',         // rendu quand plusieurs joueurs sélectionnent / survolent le même objet (colormix.js)
+    conflictColor: '#ffffff',     // couleur du mode 'fixed'
+    panel: { enabled: true, x: 0, z: 0, h: 1.12 },   // pupitre 3D (ajout / retrait d'objets), réservé aux « éditeurs » : position au sol, hauteur de la tablette (m)
+  };
+}
+
+export function sanitizeSettings(input, base = defaultSettings()) {
+  const i = isObj(input) ? input : {};
+  const bp = base.panel ?? defaultSettings().panel, ip = isObj(i.panel) ? i.panel : {};
+  return {
+    floorRadius: clampNum(i.floorRadius ?? base.floorRadius, LIMITS.floorRadius[0], LIMITS.floorRadius[1], base.floorRadius),
+    selectionMode: oneOf(i.selectionMode, Object.keys(SELECTION_MODES), base.selectionMode ?? 'takeover'),
+    colorMix: oneOf(i.colorMix, MIX_MODE_KEYS, base.colorMix ?? 'additive'),
+    conflictColor: hexColor(i.conflictColor, base.conflictColor ?? '#ffffff'),
+    panel: {
+      enabled: ip.enabled === undefined ? bp.enabled !== false : !!ip.enabled,
+      x: clampNum(ip.x ?? bp.x, -LIMITS.xz, LIMITS.xz, bp.x), z: clampNum(ip.z ?? bp.z, -LIMITS.xz, LIMITS.xz, bp.z),
+      h: clampNum(ip.h ?? bp.h ?? 1.12, 0.3, 2.5, bp.h ?? 1.12),
+    },
+  };
+}
+
+/* ------------------------------------------------- paramètres d'expérimentation (fictifs pour l'instant) */
+// Trois champs par objet, modifiables par le joueur qui TIENT l'objet (via son info-bulle) et par l'administrateur (inspecteur).
+// Ils servent de support à de futures sessions d'expérimentation : « le participant a-t-il trouvé la cible ? », « quelle confiance ? »…
+export const EXP_TAGS = { none: '—', target: 'Cible', decoy: 'Leurre', neutral: 'Neutre' };
+export const EXP_LEVEL_MAX = 5;
+export const defaultExp = () => ({ found: false, level: 0, tag: 'none' });
+export function sanitizeExp(input, base = defaultExp()) {
+  const i = isObj(input) ? input : {};
+  return {
+    found: i.found === undefined ? !!base.found : !!i.found,
+    level: Math.round(clampNum(i.level ?? base.level, 0, EXP_LEVEL_MAX, base.level ?? 0)),
+    tag: oneOf(i.tag, Object.keys(EXP_TAGS), base.tag ?? 'none'),
+  };
+}
+
 /* ---------------------------------------------------------------- objets */
 export function defaultObject() {
   return {
     id: '', label: 'Objet', kind: 'primitive', shape: 'box', model: null,
     p: [0, 1.2, 0], r: [0, 0, 0], s: 0.3, category: 'static',
+    selectable: true,            // false : les joueurs ne peuvent ni le survoler ni le sélectionner (décor, grand modèle…)
+    blocksRay: true,             // le rayon de pointage s'arrête sur cet objet (il ne le traverse pas) ; décocher pour un sol, un grand décor…
+    morph: true,                 // sélectionné, l'objet prend la forme de son propriétaire et grossit (formes simples seulement)
+    exp: defaultExp(),           // paramètres d'expérimentation
     material: defaultMaterial(), anim: defaultAnim(),
   };
 }
@@ -194,6 +244,10 @@ export function sanitizeObject(input, base = defaultObject()) {
     r: vec3(i.r, base.r, [-360, -360, -360], [360, 360, 360]),
     s: clampNum(i.s ?? base.s, LIMITS.scale[0], LIMITS.scale[1], base.s),
     category: oneOf(i.category, CATEGORIES, base.category),
+    selectable: i.selectable === undefined ? base.selectable !== false : !!i.selectable,
+    blocksRay: i.blocksRay === undefined ? base.blocksRay !== false : !!i.blocksRay,
+    morph: i.morph === undefined ? base.morph !== false : !!i.morph,
+    exp: sanitizeExp(i.exp, base.exp ?? defaultExp()),
     material: sanitizeMaterial(i.material, base.material),
     anim: sanitizeAnim(i.anim, base.anim),
   };

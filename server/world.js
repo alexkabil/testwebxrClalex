@@ -1,7 +1,12 @@
 // État partagé : objets interactifs, utilisateurs, couleurs, sélection (autorité serveur).
-import { SHAPES, defaultObject, defaultMaterial, defaultAnim, sanitizeObject } from '../public/js/shared.js';
+import { SHAPES, defaultObject, defaultMaterial, defaultAnim, sanitizeObject, sanitizeExp, defaultSettings, sanitizeSettings } from '../public/js/shared.js';
+
+import { createHash } from 'node:crypto';
 
 export { SHAPES };
+
+/** Identité STABLE d'un joueur (survit à la reconnexion et au redémarrage, contrairement à `u7`) : empreinte de son jeton. */
+export const hashToken = (token) => (token ? createHash('sha256').update(String(token)).digest('hex').slice(0, 12) : null);
 
 // Couleurs triées pour que les premiers utilisateurs soient le plus distincts possible.
 export const PALETTE = [
@@ -34,6 +39,13 @@ function hslToHex(h, s, l) {
   const hex = (x) => Math.round(x * 255).toString(16).padStart(2, '0');
   return `#${hex(f(0))}${hex(f(8))}${hex(f(4))}`;
 }
+
+/**
+ * Fichiers de scène écrits AVANT l'attribut « blocksRay » : un modèle non sélectionnable (ville, sol…) est un décor creux dans lequel on
+ * se tient ; s'il arrêtait le rayon, presque tous les objets deviendraient invisibles pour le pointage. On lui garde donc l'ancien
+ * comportement (le rayon le traverse) ; l'administrateur peut cocher « Rayon » pour qu'il l'arrête.
+ */
+const legacyDecor = (raw) => (raw && typeof raw === 'object' && raw.blocksRay === undefined && raw.kind === 'model' && raw.selectable === false ? { ...raw, blocksRay: false } : raw);
 
 export const MAX_OBJECTS = 200;   // limite dure : l'administrateur aussi peut se tromper (ou un script)
 
@@ -73,6 +85,8 @@ export class World {
     this.users = new Map(); // id -> user
     this.nextId = 1;
     this.tokenColor = new Map(); // token -> couleur (reconnexion = même couleur si libre)
+    this.settings = defaultSettings();
+    this.editors = new Set();   // empreintes des jetons des joueurs autorisés à utiliser le pupitre 3D (droit donné par l'administrateur)
     this.resetObjects();
   }
 
@@ -89,13 +103,19 @@ export class World {
     return JSON.parse(JSON.stringify(o));
   }
 
+  /** Réglages de la scène (zone navigable…). */
+  setSettings(patch) {
+    this.settings = sanitizeSettings(patch, this.settings);
+    return { ...this.settings };
+  }
+
   publicObjects() {
     return [...this.objects.values()].map((o) => this.publicObject(o));
   }
 
   /** Vue légère pour le monitoring (instantané toutes les 500 ms) : pas de code GLSL ni de matériaux. */
   liteObjects() {
-    return [...this.objects.values()].map(({ id, label, shape, kind, category, p, s, sel }) => ({ id, label, shape, kind, category, p, s, sel }));
+    return [...this.objects.values()].map(({ id, label, shape, kind, category, selectable, p, s, sel }) => ({ id, label, shape, kind, category, selectable, p, s, sel }));
   }
 
   /** @returns {{ok:boolean, reason?:string, obj?:object}} `partial` est assaini champ par champ. */
@@ -116,7 +136,10 @@ export class World {
     const clean = sanitizeObject(patch, o);
     if (clean.kind === 'model' && !clean.model) return { ok: false, reason: 'invalid-model' };
     Object.assign(o, clean, { id: o.id });
-    return { ok: true, obj: this.publicObject(o) };
+    // un objet qui devient non sélectionnable est libéré (le joueur qui le tenait le perd)
+    const released = !o.selectable && o.sel ? o.sel : null;
+    if (released) o.sel = null;
+    return { ok: true, obj: this.publicObject(o), released };
   }
 
   removeObject(id) {
@@ -137,7 +160,7 @@ export class World {
       let id;
       if (m && !this.objects.has(raw.id)) { id = raw.id; max = Math.max(max, Number(m[1]) + 1); } else id = `obj-${max++}`;
       const base = { ...defaultObject(), id, label: `Objet ${Number(id.slice(4)) + 1}` };
-      const o = { ...sanitizeObject(raw, base), id, sel: null };
+      const o = { ...sanitizeObject(legacyDecor(raw), base), id, sel: null };
       if (o.kind === 'model' && !o.model) continue;
       this.objects.set(id, o);
       if (this.objects.size >= MAX_OBJECTS) break;
@@ -147,7 +170,7 @@ export class World {
 
   /** Sérialisation pour la sauvegarde : sans les sélections (état de session). */
   toJSON() {
-    return { version: 1, nextObj: this.nextObj, objects: [...this.objects.values()].map(({ sel, ...o }) => o) };
+    return { version: 1, nextObj: this.nextObj, settings: this.settings, editors: [...this.editors], objects: [...this.objects.values()].map(({ sel, ...o }) => o) };
   }
 
   loadJSON(data) {
@@ -158,12 +181,14 @@ export class World {
       const m = /^obj-(\d+)$/.exec(raw?.id ?? '');
       if (!m) continue;
       const base = { ...defaultObject(), id: raw.id, label: raw.label ?? raw.id };
-      const o = { ...sanitizeObject(raw, base), id: raw.id, sel: null };
+      const o = { ...sanitizeObject(legacyDecor(raw), base), id: raw.id, sel: null };
       if (o.kind === 'model' && !o.model) continue;
       this.objects.set(o.id, o);
       max = Math.max(max, Number(m[1]) + 1);
     }
     this.nextObj = Math.max(Number(data.nextObj) || 0, max);
+    this.settings = sanitizeSettings(data.settings, defaultSettings());
+    this.editors = new Set((Array.isArray(data.editors) ? data.editors : []).filter((h) => /^[a-f0-9]{12}$/.test(h)).slice(0, 50));
     return true;
   }
 
@@ -182,6 +207,8 @@ export class World {
   addUser(user) {
     user.id = `u${this.nextId++}`;
     user.color = this.allocColor(user.token);
+    user.hash = hashToken(user.token);
+    user.hover = [];
     this.users.set(user.id, user);
     return user;
   }
@@ -199,15 +226,84 @@ export class World {
     return { id: u.id, name: u.name, color: u.color, device: u.device };
   }
 
+  /** ex. exercice 3 — change la couleur d'un joueur (liste blanche = palette ; unicité arbitrée par le serveur). */
+  setColor(userId, color) {
+    const u = this.users.get(userId);
+    if (!u) return { ok: false, reason: 'unknown-user' };
+    if (!PALETTE.includes(color)) return { ok: false, reason: 'invalid' };
+    if (color === u.color) return { ok: false, reason: 'same' };
+    for (const other of this.users.values()) if (other.id !== userId && other.color === color) return { ok: false, reason: 'taken' };
+    u.color = color;
+    if (u.token) this.tokenColor.set(u.token, color);
+    return { ok: true, color };
+  }
+
+  /* --------------------------------------------------------- droit éditeur */
+  isEditor(u) { return !!u?.hash && this.editors.has(u.hash); }
+
+  /** @returns {{ok:boolean, changed?:boolean}} */
+  setEditor(userId, on) {
+    const u = this.users.get(userId);
+    if (!u?.hash) return { ok: false };
+    const had = this.editors.has(u.hash);
+    if (on && !had && this.editors.size >= 50) return { ok: false };
+    if (on) this.editors.add(u.hash); else this.editors.delete(u.hash);
+    return { ok: true, changed: had !== !!on };
+  }
+
+  /* ----------------------------------------------------------- survol */
+  /** Objets que le joueur pointe (au plus 3 : deux manettes + souris). Seuls les objets existants et sélectionnables comptent.
+   *  @returns {{changed:boolean, ids:string[]}} */
+  setHover(userId, ids) {
+    const u = this.users.get(userId);
+    if (!u) return { changed: false, ids: [] };
+    const clean = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string'))].filter((id) => this.objects.get(id)?.selectable !== false && this.objects.has(id)).slice(0, 3);
+    const changed = clean.length !== u.hover.length || clean.some((id, i) => id !== u.hover[i]);
+    u.hover = clean;
+    return { changed, ids: clean };
+  }
+
+  /* ------------------------------------------------- paramètres d'expérimentation */
+  /** Un joueur modifie un paramètre de l'objet QU'IL TIENT (le serveur vérifie : l'interface ne fait pas foi). */
+  setParam(userId, objId, key, value) {
+    const o = this.objects.get(objId);
+    if (!o) return { ok: false, reason: 'unknown-object' };
+    if (o.sel !== userId) return { ok: false, reason: 'not-owner' };
+    if (!['found', 'level', 'tag'].includes(key)) return { ok: false, reason: 'invalid' };
+    const next = sanitizeExp({ [key]: value }, o.exp);
+    if (JSON.stringify(next) === JSON.stringify(o.exp)) return { ok: false, reason: 'unchanged' };
+    o.exp = next;
+    return { ok: true, obj: this.publicObject(o), key, value: next[key] };
+  }
+
+  /* ---------------------------------------------------------- pointage de joueurs */
+  /** `userId` pointe son rayon sur le joueur `targetId` (ou sur personne : null). @returns {{changed:boolean, prev:string|null, target:string|null}} */
+  setPointing(userId, targetId) {
+    const u = this.users.get(userId);
+    if (!u) return { changed: false, prev: null, target: null };
+    const target = typeof targetId === 'string' && targetId !== userId && this.users.has(targetId) ? targetId : null;
+    const prev = u.pointing ?? null;
+    u.pointing = target;
+    return { changed: prev !== target, prev, target };
+  }
+
+  /** Les joueurs qui pointent actuellement `targetId`. */
+  pointersOf(targetId) {
+    return [...this.users.values()].filter((u) => u.pointing === targetId).map((u) => u.id);
+  }
+
   /* --------------------------------------------------------- sélection */
   /** @returns {{ok:boolean, reason?:string, owner?:string}} */
   select(userId, objId) {
     const o = this.objects.get(objId);
     if (!o) return { ok: false, reason: 'unknown-object' };
+    if (o.selectable === false) return { ok: false, reason: 'not-selectable' };   // décor : refusé même si un client modifié l'envoie
     if (o.sel === userId) return { ok: false, reason: 'already-selected' };
-    if (o.sel) return { ok: false, reason: 'busy', owner: o.sel };
+    // mode « exclusive » : refus si déjà pris ; mode « takeover » (défaut) : le DERNIER qui sélectionne prend l'objet
+    if (o.sel && this.settings.selectionMode === 'exclusive') return { ok: false, reason: 'busy', owner: o.sel };
+    const prev = o.sel;
     o.sel = userId;
-    return { ok: true };
+    return { ok: true, prev: prev ?? null };
   }
 
   deselect(userId, objId) {

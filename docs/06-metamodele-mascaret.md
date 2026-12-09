@@ -1,0 +1,568 @@
+# 06 — Un métamodèle d'environnement virtuel instanciable et adaptable (démarche MASCARET)
+
+> **Statut : la phase 0 est réalisée** (voir § 10 et [07 — guide de modélisation](07-guide-modelisation-de-domaine.md)) ; les phases suivantes restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
+> l'application actuelle, et la liste des interfaces et fichiers à modifier. Il est rangé dans la sauvegarde `xr-multi-backup-2026-12-09`
+> comme demandé.
+>
+> **Sources.** Chevaillier, Trinh, Barange, De Loor, Devillers, Soler, Querrec, *Semantic Modelling of Virtual Environments Using MASCARET*
+> (article de 2012, Université Européenne de Bretagne / ENIB-LISyC ; le PDF fourni n'indique pas la conférence) — lu en entier. L'article de 2004 (Buche, Querrec, De Loor, Chevaillier, *MASCARET: a pedagogical multi-agent system for
+> virtual environments for training*, Journal of Distance Education Technologies 2(4), référence [6] de l'article de 2012) **n'a pas été
+> lu** : il n'est pas joint. Tout ce qui est attribué à MASCARET ci-dessous vient donc de l'article de 2012 (§ 7 propose ce qu'il faudrait y chercher).
+>
+> **Code visé.** Les chemins cités sont ceux de l'arbre de travail actuel. Ils sont presque tous présents dans cette sauvegarde ; les fichiers
+> marqués **◆** ont été ajoutés après elle (`menu.js`, `panel3d.js`, `tooltip.js`, `pointalert.js`, `colormix.js`, `audio.js`, `fade.js`,
+> `convert.js`, `sceneparams.js`, `test/qol.test.mjs`). La sauvegarde ne contient donc pas l'info-bulle ni l'import de scène.
+
+---
+
+## 1. Ce que dit MASCARET (et ce qu'on en retient)
+
+### 1.1 Les idées structurantes
+
+| Idée de l'article | Ce que ça apporte |
+|---|---|
+| **Sémantique tournée contenu *et* système** | Le modèle décrit le monde (ontologie) **et** il est interprété à l'exécution par la plateforme : la connaissance n'est pas un commentaire, elle pilote. |
+| **Quatre niveaux M3 → M0** (tableau 1 de l'article) | M3 = MOF ; M2 = métamodèles (VEHA, HAVE, *behave*) ; M1 = modèle d'un domaine (le laboratoire d'optique, le port de Brest) ; M0 = environnement instancié et exécuté. |
+| **Un seul langage pour tout** | L'environnement, les agents et les activités sont décrits avec les mêmes concepts : « la définition de l'agent n'est pas séparée de la modélisation de l'environnement ». |
+| **PIM → PSM** | Les modèles M1 et le fichier 3D M0 sont indépendants de la plateforme ; seule la couche « façade » (services 3D, gestion d'agents) est spécifique. |
+| **Processus de développement en 3 étapes** (figure 3) | (1) l'expert modélise le domaine (M1) ; (2) le graphiste associe des objets 3D aux classes (fichier M0, qui référence M1) ; (3) l'utilisateur instancie, exécute et interagit. |
+
+### 1.2 Les trois métamodèles et leur langage de contraintes
+
+- **VEHA** (métamodèle de l'environnement ; l'article n'en développe pas l'acronyme) : types d'entités (`«entityClass»`), propriétés, **propriétés topologiques**
+  (`TopAxis=VerticalUp`, `FrontAxis`…), relations de trois sortes (*conceptually related to*, *physically linked to*, *«composition»*), et
+  **comportements réactifs** = machines à états rattachées à la classe (événements, transitions gardées, réactions : activer une autre machine,
+  exécuter un *activity chart* d'actions élémentaires, ou un **comportement opaque** = code arbitraire). Exemple de l'article : le tiroir (`Drawer`)
+  avec `Closed → SlidingOut → Open → SlidingIn`, déclenché par `PullEvent` / `PushEvent`.
+- **HAVE** : activités collaboratives, décrites comme des **procédures** (diagrammes d'activité avec *swimlanes* = rôles). Concepts : organisation,
+  `RoleClass` (interface stéréotypée : actions qu'un rôle doit pouvoir faire), **ressources** (entités du monde utilisables par un rôle), actions
+  `CallAction` / `SendSignal` / `SendMessage`, **préconditions et postconditions** (faisabilité et effets) lisibles par les agents *et* journalisables.
+- ***behave*** : agents (`AgentClass`) = entités incarnées avec perception, états internes, comportement ; communication par messages **FIPA-ACL**
+  (`Request`, `Inform`) ; deux façons d'agir : exécuter une méthode, ou **poursuivre un but** (postcondition) en interrogeant la sémantique de l'environnement.
+- **VRX-OCL** : OCL étendu pour contraintes **spatiales** (topologiques, projectives, métriques) : invariants (`self.legs->size() >= 3`),
+  gardes de transitions (« le tiroir est *dans* la table »), pré/postconditions d'actions.
+
+### 1.3 Ce qu'on ne reprend pas tel quel
+
+MASCARET s'appuie sur **UML** (profils, XMI, un modeleur UML + un plugin 3D) et sur une plateforme multi-agents FIPA. Ici le runtime est du **JavaScript
+(Node + three.js)** et il n'y a pas de modeleur UML dans la boucle. On garde donc la **structure conceptuelle** (couches, concepts, processus) et on la
+sérialise en **JSON validé par schéma**, avec une équivalence documentée avec les stéréotypes UML (§ 3.3) pour qu'un import XMI reste possible plus tard.
+C'est exactement le critère de la figure 1 de l'article : *beaucoup de recouvrement avec UML → on étend UML (scénario « UML ») ; peu → on crée un DSL (« YAML »)*.
+Ici le domaine à couvrir (objets interactifs, états, procédures, rôles) recouvre largement celui de VEHA/HAVE : on **reste proche de MASCARET par les concepts**
+et on **s'en écarte par la notation**.
+
+---
+
+## 2. Diagnostic : où en est l'application par rapport à MASCARET
+
+L'application a déjà, **sans le dire**, des morceaux de chaque couche. Le tableau ci-dessous est le point de départ du processus de rétro-modélisation (§ 4).
+
+| Couche MASCARET | Équivalent actuel | Où | Manque |
+|---|---|---|---|
+| **M0 — instances** | `world.objects` (Map d'objets avec `sel`), `world.users`, valeurs `exp` (trouvé, confiance, étiquette) | `server/world.js` | pas d'état comportemental explicite ; pas de lien vers un type |
+| **M0 — fichier de scène** | `data/world.json`, export / import JSON de scène, import FBX/GLB multi-objets avec paramètres dans les noms | `server/store.js`, `server/admin.js`, `public/js/convert.js` ◆ | la scène est une **liste d'instances sans classe** |
+| **M1 — modèle de domaine** | *implicite* : `defaultObject()` / `sanitizeObject()` = **un seul type universel** ; catégories `static`/`animated` ; `exp` | `public/js/shared.js` | pas de classes, d'héritage, de relations, de propriétés typées par domaine |
+| **M2 — métamodèle** | *implicite* : les validateurs écrits à la main (`sanitizeObject`, `sanitizeMaterial`, `sanitizeAnim`, `sanitizeSettings`, `LIMITS`) | `public/js/shared.js` | non déclaratif : changer un concept = changer du code |
+| **VEHA — comportements réactifs** | codés en dur : prise de contrôle / propriétaire unique (`World.select`), changement de forme (`SceneObjects.applyShape`), mélange de couleurs (`colormix.js` ◆), alerte « on me pointe » (`pointalert.js` ◆) | `world.js`, `scene.js` | pas de machine à états déclarée, non adaptables par l'admin |
+| **HAVE — rôles / organisations** | rôles `player` / `monitor` / `admin` ; droit « éditeur » par jeton (`World.editors`, `hashToken`) | `server/index.js`, `server/admin.js` | pas de rôle métier, pas de procédure, pas de ressources |
+| **HAVE — journal d'activités** | enregistreur + analyse (sélections, distances, immobilité, `param`, `point`) | `server/recorder.js`, `server/analysis.js` | événements **bas niveau** : pas de lien avec une procédure ni ses pré/post-conditions |
+| ***behave* — agents** | aucun (seuls les humains) ; mais le protocole permet déjà à n'importe quel client d'être un joueur | `server/index.js` | agents, perception, but, messages |
+| **VRX-OCL — contraintes** | validations ad hoc (`validateGlsl`, bornes `LIMITS`, `out-of-bounds`) | `shared.js`, `index.js` | pas de langage d'expression partagé, aucune contrainte spatiale |
+| **Façade « 3D RIS services »** | `scene.js`, `controls.js`, `avatars.js`, `panel3d.js` ◆, `tooltip.js` ◆ | `public/js/` | non formalisée en interface |
+| **Générateur d'environnement** | `buildObjects()` : trois anneaux d'objets codés en dur | `server/world.js` | pas de générateurs paramétrables |
+
+Deux observations utiles pour la suite :
+
+1. Le **protocole** (`select`, `hover`, `point`, `setParam`, `pose`…) est déjà un **catalogue d'événements** : c'est ce qui alimentera les
+   machines à états sans toucher au client.
+2. Le **serveur est déjà l'autorité** et valide tout (`sanitize*`, `takeToken`) : c'est l'endroit naturel pour un **moteur de comportements** (cohérence
+   entre joueurs, enregistrement, agents).
+
+---
+
+## 3. Le métamodèle proposé : XR-VEM
+
+*XR Virtual Environment Metamodel* — six paquetages, chacun correspondant à un morceau de MASCARET.
+
+```mermaid
+flowchart TB
+  subgraph M2["M2 — métamodèle XR-VEM (schéma JSON)"]
+    CORE["core ≈ VEHA<br/>EntityClass, Property, Relation, Representation"]
+    BEH["behavior ≈ VEHA réactif<br/>StateMachine, Event, Action"]
+    ACT["activity ≈ HAVE<br/>Organisation, Role, Procedure"]
+    AGT["agent ≈ behave<br/>AgentClass, Perception, Message"]
+    CON["constraint ≈ VRX-OCL<br/>Expression, prédicats spatiaux"]
+    PLT["platform<br/>Ports et liaisons PIM → PSM"]
+  end
+  M1["M1 — modèle de domaine<br/>data/domains/*.xrm.json"] --> M2
+  M0F["M0 — fichier de scène<br/>data/scenes/*.xrs.json"] --> M1
+  RUN["M0 — exécution<br/>World + moteurs"] --> M0F
+  PLT --> RUN
+```
+
+### 3.1 Paquetage `core` (≈ VEHA, partie structure)
+
+```mermaid
+classDiagram
+  class Domain { id, version, name, imports[] }
+  class EntityClass { id, name, extends, abstract, stereotypes[] }
+  class Property { name, type, default, range, unit, observable, writableBy[], topological }
+  class Relation { kind, target, cardinality, role }
+  class Representation { kind, shape, modelRef, material, anim, scaleRule }
+  class InteractionProfile { selectable, blocksRay, hoverable, grabMode, morph }
+  class Generator { id, kind, params, produces }
+  Domain "1" *-- "*" EntityClass
+  Domain "1" *-- "*" Generator
+  EntityClass "1" *-- "*" Property
+  EntityClass "1" *-- "*" Relation
+  EntityClass "1" --> "0..1" Representation
+  EntityClass "1" --> "0..1" InteractionProfile
+  EntityClass --> EntityClass : extends
+```
+
+- **`EntityClass`** : un type d'objet du monde (`Cible`, `Tiroir`, `Chaise`…). `extends` donne l'héritage ; `abstract` interdit l'instanciation directe.
+- **`Property`** : typée (`bool`, `int`, `float`, `string`, `enum`, `color`, `ref`), avec `default`, `range`, `unit`. `observable: true` ⇒ tout changement
+  produit un événement ; `writableBy` liste les **rôles** autorisés (remplace le test « ce joueur tient-il l'objet ? » codé dans `World.setParam`).
+  `topological` porte les axes (`TopAxis`, `FrontAxis`) et les volumes (zone, boîte englobante) comme `VEHA`.
+- **`Relation`** : `composition` (le pied fait partie de la table), `physicallyLinked` (posé sur, accroché à), `relatedTo` (association conceptuelle), avec cardinalités.
+- **`Representation`** : ce que l'application sait déjà dessiner — primitive ou `.glb`, matériau, animation (`defaultMaterial`, `defaultAnim`). C'est la **liaison
+  PIM → PSM** : la classe dit *quoi*, la représentation dit *comment c'est montré*.
+- **`InteractionProfile`** : regroupe aujourd'hui dispersés dans l'objet : `selectable`, `blocksRay`, `morph`.
+- **`Generator`** : *n'existe pas dans MASCARET* ; ajout pour « générer des environnements » (§ 6.3). Anneaux, grilles, semis aléatoires sous contraintes.
+
+### 3.2 Paquetages `behavior`, `activity`, `agent`, `constraint`
+
+```mermaid
+classDiagram
+  class StateMachine { id, owner, initial }
+  class State { name, onEnter[], onExit[], doing }
+  class Transition { from, to, on, guard, effect[] }
+  class Event { kind, name, payload }
+  class Action { kind, args }
+  StateMachine "1" *-- "*" State
+  StateMachine "1" *-- "*" Transition
+  Transition --> Event : on
+  Transition --> Action : effect
+  class Organisation { id, name }
+  class Role { id, goals[], allowedActions[], actorKind }
+  class ResourceClass { entityClass, usedBy[] }
+  class Procedure { id, name, preconditions[], postconditions[] }
+  class Step { id, role, action, pre[], post[], next[] }
+  Organisation "1" *-- "*" Role
+  Organisation "1" *-- "*" ResourceClass
+  Organisation "1" *-- "*" Procedure
+  Procedure "1" *-- "*" Step
+  class AgentClass { extends, perception, goals[], behavior, languages[] }
+  class Perception { radius, fov, filters[] }
+  class Message { performative, sender, receiver, content }
+  AgentClass --> Perception
+  AgentClass --> Message
+  class Expression { language, source, ast }
+```
+
+**Événements** (`Event.kind`) — la liste est **déjà celle du protocole** : `user.select`, `user.deselect`, `user.hover`, `user.point`, `user.param`,
+`user.enter` / `user.leave` (zone), `signal` (message entre entités), `time` (minuterie), `property.changed`, `state.entered`.
+
+**Actions élémentaires** (`Action.kind`) — ce que le serveur sait déjà faire, rendu déclaratif :
+`setProperty`, `sendSignal`, `startMachine`, `playClip`, `setPresentation` (couleur, forme, halo), `spawn`, `despawn`, `move`, `notify` (toast / journal),
+`grant` / `revoke` (rôle), `startStep` / `completeStep`, `opaque` (nom d'un script serveur **enregistré à l'avance**, jamais de code reçu du réseau).
+
+**Contraintes** (`Expression`) — voir § 3.4.
+
+### 3.3 Équivalence avec UML / MASCARET
+
+| XR-VEM | MASCARET / UML |
+|---|---|
+| `EntityClass` | classe stéréotypée `«entityClass»` |
+| `Property.topological` | `«topological Property»` (`TopAxis=VerticalUp`) |
+| `Relation.kind = composition` | association `«composition»` |
+| `Relation.kind = physicallyLinked` | association spécialisée « physically linked to » |
+| `StateMachine` (portée par la classe) | machine à états UML, explicitement rattachée à l'`entityClass` |
+| `Action.kind = opaque` | « comportement opaque » |
+| `Organisation`, `Role`, `ResourceClass` | collaboration / organisation, `RoleClass` |
+| `Procedure` | diagramme d'activité avec *swimlanes* = rôles |
+| `Step.action` | `CallAction` / `SendSignal` / `SendMessage` |
+| `AgentClass` | classe héritant de la classe `Agent` du métamodèle *behave* |
+| `Message.performative` | `Request` / `Inform` FIPA-ACL |
+| `Expression` | VRX-OCL |
+| fichier `.xrm.json` (M1) / `.xrs.json` (M0) | export XMI du modèle de domaine / fichier 3D référençant le modèle |
+
+Un **profil UML** (stéréotypes ci-dessus) permettrait plus tard d'écrire M1 dans un modeleur (Papyrus, Modelio) et de convertir l'XMI exporté en `.xrm.json`.
+
+### 3.4 Contraintes : un petit langage d'expressions, sûr par construction
+
+Même politique que `validateGlsl` (« ne jamais exécuter du texte reçu ») : **grammaire minuscule, analysée en AST, évaluée par un interpréteur à budget borné**,
+jamais `eval` ni `Function`.
+
+```text
+# invariant (M1)                         context Table inv:  self.legs->size() >= 3
+# garde d'une transition                 [inside(self, zone('Salle'))]
+# précondition d'une étape               not found(target) and role(actor) = 'Participant'
+# spatial                                distance(a, b) < 1.5     near(a, b, 0.5)     between(a, b, c)     inside(a, box)
+```
+
+- Variables : `self`, `actor`, `event`, propriétés de l'entité, `world`.
+- Fonctions **blanches** : `size`, `exists`, `forAll`, `distance`, `near`, `inside`, `between`, `above`, `leftOf`, `isState`, `role`, `count`.
+- Limites : longueur, profondeur, nombre d'évaluations par événement — comme les limites de boucles du GLSL.
+- Le même module sert **serveur et clients** (comme `shared.js`) : l'admin voit l'erreur de syntaxe en direct.
+
+### 3.5 M1 puis M0 : un exemple complet
+
+**M1 — `data/domains/recherche-de-cibles.xrm.json`** (modèle de domaine, écrit une fois par l'expert) :
+
+```json
+{
+  "format": "xr-vem-domain", "version": 1, "id": "recherche-de-cibles", "name": "Recherche de cibles",
+  "classes": [
+    { "id": "Interactable", "abstract": true,
+      "interaction": { "selectable": true, "blocksRay": true, "hoverable": true, "morph": true },
+      "machine": "SelectionMachine" },
+    { "id": "Cible", "extends": "Interactable",
+      "properties": [
+        { "name": "found",  "type": "bool", "default": false, "observable": true, "writableBy": ["Participant", "Admin"] },
+        { "name": "level",  "type": "int",  "range": [0, 5], "default": 0, "writableBy": ["Participant", "Admin"] },
+        { "name": "tag",    "type": "enum", "values": ["none", "target", "decoy", "neutral"], "default": "none" }
+      ],
+      "representation": { "kind": "primitive", "shape": "icosa", "material": { "type": "standard", "color": "#ffcc55" } },
+      "constraints": [ "self.level >= 0 and self.level <= 5" ] },
+    { "id": "Decor", "interaction": { "selectable": false, "blocksRay": true },
+      "representation": { "kind": "model", "modelRef": "{{instance.model}}" } }
+  ],
+  "machines": [
+    { "id": "SelectionMachine", "initial": "Libre",
+      "states": [ { "name": "Libre" }, { "name": "Tenu", "onEnter": [ { "kind": "setPresentation", "halo": "{{holder.color}}" } ] } ],
+      "transitions": [
+        { "from": "Libre", "to": "Tenu",  "on": "user.select",   "effect": [ { "kind": "setProperty", "target": "self.holder", "value": "event.user" } ] },
+        { "from": "Tenu",  "to": "Tenu",  "on": "user.select",   "guard": "world.selectionMode = 'takeover'",
+          "effect": [ { "kind": "notify", "to": "self.holder", "text": "{{event.user.name}} vous a pris {{self.label}}" },
+                      { "kind": "setProperty", "target": "self.holder", "value": "event.user" } ] },
+        { "from": "Tenu",  "to": "Libre", "on": "user.deselect", "guard": "self.holder = event.user" },
+        { "from": "Tenu",  "to": "Libre", "on": "user.leave",    "guard": "self.holder = event.user" }
+      ] }
+  ],
+  "organisation": {
+    "roles": [ { "id": "Participant", "actorKind": "human", "allowedActions": ["Chercher", "Evaluer"] },
+               { "id": "Admin", "actorKind": "human" } ],
+    "procedures": [ { "id": "TrouverLesCibles", "steps": [
+      { "id": "Chercher", "role": "Participant", "action": "user.select", "on": "Cible",
+        "post": ["self.holder = actor"] },
+      { "id": "Evaluer",  "role": "Participant", "action": "setProperty:found", "on": "Cible",
+        "pre": ["self.holder = actor"], "post": ["self.found"], "next": ["Chercher"] } ] } ] },
+  "generators": [ { "id": "anneaux", "kind": "ring", "params": { "rings": [[8, 3.2, 1.0], [10, 6.0, 1.1], [6, 9.0, 1.3]] }, "produces": "Cible" } ]
+}
+```
+
+**M0 — `data/scenes/essai-1.xrs.json`** (instanciation, référence le M1 comme le fichier 3D de MASCARET référence l'XMI) :
+
+```json
+{
+  "format": "xr-vem-scene", "version": 1, "domain": "recherche-de-cibles",
+  "settings": { "floorRadius": 18, "selectionMode": "takeover", "colorMix": "additive" },
+  "generate": [ { "generator": "anneaux" } ],
+  "instances": [
+    { "id": "obj-30", "class": "Decor", "label": "VirtualCity", "p": [-1, 15, 2.75], "s": 24.49,
+      "model": "m-8820c1ab", "overrides": { "interaction": { "blocksRay": false } } },
+    { "id": "obj-31", "class": "Cible", "label": "Cible A", "p": [4.2, 1.2, -10.7], "values": { "tag": "target" } }
+  ],
+  "assignments": [ { "role": "Participant", "who": "any-player" }, { "role": "Admin", "who": "admin" } ]
+}
+```
+
+L'état d'exécution (propriétaire, état courant de chaque machine, étape de procédure en cours) n'est **pas** dans ce fichier : c'est de l'M0 « vivant »,
+sauvegardé à part comme `world.json` aujourd'hui.
+
+### 3.6 Instanciable *et* adaptable : comment ?
+
+| Besoin | Mécanisme |
+|---|---|
+| **Instancier** un domaine plusieurs fois | un M1, N scènes M0 ; paramètres d'instance (`values`, `overrides`) ; générateurs paramétrables |
+| **Adapter** sans toucher au code | tout est donnée : classes, machines, procédures, contraintes, rôles, générateurs ; rechargement à chaud côté admin |
+| **Étendre un domaine** | `extends` (héritage de classes), `imports` (un domaine en importe un autre), **profils** : un M1 peut déclarer de nouveaux stéréotypes et propriétés sans changer le M2 (analogue des profils UML) |
+| **Spécialiser le comportement** | surcharge de `machine`, de `guard`, de procédure par classe fille ; `opaque` pour le cas rare, nommé et enregistré côté serveur |
+| **Évoluer** | `version` + migrations : un M1 plus ancien est converti à l'ouverture (comme `legacyDecor()` dans `world.js` pour l'attribut `blocksRay`) |
+| **Rester sûr** | validation par schéma **puis** validation sémantique serveur (références, cycles, bornes, budget des expressions) — la même rigueur que `sanitizeObject` |
+
+---
+
+## 4. Le processus : modéliser à partir de l'environnement existant
+
+C'est la **rétro-modélisation** : on ne part pas d'une page blanche, on **extrait le modèle implicite** du code et des données, on le déclare, puis on
+fait pointer l'application sur ce modèle. Sept étapes, chacune vérifiable.
+
+```mermaid
+flowchart TD
+  A["1. Inventaire<br/>schéma, protocole, scènes, journaux"] --> B["2. Élévation vers M2<br/>concepts → métaclasses"]
+  B --> C["3. Inférence du M1 brouillon<br/>classes, propriétés, machines, rôles"]
+  C --> D["4. Génération du M0<br/>world.json → .xrs.json + classId"]
+  D --> E["5. Boucle de vérification<br/>M1 + M0 ⇒ même monde ?"]
+  E -->|écart| C
+  E -->|identique| F["6. Bascule progressive<br/>le code lit le modèle"]
+  F --> G["7. Ouverture<br/>édition du modèle, nouveaux comportements"]
+```
+
+### Étape 1 — Inventaire (déjà fait dans le § 2)
+Sources : `shared.js` (schéma), `index.js` + README (protocole), `world.json` (instances), `recorder.js` (événements réels), `world.js` (règles).
+
+### Étape 2 — Élévation vers le M2
+Chaque morceau de code qui *décide* quelque chose devient un concept déclaratif : un `if` sur `selectionMode` → `Transition.guard` ; une constante
+(`MAX_OBJECTS`, `LIMITS`) → `Property.range` / contrainte ; un message du protocole → `Event.kind`.
+
+### Étape 3 — Inférence du M1 brouillon
+Algorithme proposé, exécutable sur `world.json` :
+
+1. **Classes par regroupement** : on regroupe les objets par signature `(kind, shape | modèle, category, selectable, blocksRay, morph, signature d'animation)`.
+   Les 24 objets d'origine donnent par exemple 7 classes `Forme-box`, `Forme-sphere`…, chacune avec animation de rotation lente.
+2. **Hiérarchie** : les attributs communs (`selectable`, `blocksRay`, `morph`) montent dans une classe abstraite `Interactable` ; les décors non sélectionnables dans `Decor`.
+3. **Propriétés** : `exp.found / level / tag` → propriétés de `Cible` ; `s`, `p`, `r` restent des propriétés de placement (M0), pas de classe.
+4. **Machines** : le comportement de sélection actuel est **extrait à la main** (c'est la seule vraie logique métier du `World`) — voir le diagramme ci-dessous.
+5. **Rôles** : `player` → `Participant`, `admin` → `Admin`, droit « éditeur » → rôle `Editeur` (ressource : le pupitre).
+6. **Procédure** : le protocole expérimental implicite (« trouver la cible, régler la confiance, l'étiqueter ») → procédure `TrouverLesCibles`.
+7. **Générateurs** : `buildObjects()` → générateur `ring`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Libre
+  Libre --> Tenu: user.select
+  Tenu --> Tenu: user.select [mode = takeover] / notifier l'ancien propriétaire
+  Tenu --> Tenu: user.select [mode = exclusive] / refuser busy
+  Tenu --> Libre: user.deselect [par le propriétaire]
+  Tenu --> Libre: user.leave [le propriétaire part]
+  Tenu --> Libre: property.changed selectable = false
+```
+
+C'est **exactement** la machine à états du tiroir de l'article (figure 5), appliquée à la sélection : le modèle actuel est déjà un VEHA qui s'ignore.
+
+### Étape 4 — Génération du M0
+Un script (`tools/derive-domain.mjs`, à écrire) lit `world.json` et produit : le M1 brouillon, un `.xrs.json` où chaque objet porte `class` et `values`.
+Les objets sans classe reconnue reçoivent `class: "Legacy"` : **rien n'est perdu**.
+
+### Étape 5 — Boucle de vérification (le garde-fou)
+On **reconstruit** le monde à partir de M1 + M0 et on le compare, champ à champ, à l'ancien `world.json` (mêmes ids, positions, matériaux, `exp`).
+Les suites `test/admin.test.mjs`, `test/qol.test.mjs`, `test/recording.test.mjs` rejouées sur le monde reconstruit servent de **test de non-régression comportemental**.
+
+### Étape 6 — Bascule progressive
+Le code lit le modèle derrière une option (`DOMAIN=recherche-de-cibles`). Sans option : comportement actuel inchangé. On migre un comportement à la fois (sélection d'abord).
+
+### Étape 7 — Ouverture
+L'admin édite classes, états, procédures ; on ajoute des domaines (laboratoire, tiroir de l'article…) **sans nouvelle ligne de JavaScript** dans le cas courant.
+
+---
+
+## 5. Architecture d'exécution
+
+```mermaid
+sequenceDiagram
+  participant C as Client (three.js)
+  participant S as Serveur index.js
+  participant B as BehaviorEngine
+  participant A as ActivityEngine
+  participant W as World (M0)
+  participant R as Recorder
+  C->>S: select { id }
+  S->>B: dispatch(user.select, entity, actor)
+  B->>W: lit l'état + les propriétés
+  B->>B: évalue la garde (Expression)
+  B->>W: applique les effets (setProperty, setPresentation)
+  B-->>S: changements (état, propriétés, notifications)
+  S->>A: notify(event) — pré/post des étapes
+  S->>R: record(event, state, step)
+  S-->>C: estate / objUpdate / notify (diffusion)
+```
+
+- **Autorité serveur conservée** : les clients n'exécutent jamais une machine ; ils reçoivent l'état et le *présentent*.
+- **Présentation pilotée par le modèle** : `SceneObjects.refresh()` lit `presentation` (halo, forme, échelle) envoyée avec l'état, au lieu de décider lui-même
+  (c'est le chemin de `applyShape`, `colormix` aujourd'hui).
+- **Un moteur, trois consommateurs** : joueurs humains, administrateurs, agents partagent le même canal d'événements.
+
+---
+
+## 6. Interfaces et fichiers à modifier
+
+### 6.1 Nouveaux fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `public/js/metamodel.js` | **M2** : constantes, `defaultClass()`, `sanitizeClass()`, `sanitizeDomain()`, `sanitizeScene()` — *partagé serveur / navigateur*, dans l'esprit de `shared.js` |
+| `public/js/expr.js` | langage de contraintes : analyseur, AST, évaluateur à budget, bibliothèque de prédicats spatiaux (§ 3.4) |
+| `server/domain.js` | chargement et indexation des M1 : héritage résolu, références vérifiées, instanciation de classes → objets |
+| `server/behavior.js` | **BehaviorEngine** : machines à états par entité, file d'événements, exécuteur d'actions |
+| `server/activity.js` | **ActivityEngine** : procédures, étapes, rôles, pré/post-conditions, journal d'exécution |
+| `server/agents.js` | **AgentRuntime** : agents côté serveur (§ 6.5) |
+| `server/generators.js` | générateurs d'environnement (`ring`, `grid`, `scatter`, `fromTemplate`) |
+| `server/actions.js` | registre des **comportements opaques** (liste blanche de fonctions nommées) |
+| `data/domains/*.xrm.json`, `data/scenes/*.xrs.json` | M1 et M0 (non versionnés par défaut, comme `data/`) |
+| `tools/derive-domain.mjs` | rétro-modélisation (§ 4, étapes 3–4) |
+| `tools/xmi-to-xrm.mjs` *(optionnel)* | import d'un XMI MASCARET/UML → `.xrm.json` |
+| `public/js/modeleditor.js` + panneau dans `admin.html` | éditeur de M1 dans l'interface d'administration |
+| `test/metamodel.test.mjs`, `behavior.test.mjs`, `activity.test.mjs`, `expr.test.mjs`, `agents.test.mjs` | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
+| `docs/07-…` | guide de modélisation de domaine |
+
+### 6.2 Fichiers existants à modifier
+
+| Fichier | Modification | Pourquoi |
+|---|---|---|
+| `public/js/shared.js` | `defaultObject()` gagne `classId`, `state`, `values` ; `sanitizeObject()` valide **contre la classe** quand elle est fournie ; garde le comportement actuel sans classe (`Legacy`) | passage de « type universel » à « instance d'une classe » ; compatibilité ascendante |
+| `server/world.js` | `World` reçoit un `Registry` de classes ; `addObject` instancie depuis une classe ; `select`/`deselect`/`setParam`/`setPointing` **délèguent** au `BehaviorEngine` ; `buildObjects()` devient le générateur `ring` ; `legacyDecor()` devient une migration de version | le `World` ne contient plus de règles métier |
+| `server/index.js` | table de dispatch : chaque message du protocole → `dispatch(Event)` ; nouveaux messages (`estate`, `notify`, `step`, `agent`) ; démarrage des moteurs ; `slog`/`rec.record` alimentés depuis les moteurs | point d'entrée unique des événements |
+| `server/admin.js` | `a:class*`, `a:machine*`, `a:procedure*`, `a:domain` (charger / valider / activer) ; HTTP `/api/admin/domain` (GET / POST / validate), `/api/admin/scene3` ; `a:set` valide contre la classe | l'admin édite le modèle |
+| `server/store.js` | `loadDomain()`, `saveDomain()`, `listDomains()` ; écritures atomiques déjà en place | persistance M1 / M0 |
+| `server/recorder.js`, `server/analysis.js` | nouveaux événements : `state`, `step.start` / `step.end` (avec `procedureId`, `role`, résultat des conditions), `signal`, `agent.msg` ; **analyse par procédure** (durée, réussite, détours) | HAVE : les procédures sont journalisées pour l'analyse, comme dans l'application Gaspar de l'article |
+| `public/js/scene.js` | `apply(def)` lit `def.representation` et `def.presentation` ; `refresh()` applique la présentation serveur ; retrait de la logique de morph codée en dur | façade « 3D RIS services » |
+| `public/js/controls.js` | interactions déclarées par `InteractionProfile` de la classe ; génère des événements neutres (le serveur décide) | |
+| `public/js/tooltip.js` ◆ | panneau **généré** depuis `Property` (au lieu des trois champs `found` / `level` / `tag` fixes) : bool → bouton, int bornée → − / +, enum → liste cyclique ; respecte `writableBy` | une classe = une interface |
+| `public/js/panel3d.js` ◆ | boutons « Ajouter » **générés** depuis les classes instanciables du domaine | |
+| `public/js/main.js` | gestionnaires `estate`, `notify`, `step` ; affichage de l'étape courante (HUD) | |
+| `public/js/hud.js`, `public/js/menu.js` ◆ | panneau « Tâche en cours » : étape, rôle, préconditions manquantes | HAVE côté utilisateur |
+| `public/js/admin.js`, `public/admin.html` | onglet **Modèle** : arbre de classes, éditeur de propriétés / machines / procédures, validation en direct des expressions ; inspecteur d'objet affiche les propriétés **de sa classe** | |
+| `public/js/convert.js` ◆, `public/js/sceneparams.js` ◆ | clé `class=` dans les noms de nœuds (`Chaise__class=Siege__found=1`) ; l'assistant « Scène 3D… » associe chaque nœud à une classe | **étape 2 du processus MASCARET** : le graphiste lie la géométrie au modèle |
+| `public/js/monitor.js` | vue des procédures en cours (étape, acteurs, blocages) ; état des machines | |
+| `public/js/net.js` | aucune modification de fond : le protocole reste JSON ; nouveaux types de messages seulement | |
+| `README.md`, `docs/01-guide-architecture.md`, `docs/04-administration.md` | sections modèle / domaine / procédures | |
+
+### 6.3 Interfaces (contrats) à définir
+
+**a) Port de rendu (façade « 3D RIS services »)** — ce que le client doit savoir faire, indépendamment de three.js :
+
+```ts
+interface RenderPort {
+  spawn(entity: EntityState): void;               // représentation + placement
+  update(id: string, patch: Partial<EntityState>): void;
+  setPresentation(id: string, p: { halo?: string[]; shape?: string; scale?: number; emphasis?: string }): void;
+  playClip(id: string, clip: string, atServerTime: number): void;
+  remove(id: string): void;
+  raycast(origin: Vec3, dir: Vec3): Hit | null;   // objets, décor, joueurs, interface
+}
+```
+
+**b) Moteur de comportements** (serveur) :
+
+```ts
+interface BehaviorEngine {
+  load(domain: Domain): void;
+  dispatch(event: { kind: string; entity?: string; actor?: ActorRef; payload?: any }): Result;
+  stateOf(entityId: string): { machine: string; state: string };
+  onChange(cb: (c: Change) => void): void;      // → broadcast, enregistreur
+}
+type Result = { ok: true; changes: Change[] } | { ok: false; reason: string; owner?: string };   // même forme que World.select aujourd'hui
+```
+
+**c) Moteur d'activités** :
+
+```ts
+interface ActivityEngine {
+  start(procedureId: string, assignments: Record<RoleId, ActorRef[]>): ProcedureRun;
+  feasible(step: StepId, actor: ActorRef): { ok: boolean; missing: string[] };   // préconditions : lisible par humains et agents
+  notify(event: Event): void;                                                    // fait avancer les étapes dont la postcondition devient vraie
+}
+```
+
+**d) Évaluateur de contraintes** : `evaluate(expr, ctx, {maxSteps}) → { ok, value | error }`, **pur**, sans effet de bord (comme VRX-OCL : « l'évaluation informe sur l'état du système mais n'a pas d'effet »).
+
+**e) Protocole WebSocket (additions)** — tout le reste est inchangé :
+
+| Sens | Message | Contenu |
+|---|---|---|
+| serveur → clients | `estate` | `{ id, machine, state, presentation }` |
+| serveur → client | `notify` | `{ level, text, entity? }` (remplace les `log` ad hoc de prise de contrôle) |
+| serveur → clients | `step` | `{ run, step, role, status, missing? }` |
+| client → serveur | `act` | `{ id, action, args }` (action déclarée par la classe, validée par le serveur) |
+| agent ↔ serveur | `agent` | `{ performative: 'request' \| 'inform', to, content }` |
+| admin | `a:domain`, `a:class`, `a:machine`, `a:procedure`, `a:instantiate` | édition et instanciation |
+
+### 6.4 Générer des *environnements*
+
+Trois leviers, du plus simple au plus ambitieux :
+
+1. **Instanciation** : `scene.generate[]` appelle un `Generator` (anneaux, grille, semis) avec ses paramètres ; les **contraintes** du domaine filtrent les placements
+   (`inside(self, zone)`, `distance(self, other) > 0.5`). C'est l'actuel `buildObjects()` rendu configurable.
+2. **Import 3D guidé par le modèle** : l'assistant « Scène 3D… » (déjà en place) mappe nœuds FBX/GLB → classes, lit les valeurs dans les noms ou propriétés personnalisées.
+3. **Génération assistée** *(optionnel)* : décrire un environnement en langage naturel, faire produire un `.xrm.json` / `.xrs.json` par un modèle de langage, puis **le soumettre à la même
+   validation** (schéma + sémantique + budget d'expressions). Le fait que le M1 soit des données validées, et non du code, est ce qui rend cela raisonnable.
+
+### 6.5 Générer des *comportements*
+
+| Comportement | Comment |
+|---|---|
+| **Réactif d'un objet** | machine à états de la classe (§ 3.5) : *aucun code* ; ex. tiroir `Closed ↔ Open` sur `user.select` |
+| **Règle de présentation** | `onEnter` d'un état → `setPresentation` ; remplace le morph / halo / mélange de couleurs codés en dur |
+| **Scénario collaboratif** | procédure à rôles et conditions ; avancement automatique quand les postconditions deviennent vraies |
+| **Protocole expérimental** | procédure + propriétés observables → le journal contient directement les *résultats* (« cible trouvée par X en Y s ») |
+| **Agent** | `AgentClass` hérite d'`EntityClass` ; **réalisé comme un joueur virtuel côté serveur** : il passe par les mêmes `dispatch(...)` que les humains (pas de chemin spécial), perçoit via requêtes sur le monde (rayon, champ de vue), choisit parmi ses étapes faisables, se déplace par `teleport` / marche et est représenté par `avatars.js` (les poses sont émises par le serveur). Communication `request` / `inform` sur le même WebSocket |
+| **Comportement opaque** | uniquement par **nom** dans `server/actions.js` ; jamais de code venant d'un client ou d'un fichier |
+
+---
+
+## 7. Ce qu'il faudrait lire dans l'article de 2004
+
+Pour affiner le M2 sans inventer, il faudrait y vérifier (j'indique ce que je cherche, pas ce qu'il contient) :
+
+- la **définition originelle d'activité, d'organisation et de rôle** dans le contexte pédagogique (le § 3.4 de l'article de 2012 n'en donne qu'un résumé) ;
+- l'architecture du **système de tutorat** (MATS / Pegase) : ce qu'un agent pédagogique observe et décide — utile si l'application évolue vers le suivi d'apprentissage ;
+- comment la **faisabilité** d'une action était évaluée à l'exécution (pour calibrer `feasible()`).
+
+Si vous me fournissez l'article de 2004, je mettrai à jour les paquetages `activity` et `agent` en conséquence.
+
+---
+
+## 8. Plan de mise en œuvre (progressif, chaque phase livrable)
+
+| Phase | Contenu | Résultat visible | Effort |
+|---|---|---|---|
+*(Plan **ajusté d'après les décisions du § 9** : agents conçus dès la phase 1, import XMI inclus, édition du M1 par fichiers d'abord.)*
+
+| Phase | Contenu | Résultat visible | Effort |
+|---|---|---|---|
+| **0** ✅ | `metamodel.js`, `tools/derive-domain.mjs`, M1 brouillon du monde actuel, boucle de vérification | le monde actuel **décrit** par un modèle ; zéro changement de comportement | M |
+| **1** | classes + héritage, instanciation, `classId` dans les objets, inspecteur / tooltip générés depuis les propriétés ; **`AgentClass` et `ActorRef` (humain \| agent) dans le M2 et dans les interfaces dès maintenant** | « une classe = une interface » ; import 3D lié aux classes ; le modèle ne suppose jamais « acteur = humain » | M |
+| **1b** | **profil UML (stéréotypes) + `tools/xmi-to-xrm.mjs`** : import d'un XMI Papyrus / Modelio / MASCARET → `.xrm.json`, avec rapport de ce qui n'a pas pu être converti | un M1 écrit dans un modeleur UML devient un domaine chargeable | M |
+| **2** | `expr.js` (contraintes) + `behavior.js` (machines) ; migration de la sélection | comportements éditables sans code ; la prise de contrôle devient un modèle | L |
+| **3** | `activity.js` : rôles, procédures, pré/post, HUD « tâche en cours », **journal et analyse par procédure** (priorité : expérimentation) | protocoles expérimentaux déclaratifs et mesurés (qui a trouvé quoi, en combien de temps, avec quels détours) | L |
+| **4** | `agents.js` : agents serveur, perception, communication (le socle d'interface existe depuis la phase 1) | participants virtuels guidés par le modèle, mêmes événements que les humains | L |
+| **5** | `generators.js` ; éditeur graphique de modèle dans l'admin (**reporté** : le M1 est édité par fichiers et validé par schéma) | environnements générés ; édition confortable plus tard | M |
+| **6** *(optionnel)* | génération assistée, multi-domaines | | M |
+
+**Risques et garde-fous.** (1) *Sur-modélisation* : on commence par ce qui existe déjà (phase 0 ne change rien). (2) *Performance* : les machines
+s'évaluent sur événement, pas à chaque image ; budget d'expressions borné. (3) *Sécurité* : aucune exécution de texte reçu ; actions opaques nommées ;
+administration toujours limitée à la machine locale. (4) *Compatibilité* : `Legacy` + migrations de version, jeux de tests existants rejoués à chaque phase.
+
+## 9. Décisions prises (réponses aux questions ouvertes)
+
+| # | Question | Décision | Conséquences sur la conception |
+|---|---|---|---|
+| 1 | Notation | **JSON + import XMI** | le M2 reste en JSON ; on définit en plus un **profil UML** (table du § 3.3 promue en spécification) et un convertisseur `tools/xmi-to-xrm.mjs` (phase 1b) qui lit l'XMI exporté par un modeleur UML et produit un `.xrm.json` + un **rapport de conversion** (éléments non reconnus, stéréotypes manquants). Le convertisseur est **tolérant** (ignore ce qu'il ne comprend pas) et **sûr** (aucun XML externe, pas d'entités DTD, taille bornée, comme pour l'import `.glb`) |
+| 2 | Agents | **tout de suite** | `AgentClass` et `ActorRef = { kind: 'human' \| 'agent', id }` figurent dans le M2 et dans **toutes** les interfaces dès la phase 1 : `BehaviorEngine.dispatch`, `ActivityEngine.feasible`, `writableBy`, `assignments` ne supposent jamais un acteur humain. Le moteur d'agents lui-même (perception, buts, messages) arrive en phase 4, mais n'impose plus de refonte |
+| 3 | Qui édite le M1 | **développeur** | priorité à la validation par schéma, aux messages d'erreur précis (chemin JSON + cause) et à `tools/derive-domain.mjs` ; l'éditeur graphique de l'admin est reporté en phase 5 |
+| 4 | Portée | **expérimentation** | priorité à `activity` + journal : chaque exécution de procédure produit des enregistrements exploitables (`step.start` / `step.end`, résultat des conditions, acteur, durée), et l'analyse (`analysis.js`) calcule par procédure : réussite, durée, détours, ordre des étapes. Le module tuteur (MATS/Pegase) est **hors périmètre** |
+| 5 | Persistance de l'exécution | **repartir de l'état initial** | M1 + M0 suffisent à recréer le monde : aucun sérialiseur d'états de machines ni de procédures. Les **résultats** vivent uniquement dans les enregistrements (`data/recordings/`). Simplifie les tests (essais reproductibles) ; `world.json` ne porte plus que la scène, pas l'état |
+
+### 9.1 Points qui découlent de ces décisions
+
+- **Reproductibilité des essais** : démarrage depuis l'état initial + horloge serveur déjà synchronisée (`animation.js`) + générateurs **déterministes** (graine dans la scène M0 : `generate[].seed`).
+  Deux essais sur le même M0 produisent donc le même monde.
+- **Agents et expérimentation** : un agent est enregistré comme un participant (`ActorRef.kind = 'agent'`), distinguable dans l'analyse — utile pour comparer humains et agents sur la même procédure.
+- **Import XMI** : le convertisseur étant la seule porte d'entrée de fichiers XML, il fait l'objet d'un test dédié (`test/xmi.test.mjs`) avec des XMI hostiles (entités externes, profondeur excessive, fichier énorme).
+- **À reporter à une autre décision** : le format précis du **profil UML** dépend du modeleur retenu (Papyrus, Modelio ou le modeleur MASCARET d'origine). À fixer au début de la phase 1b.
+
+---
+
+## 10. Phase 0 : ce qui a été réalisé, et les écarts avec ce document
+
+**Livré** : `public/js/metamodel.js` (M2 + validation + héritage + instanciation), `tools/derive-lib.mjs` et `tools/derive-domain.mjs` (rétro-modélisation et vérification),
+`domains/monde-initial.xrm.json` / `.xrs.json` (exemple versionné), `test/metamodel.test.mjs` (78 vérifications), scripts `npm run derive`, `derive:example`, `test:metamodel`.
+**Aucun fichier du serveur ni du client n'est modifié** : comportement strictement identique.
+
+| Prévu dans ce document | Réalisé | Pourquoi |
+|---|---|---|
+| fichiers `data/domains/*.xrm.json` et `data/scenes/*.xrs.json` | M1 et M0 **côte à côte** dans un même dossier (`--out`, défaut `data/derived/`) ; exemple versionné dans `domains/` | un modèle et sa scène voyagent ensemble ; `data/` n'est pas versionné |
+| `server/domain.js` | `public/js/metamodel.js` (validation, héritage, instanciation) | module pur, partagé serveur / navigateur / outils, comme `shared.js` ; `server/domain.js` viendra en phase 1 avec le chargement |
+| rejeu des suites de tests sur le monde reconstruit (§ 4, étape 5) | **comparaison exacte** du monde reconstruit à l'original (champ à champ, ordre compris), après normalisation par `World.loadJSON` | plus stricte : un monde identique fait nécessairement passer les mêmes suites |
+| `server/generators.js` | générateur « anneaux » **déclaré** (paramètres) et non exécuté | exécution = phase 5 ; les instances sont listées dans la scène |
+| langage d'expressions (`expr.js`) | expressions = textes bornés, validés seulement quant à la longueur et aux caractères de contrôle | évaluateur = phase 2 ; `<` et `>` sont permis dans les expressions, interdits dans les textes affichables |
+| `Property.writableBy` appliqué | déclaré et vérifié (rôles existants), **non appliqué** : `World.setParam` garde sa règle | phase 1 |
+
+**Ce que la vérification a déjà attrapé** : au premier essai l'outil écrivait les instances regroupées par classe et non dans l'ordre d'origine ; la comparaison a
+signalé `objects[1].id : obj-1 ≠ obj-7`. C'est exactement le rôle du garde-fou prévu à l'étape 5.
+
+**Mesures** : 24 objets d'origine → 7 classes concrètes + 2 mères, 17 instances avec surcharges, round-trip exact. Sur le `data/world.json` du développeur
+(35 objets dont 4 modèles et des décors) : 19 classes concrètes + 3 mères, round-trip exact.
+

@@ -36,6 +36,8 @@ Ouvrez **`http://localhost:8080/admin`** sur la machine qui exécute le serveur 
 |---|---|
 | Ajouter une forme | choisir la forme + **« + Ajouter »** (au centre de la vue), ou **double-clic** sur le plan (à cet endroit) |
 | Importer un modèle | **« Importer .glb »** ou **glisser-déposer** un `.glb` sur le plan (il apparaît là où vous l'avez déposé) |
+| Importer un `.fbx` | même bouton / même glisser-déposer : le FBX est converti en `.glb` dans votre navigateur avant l'envoi |
+| Importer une **scène** | **« Scène 3D… »** : un objet XR par objet du fichier (.fbx ou .glb), à sa place, avec ses paramètres (voir le README, « Importer des fichiers 3D ») |
 | Déplacer | glisser sur le plan (aimantation à 0,25 m, désactivable) ; **flèches** (0,25 m, Maj = 1 m) ; champs *Position* de l'onglet Objet |
 | Dupliquer / supprimer | boutons de l'onglet Objet, **Ctrl+D** / **Suppr** |
 | Matériau | onglet **Matériau** : préréglages rapides (Plastique, Métal, Or, Verre, Néon, Cartoon, Fil de fer), type, couleurs, curseurs ; ou **Shader** |
@@ -60,10 +62,14 @@ Défini dans [`public/js/shared.js`](../public/js/shared.js) (`defaultObject()`)
   "kind": "primitive",          // "primitive" (forme) ou "model" (fichier .glb)
   "shape": "torus",             // box sphere icosa cylinder torus cone octa
   "model": null,                // "m-1a2b3c4d" pour un modèle importé
-  "p": [1.5, 1.2, -2],          // position (m) : x et z bornés à ±30, y entre -2 et 12
+  "p": [1.5, 1.2, -2],          // position (m) : x et z bornés à ±300, y entre -5 et 100
   "r": [0, 45, 0],              // rotation (degrés)
-  "s": 0.4,                     // échelle : 0,02 à 5 (taille réelle d'un modèle = 2·s mètres)
+  "s": 0.4,                     // échelle : 0,02 à 200 (plus grande dimension = 2·s mètres : jusqu'à 400 m)
   "category": "animated",       // "static" ou "animated"
+  "selectable": true,           // false : les joueurs ne peuvent ni le survoler ni le sélectionner (décor)
+  "blocksRay": true,            // le rayon de pointage s'arrête dessus (décocher pour un sol géant, un décor creux…)
+  "morph": true,                // sélectionné, l'objet prend la forme de son propriétaire et grossit
+  "exp": { "found": false, "level": 0, "tag": "none" },   // paramètres d'expérimentation (fictifs), réglés par le joueur qui tient l'objet
   "material": { … },            // voir §3
   "anim": { … },                // voir §4
   "sel": null                   // id du joueur qui tient l'objet (état de session, jamais sauvegardé)
@@ -180,7 +186,7 @@ Aucun message réseau n'est envoyé pendant qu'un objet bouge : une animation ne
 **Stockage** : le fichier est enregistré sous `data/models/m-xxxxxxxx.glb` (identifiant aléatoire : le nom de fichier d'origine n'est jamais utilisé comme chemin) et servi
 à tous les clients sur `/models/m-xxxxxxxx.glb`. Les navigateurs le chargent avec `GLTFLoader` et le **mettent en cache**.
 
-**Mise à l'échelle** : à l'arrivée, le client **centre** le modèle et le ramène à **1 m dans sa plus grande dimension** ; l'échelle de l'objet (`s`) donne ensuite sa taille réelle (2·s mètres).
+**Mise à l'échelle** : à l'arrivée, le client **centre** le modèle et le ramène à **2 unités dans sa plus grande dimension** ; l'échelle de l'objet (`s`) donne ensuite sa taille réelle : **2·s mètres** (de 4 cm à 400 m).
 Un modèle exporté en millimètres ou en kilomètres arrive donc toujours à une taille raisonnable.
 
 **Sélection** : un modèle est cliquable grâce à une **boîte invisible** épousant ses dimensions (un maillage complexe serait coûteux à tester à chaque image) ; son halo de sélection est une boîte colorée.
@@ -188,6 +194,16 @@ Un modèle exporté en millimètres ou en kilomètres arrive donc toujours à un
 **Bibliothèque** : un modèle peut avoir plusieurs instances. Il ne peut être supprimé que s'il n'est plus utilisé.
 
 ---
+
+### Se tenir DANS un grand modèle (une ville, un bâtiment)
+
+1. Importez le modèle et ajoutez-en une instance.
+2. Onglet **Objet** : réglez **Taille (m)** (ou l'échelle, curseur logarithmique) jusqu'à ce que les rues aient une échelle humaine. Un modèle de ville de 80 m, par exemple, se règle avec *Taille = 80*.
+3. **Poser au sol** place la base du modèle à y = 0 (la hauteur est mesurée sur le modèle chargé) ; ajustez ensuite *Position* (x, z) pour choisir où se trouve le centre.
+4. Au-dessus du plan, agrandissez la **Zone navigable** (rayon en mètres, jusqu'à 300) : c'est le disque où les joueurs peuvent marcher et se téléporter. Le sol, la grille, la brume et la distance de vue s'adaptent.
+5. Décochez **« peuvent le sélectionner »** : le modèle devient du décor. Il n'est plus survolé ni sélectionné, et il ne peut plus être visé, mais il **arrête toujours le rayon de sélection** (on ne vise pas à travers un mur : les objets situés derrière sont masqués comme dans la réalité). Si le modèle gêne (sol géant, décor creux), décochez aussi **« Rayon »** : le rayon le traverse alors. Si un joueur le tenait, il est libéré. Le serveur refuse aussi le message `select` d'un client modifié (`not-selectable`).
+
+> La téléportation vise le **sol plat** (y = 0) : elle ne « grimpe » pas sur les toits ni sur les étages d'un modèle. Le sol d'un modèle n'a pas de collisions : un joueur traverse les murs.
 
 ## 6. Architecture et flux d'une modification
 
@@ -243,6 +259,7 @@ L'administration utilise la WebSocket `/ws?role=admin` (lecture de l'état comme
 | `a:set` | `id`, `patch` (partiel, imbriqué) | modifie un objet ; `patch.material.shader.code` est re-validé |
 | `a:remove` | `id` | supprime |
 | `a:duplicate` | `id` | copie complète, décalée de 0,5 m |
+| `a:settings` | `settings: { floorRadius }` | zone navigable (rayon en m, 6 à 300) |
 | `a:reset` | — | revient aux 24 objets d'origine |
 | `a:modelDelete` | `id` | supprime un modèle de la bibliothèque (s'il n'est pas utilisé) |
 
@@ -256,6 +273,7 @@ L'administration utilise la WebSocket `/ws?role=admin` (lecture de l'état comme
 | `objUpdate` | `obj` complet |
 | `objRemove` | `id` |
 | `objectsReset` | `objects` : remplace toute la scène (réinitialisation, import) |
+| `settings` | `settings: { floorRadius }` : zone navigable (aussi dans le `welcome`) |
 
 Le `welcome` contient désormais les objets **complets**, `serverTime` et `epoch` ; le `pong` contient `st` (heure du serveur). Les messages des joueurs (`select`, `deselect`…) sont inchangés ; un joueur qui envoie un message `a:*` est **ignoré**.
 
@@ -306,7 +324,7 @@ data/                      (variable DATA_DIR ; ignoré par git)
 
 ## 10. Tests
 
-`npm test` ([`test/admin.test.mjs`](../test/admin.test.mjs)) lance un serveur éphémère et vérifie, avec des joueurs et administrateurs simulés :
+`npm test` lance trois suites ([analyse](../test/analysis.test.mjs), [administration](../test/admin.test.mjs), [enregistrement](../test/recording.test.mjs) : voir [`05-enregistrement-et-analyse.md`](05-enregistrement-et-analyse.md)). La suite d'administration ([`test/admin.test.mjs`](../test/admin.test.mjs)) lance un serveur éphémère et vérifie, avec des joueurs et administrateurs simulés :
 l'état initial et la synchronisation d'horloge ; l'accès (local, **depuis le réseau : refusé, ou accepté avec le bon jeton**, `Origin`, en-tête anti-CSRF) ; l'impossibilité pour un joueur d'administrer ; ajout / modification / déplacement /
 duplication / suppression diffusés ; l'assainissement de **toutes** les valeurs ; la validation GLSL ; l'import de `.glb` (accepté, texte refusé, tronqué, ressource externe,
 trop gros) ; la sélection d'un modèle ; l'export/import (fusion, remplacement, identifiants conservés) ; la **persistance après redémarrage** ; la réinitialisation ;
