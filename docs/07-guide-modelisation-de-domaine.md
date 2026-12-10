@@ -1,18 +1,21 @@
-# 07 — Guide : décrire un domaine avec XR-VEM (phase 0)
+# 07 — Guide : décrire un domaine avec XR-VEM (phases 0 et 1)
 
-Ce guide accompagne [06 — métamodèle d'environnement virtuel](06-metamodele-mascaret.md). La **phase 0** est réalisée : le monde actuel est **décrit** par un
+Ce guide accompagne [06 — métamodèle d'environnement virtuel](06-metamodele-mascaret.md). **Phase 0** : le monde actuel est **décrit** par un
 modèle de domaine (M1) et une scène (M0), et un outil prouve que ces deux fichiers **reconstruisent exactement le monde d'origine**.
-Le serveur et les clients **ne lisent pas encore** ces fichiers : aucun comportement n'a changé.
+**Phase 1** : le serveur **charge** ce modèle (`DOMAIN=…`) ; les propriétés des classes sont validées, leurs droits d'écriture appliqués, et l'info-bulle, le pupitre 3D
+et l'inspecteur d'administration sont **générés** depuis les classes (§ 7 à 10). Sans `DOMAIN`, aucun comportement n'a changé.
 
 ## 1. Ce qui existe
 
 | Fichier | Rôle |
 |---|---|
-| `public/js/metamodel.js` | **M2** : concepts, validation à erreurs précises, héritage (`resolveClass`), instanciation (`instantiate`, `buildWorld`), acteurs (`actorRef`). Pur : utilisable serveur, navigateur et outils |
+| `public/js/metamodel.js` | **M2** : concepts, validation à erreurs précises, héritage (`resolveClass`), instanciation (`instantiate`, `buildWorld`), acteurs et rôles (`actorRef`, `rolesForSession`, `effectiveRoles`, `canWriteProp`), valeurs (`checkValue`, `coerceValue`, `getPropValue`), classe implicite `legacyClass()`. Pur : utilisable serveur, navigateur et outils |
+| `server/domain.js` | **chargement** (phase 1) : `loadDomainFiles`, `Domain` (classes résolues, `pickClass`, `mayWrite`, `describe`), `DomainError` |
 | `tools/derive-lib.mjs` | rétro-modélisation (`deriveFromWorld`) et **boucle de vérification** (`verifyRoundTrip`) |
 | `tools/derive-domain.mjs` | l'outil en ligne de commande |
 | `domains/monde-initial.xrm.json`, `domains/monde-initial.xrs.json` | exemple versionné : le monde d'origine (24 objets) décrit par M1 + M0 |
-| `test/metamodel.test.mjs` | 78 vérifications : validation, héritage, round-trip, documents hostiles, outil |
+| `test/metamodel.test.mjs` | 141 vérifications : validation, héritage, round-trip, documents hostiles, outil, chargement, monde piloté par le modèle, acteurs, import lié aux classes |
+| `test/domain.test.mjs` | 56 vérifications de bout en bout (serveurs éphémères avec et sans `DOMAIN`) |
 
 ## 2. Utiliser l'outil
 
@@ -106,15 +109,81 @@ npm run derive -- --verify labo.xrm.json labo.xrs.json
 
 ## 6. Limites connues de la phase 0
 
-- **Pas encore chargé par le serveur** : décrire ≠ piloter. La bascule (`DOMAIN=…`) est la phase 1.
 - **Beaucoup de classes sur un monde réel** : la signature de regroupement inclut le type de matériau et les animations actives ; un monde aux matériaux variés
   donne plus de classes (19 pour les 35 objets du `data/world.json` du développeur). C'est exact mais bavard ; un regroupement plus fin (par valeur de matériau) viendra avec l'éditeur.
-- **Un seul pont d'attributs** : seuls `exp.found / level / tag` sont des propriétés de classe. La couleur, l'échelle, etc. restent dans la représentation.
+- **Un seul pont d'attributs historiques** : seuls `exp.found / level / tag` ont un champ (`legacyPath`) ; les autres propriétés vivent dans `values` (phase 1). La couleur, l'échelle, etc. restent dans la représentation.
 - **Générateur « anneaux »** : décrit (paramètres des 3 anneaux) mais pas exécuté ; les instances sont listées dans la scène.
 - **Imports de domaines** (`imports`) : acceptés syntaxiquement, non résolus (avertissement).
 - **Machine, rôles, procédure** : écrits à la main d'après le code (`selectionMachine()`, `organisationTemplate()` dans `tools/derive-lib.mjs`) ; aucun moyen de les déduire automatiquement.
 
-## 7. Prochaine étape (phase 1)
+## 7. Charger un domaine (phase 1)
 
-Charger un domaine au démarrage (option `DOMAIN`), ajouter `classId` aux objets, générer l'inspecteur et l'info-bulle depuis les propriétés de la classe, et figer les
-interfaces avec `ActorRef` (humain ou agent). Le test de non-régression est déjà en place : le monde reconstruit doit rester identique.
+```powershell
+$env:DOMAIN = "domains/monde-initial.xrm.json"; npm start
+```
+
+- La **scène** est le `.xrs.json` du même nom de base (`monde-initial.xrm.json` → `monde-initial.xrs.json`), ou `DOMAIN_SCENE=<fichier>`. Le chemin se résout depuis le dossier courant, puis depuis la racine du projet.
+- **Modèle invalide** : le serveur s'arrête (code 1) **avant d'écouter** et dit où : `m.xrm.json — classes[0].properties[1].range : min supérieur à max`. Toutes les erreurs sont listées (pas seulement la première) ; les clés inconnues ne sont que des avertissements, affichés dans le journal au démarrage.
+- **Sans `world.json`** : le monde est celui de la scène M0 (avec `monde-initial` : **identique, champ à champ, au monde d'origine** — vérifié par `test/domain.test.mjs`). **Avec** un `world.json` : il est relu, comme toujours (la scène éditée survit au redémarrage) ; pour repartir de la scène du domaine, supprimez-le. « Réinitialiser » dans l'administration revient à la scène M0.
+- Le serveur **n'invente aucune classe** : l'identifiant `Legacy` est réservé à la classe implicite (les objets d'un ancien `world.json`, les objets sans classe).
+
+## 8. Ce que le modèle pilote
+
+| Aspect | Comportement avec un domaine |
+|---|---|
+| **Valeurs** | `setParam` (joueur) et `a:set` (administrateur) vérifient : la propriété existe dans la classe **de l'objet**, l'acteur a un rôle de `writableBy`, la valeur convient (type, `range`, `values`). Sinon refus : `invalid` (avec la cause), `forbidden`, `unknown-property`. L'intervalle est celui de la classe **la plus proche** (une fille peut le resserrer) |
+| **Droits** (`writableBy`) | rôles du modèle : joueur → `Participant` ; joueur ayant le droit du pupitre → `Participant` **et** `Editeur` ; administrateur → `Admin` ; moniteur → `Moniteur`. **Liste vide = personne** (propriété en lecture seule, y compris pour l'administrateur : la valeur vient de la scène M0) |
+| **Acteurs** | un acteur est `{ kind: 'human' \| 'agent', id }` avec ses rôles. Un rôle `actorKind: 'human'` n'est jamais tenu par un agent : un agent à qui l'on a donné `Editeur` ne peut pas écrire une propriété réservée à `Editeur`. Le moteur d'agents lui-même est la phase 4 |
+| **Règle du propriétaire** | inchangée : un joueur ne règle que l'objet **qu'il tient** (`not-owner` sinon). Elle deviendra une garde de la machine de sélection en phase 2 |
+| **Ajout d'objet** | pupitre : `addObject { classId, p }` ; administration : `a:add { classId, … }`. L'objet part des valeurs de la classe (représentation, interaction, valeurs), complétées par la demande. Classe abstraite, inconnue, ou décor (pupitre) : refus |
+| **Changer de classe** | `a:set { classId }` (inspecteur) : les valeurs sont ramenées dans la nouvelle classe (bornées, défauts pour les nouvelles propriétés, retrait des autres) ; la représentation est gardée |
+| **Lecture d'un fichier** | une valeur hors intervalle est ramenée dans la classe ; une classe inconnue devient `Legacy` (avertissement). Un `world.json` écrit avec un domaine se relit sans domaine (objets `Legacy`) |
+
+## 9. Écrire une classe pour les interfaces générées
+
+```json
+{ "id": "Lentille", "extends": "Mesurable",
+  "properties": [
+    { "name": "temperature", "type": "float", "label": "Température", "unit": "°C", "range": [-10, 40], "default": 20, "writableBy": ["Participant", "Admin"] },
+    { "name": "etat", "type": "enum", "label": "État", "values": ["repos", "actif", "alerte"], "valueLabels": { "repos": "Repos", "actif": "Actif", "alerte": "Alerte" }, "default": "repos", "writableBy": ["Participant", "Admin"] },
+    { "name": "valide", "type": "bool", "label": "Validé", "writableBy": ["Editeur", "Admin"] },
+    { "name": "serie", "type": "string", "label": "N° de série", "default": "S-000", "writableBy": [] } ] }
+```
+
+| Type | Info-bulle (joueur qui tient l'objet) | Inspecteur (administrateur) |
+|---|---|---|
+| `bool` | bouton ✓ Oui / ✗ Non | case à cocher |
+| `int`, `float` | « − valeur + » (pas : 1 pour un entier, ≈ 1/20 de l'intervalle pour un décimal) ; `display: "stars"` : ★★☆☆☆ (entier de 0 à 10 au plus) | champ numérique borné par `range` |
+| `enum` | un bouton qui fait défiler les valeurs (libellés : `valueLabels`) | liste |
+| `string`, `color`, `ref` | affichés, **non modifiables en VR** (pas de clavier) | champ texte / sélecteur de couleur |
+
+- **Info-bulle** : seules les propriétés que **les rôles du joueur** peuvent écrire y figurent (7 au plus) ; une classe sans propriété modifiable donne l'info-bulle simple (nom, qui le tient).
+- **Inspecteur** : toutes les propriétés de la classe ; celles que `Admin` ne peut pas écrire sont en lecture seule (« lecture seule »).
+- **Pupitre 3D** : un bouton par classe **concrète et sélectionnable** (pages de 9 au-delà).
+- `label` (≤ 40 caractères) n'est pas l'identifiant : sans lui, l'interface affiche `name`. `display`, `label` et `valueLabels` sont facultatifs.
+
+## 10. Rattacher un modèle 3D à une classe (import « Scène 3D… »)
+
+Étape 2 du processus MASCARET : le graphiste lie la géométrie au modèle. Dans le **nom du nœud** :
+
+```text
+Chaise__class=Lentille__selectable=0__temperature=31__etat=Alerte
+```
+
+- `class=` (ou `classe=`) : la classe (identifiant de classe, casse respectée). Inconnue du domaine : « (sans classe) » dans la fenêtre.
+- les clés `selectable`, `rayon`, `forme`, `found`… gardent leur sens ; **toute autre clé** qui porte le nom d'une propriété de la classe en donne la valeur (texte lu selon le type : `oui` / `1` pour un booléen, nombre borné, valeur ou libellé d'un énuméré) ;
+- sans `selectable` / `rayon` / `forme` explicites, la **classe** fixe l'interaction (un décor reste non sélectionnable) ;
+- la fenêtre montre pour chaque nœud la classe (modifiable) et les « valeurs lues » ; les clés que la classe ne connaît pas sont signalées et ignorées ;
+- un fichier `.json` `{ "Chaise": { "class": "Lentille", "temperature": 31 } }` donne les mêmes informations.
+
+## 11. Limites connues de la phase 1
+
+- Pas de rechargement à chaud : redémarrer le serveur après avoir modifié un `.xrm.json` / `.xrs.json`.
+- `constraints`, `guard`, `pre`, `post`, machines, procédures, agents, générateurs : **validés, non exécutés** (phases 2 à 5). `Role.allowedActions` n'est pas appliqué.
+- `tools/derive-domain.mjs` ne rétro-modélise que les trois propriétés historiques (pas `values`).
+- Un domaine à beaucoup de classes (le `world.json` du développeur en donnerait 19) rend le pupitre paginé et la liste de l'en-tête longue.
+- Les interfaces générées ont été vérifiées dans un navigateur de bureau (clics souris), pas dans un casque.
+
+## 12. Prochaine étape
+
+Phase 1b : import XMI (`tools/xmi-to-xrm.mjs`). Phase 2 : `expr.js` (contraintes) et `behavior.js` (machines) — la sélection, aujourd'hui codée dans `World.select`, deviendra la machine `SelectionMachine` déjà décrite dans `monde-initial.xrm.json`.

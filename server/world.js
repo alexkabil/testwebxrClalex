@@ -1,5 +1,7 @@
 // État partagé : objets interactifs, utilisateurs, couleurs, sélection (autorité serveur).
-import { SHAPES, defaultObject, defaultMaterial, defaultAnim, sanitizeObject, sanitizeExp, defaultSettings, sanitizeSettings } from '../public/js/shared.js';
+import { SHAPES, defaultObject, defaultMaterial, defaultAnim, sanitizeObject, sanitizeExp, defaultSettings, sanitizeSettings, LEGACY_CLASS, CLASS_ID } from '../public/js/shared.js';
+import { checkValue, coerceValue, getPropValue, setPropValue, actorRef, rolesForSession, ROLE } from '../public/js/metamodel.js';
+import { Domain } from './domain.js';
 
 import { createHash } from 'node:crypto';
 
@@ -80,22 +82,63 @@ function buildObjects() {
   return objs;
 }
 
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** L'administrateur agit comme un acteur humain de rôle « Admin » (interfaces d'autorisation : ActorRef + rôles). */
+export const ADMIN_ACTOR = Object.freeze({ ...actorRef('human', 'admin'), roles: Object.freeze(rolesForSession({ iface: 'admin' })) });
+
 export class World {
-  constructor() {
+  /** @param {{domain?: Domain}} [opts] `domain` : le modèle chargé (M1 + M0) ; absent = comportement d'avant, classe implicite « Legacy » */
+  constructor({ domain = Domain.legacy() } = {}) {
+    this.domain = domain;
     this.users = new Map(); // id -> user
     this.nextId = 1;
     this.tokenColor = new Map(); // token -> couleur (reconnexion = même couleur si libre)
     this.settings = defaultSettings();
     this.editors = new Set();   // empreintes des jetons des joueurs autorisés à utiliser le pupitre 3D (droit donné par l'administrateur)
+    this.notes = [];            // remarques de chargement (classe inconnue ramenée à Legacy…) : affichées par index.js
     this.resetObjects();
+    if (domain.scene) this.settings = sanitizeSettings(domain.scene.settings, defaultSettings());   // réglages initiaux : ceux de la scène M0
   }
 
   /* ------------------------------------------------------------- objets */
-  /** Revient aux 24 objets d'origine. Le compteur d'ids ne redescend JAMAIS (un id n'est jamais réutilisé). */
+  /** Revient à l'état initial : les 24 objets d'origine, ou la scène M0 du domaine. Le compteur d'ids ne redescend JAMAIS (un id n'est jamais réutilisé). */
   resetObjects() {
     const keep = this.nextObj ?? 0;
+    if (this.domain.scene) {
+      const w = this.domain.initialWorld();
+      this.objects = new Map(w.objects.map((raw) => { const o = this.normalize(raw, { ...defaultObject(), id: raw.id, label: raw.label }); return [o.id, o]; }));
+      this.nextObj = Math.max(keep, w.nextObj);
+      return;
+    }
     this.objects = new Map(buildObjects().map((o) => [o.id, { ...o, sel: null }]));
     this.nextObj = Math.max(keep, this.objects.size);
+  }
+
+  /* ------------------------------------------------------------- classes */
+  classOf(o) { return this.domain.classOf(o?.classId); }
+
+  /**
+   * Un objet venu d'un fichier ou du réseau → un objet du monde : assaini (sanitizeObject), puis RAMENÉ dans sa classe.
+   * Classe inconnue → Legacy ; valeurs absentes → défauts de la classe ; valeurs invalides → ramenées (bornées, sinon défaut).
+   */
+  normalize(raw, base) {
+    const o = { ...sanitizeObject(raw, base), id: base.id, sel: null };
+    this.reconcile(o);
+    return o;
+  }
+
+  /** Met `classId` et les valeurs de l'objet en accord avec sa classe (modifie `o`). */
+  reconcile(o) {
+    if (o.classId && !this.domain.has(o.classId)) { this.notes.push(`${o.id} : classe « ${o.classId} » absente du domaine → ${LEGACY_CLASS}`); delete o.classId; }
+    const cls = this.classOf(o);
+    const values = {};
+    for (const p of cls.properties) {
+      if (p.legacyPath) { if (!cls.lenient) setPropValue(o, p, coerceValue(p, getPropValue(o, p))); continue; }
+      values[p.name] = o.values?.[p.name] === undefined ? p.default : coerceValue(p, o.values[p.name]);
+    }
+    if (Object.keys(values).length) o.values = values; else delete o.values;
   }
 
   /** Vue envoyée aux clients : l'objet complet (forme, matériau, animation…) + qui le tient. */
@@ -115,27 +158,80 @@ export class World {
 
   /** Vue légère pour le monitoring (instantané toutes les 500 ms) : pas de code GLSL ni de matériaux. */
   liteObjects() {
-    return [...this.objects.values()].map(({ id, label, shape, kind, category, selectable, p, s, sel }) => ({ id, label, shape, kind, category, selectable, p, s, sel }));
+    return [...this.objects.values()].map(({ id, label, shape, kind, category, selectable, p, s, sel, classId }) => ({ id, label, shape, kind, category, selectable, p, s, sel, ...(classId ? { classId } : {}) }));
   }
 
-  /** @returns {{ok:boolean, reason?:string, obj?:object}} `partial` est assaini champ par champ. */
+  /**
+   * Ajoute un objet. `partial.classId` (une classe CONCRÈTE du domaine) : l'objet part des valeurs de la classe (représentation, interaction,
+   * valeurs), puis `partial` les complète ; sans `classId` : objet de classe Legacy, comme avant.
+   * @returns {{ok:boolean, reason?:string, obj?:object}} `partial` est assaini champ par champ.
+   */
   addObject(partial) {
     if (this.objects.size >= MAX_OBJECTS) return { ok: false, reason: 'too-many' };
+    const want = isObj(partial) && typeof partial.classId === 'string' && partial.classId !== LEGACY_CLASS ? partial.classId : null;
+    if (want) {
+      const pick = this.domain.pickClass(want);
+      if (!pick.ok) return { ok: false, reason: pick.reason };
+    }
     const n = this.nextObj++;
-    const base = { ...defaultObject(), id: `obj-${n}`, label: `Objet ${n + 1}` };
-    const o = { ...sanitizeObject(partial, base), id: base.id, sel: null };
+    const id = `obj-${n}`, label = `Objet ${n + 1}`;
+    const base = want ? this.domain.newObjectBase(want, id, label) : { ...defaultObject(), id, label };
+    const o = this.normalize(partial, base);
     if (o.kind === 'model' && !o.model) return { ok: false, reason: 'invalid-model' };
     if (o.kind === 'model' && o.material.type === 'standard' && !(partial?.material?.type)) o.material.type = 'original';
     this.objects.set(o.id, o);
     return { ok: true, obj: this.publicObject(o) };
   }
 
-  updateObject(id, patch) {
+  /**
+   * Contrôle les propriétés de classe qu'un patch (`exp`, `values`) toucherait : elles doivent exister dans la classe, être modifiables par
+   * l'acteur (`writableBy`) et — pour une classe du domaine — valides (type, intervalle, énuméré : refus, jamais de correction silencieuse).
+   * La classe implicite Legacy garde son comportement d'avant (valeurs bornées sans refus). @returns {{ok:true}|{ok:false, reason:string, detail?:string}}
+   */
+  checkPatch(o, patch, actor) {
+    const cls = this.classOf(o);
+    const writes = [];
+    if (isObj(patch.exp)) {
+      for (const key of ['found', 'level', 'tag']) {
+        if (patch.exp[key] === undefined) continue;
+        const prop = cls.properties.find((p) => p.legacyPath === `exp.${key}`);
+        if (!prop) return { ok: false, reason: 'unknown-property', detail: `${key} : la classe « ${cls.id} » n’a pas cette propriété` };
+        writes.push([prop, patch.exp[key]]);
+      }
+    }
+    if (isObj(patch.values)) {
+      for (const [name, v] of Object.entries(patch.values)) {
+        const prop = cls.properties.find((p) => !p.legacyPath && p.name === name);
+        if (!prop) return { ok: false, reason: 'unknown-property', detail: `${name} : la classe « ${cls.id} » n’a pas cette propriété` };
+        writes.push([prop, v]);
+      }
+    }
+    for (const [prop, v] of writes) {
+      if (!this.domain.mayWrite(actor, prop)) return { ok: false, reason: 'forbidden', detail: `${prop.name} : réservée aux rôles ${prop.writableBy.join(', ') || '(aucun)'}` };
+      if (cls.lenient) continue;
+      const c = checkValue(prop, v);
+      if (!c.ok) return { ok: false, reason: 'invalid', detail: `${prop.name} : ${c.error}` };
+    }
+    return { ok: true };
+  }
+
+  /** @param {object} [actor] qui modifie (par défaut l'administrateur) : ses rôles décident des propriétés qu'il peut écrire. */
+  updateObject(id, patch, actor = ADMIN_ACTOR) {
     const o = this.objects.get(id);
     if (!o) return { ok: false, reason: 'unknown-object' };
-    const clean = sanitizeObject(patch, o);
+    const { classId: newClass, ...rest } = isObj(patch) ? patch : {};
+    const changeClass = newClass !== undefined && (newClass === LEGACY_CLASS ? !!o.classId : newClass !== o.classId);
+    if (changeClass && newClass !== LEGACY_CLASS) {
+      const pick = this.domain.pickClass(newClass);
+      if (!pick.ok) return { ok: false, reason: pick.reason };
+    }
+    const check = this.checkPatch(changeClass ? { ...o, classId: newClass === LEGACY_CLASS ? undefined : newClass } : o, rest, actor);
+    if (!check.ok) return check;
+    const clean = sanitizeObject(rest, o);
     if (clean.kind === 'model' && !clean.model) return { ok: false, reason: 'invalid-model' };
     Object.assign(o, clean, { id: o.id });
+    if (changeClass) { if (newClass === LEGACY_CLASS) delete o.classId; else o.classId = newClass; }
+    this.reconcile(o);
     // un objet qui devient non sélectionnable est libéré (le joueur qui le tenait le perd)
     const released = !o.selectable && o.sel ? o.sel : null;
     if (released) o.sel = null;
@@ -160,7 +256,7 @@ export class World {
       let id;
       if (m && !this.objects.has(raw.id)) { id = raw.id; max = Math.max(max, Number(m[1]) + 1); } else id = `obj-${max++}`;
       const base = { ...defaultObject(), id, label: `Objet ${Number(id.slice(4)) + 1}` };
-      const o = { ...sanitizeObject(legacyDecor(raw), base), id, sel: null };
+      const o = this.normalize(legacyDecor(raw), base);
       if (o.kind === 'model' && !o.model) continue;
       this.objects.set(id, o);
       if (this.objects.size >= MAX_OBJECTS) break;
@@ -170,7 +266,9 @@ export class World {
 
   /** Sérialisation pour la sauvegarde : sans les sélections (état de session). */
   toJSON() {
-    return { version: 1, nextObj: this.nextObj, settings: this.settings, editors: [...this.editors], objects: [...this.objects.values()].map(({ sel, ...o }) => o) };
+    const out = { version: 1, nextObj: this.nextObj, settings: this.settings, editors: [...this.editors], objects: [...this.objects.values()].map(({ sel, ...o }) => o) };
+    if (this.domain.id) out.domain = this.domain.id;   // le domaine pour lequel ce fichier a été écrit (diagnostic : « world.json » reste lisible sans domaine)
+    return out;
   }
 
   loadJSON(data) {
@@ -181,7 +279,7 @@ export class World {
       const m = /^obj-(\d+)$/.exec(raw?.id ?? '');
       if (!m) continue;
       const base = { ...defaultObject(), id: raw.id, label: raw.label ?? raw.id };
-      const o = { ...sanitizeObject(legacyDecor(raw), base), id: raw.id, sel: null };
+      const o = this.normalize(legacyDecor(raw), base);
       if (o.kind === 'model' && !o.model) continue;
       this.objects.set(o.id, o);
       max = Math.max(max, Number(m[1]) + 1);
@@ -263,17 +361,43 @@ export class World {
     return { changed, ids: clean };
   }
 
+  /* ----------------------------------------------------------- acteurs */
+  /** L'acteur (humain OU agent) d'un joueur connecté : { kind, id, roles }. Les rôles viennent de ses droits (Participant, + Editeur). */
+  actorOf(userId) {
+    const u = this.users.get(userId);
+    return { ...actorRef(u?.actorKind ?? 'human', userId), roles: u ? this.rolesOf(u) : [] };
+  }
+
+  /** Rôles d'un joueur connecté, tels que le modèle les nomme (voir metamodel.js : rolesForSession). */
+  rolesOf(u) { return rolesForSession({ iface: 'player', editor: this.isEditor(u) }); }
+
   /* ------------------------------------------------- paramètres d'expérimentation */
-  /** Un joueur modifie un paramètre de l'objet QU'IL TIENT (le serveur vérifie : l'interface ne fait pas foi). */
-  setParam(userId, objId, key, value) {
+  /**
+   * Un acteur modifie une propriété de l'objet QU'IL TIENT (le serveur vérifie : l'interface ne fait pas foi).
+   * La propriété doit exister dans la classe de l'objet, l'acteur doit avoir un rôle de `writableBy`, la valeur doit convenir (type,
+   * intervalle, énuméré) : sinon refus. La règle « seul le propriétaire » reste ici jusqu'à la phase 2 (elle deviendra une garde de machine).
+   * @param {string|{kind:string,id:string,roles?:string[]}} who  identifiant d'un joueur connecté, ou un ActorRef avec ses rôles
+   * @returns {{ok:boolean, reason?:string, detail?:string, obj?:object, key?:string, value?:any}}
+   */
+  setParam(who, objId, key, value) {
+    const actor = typeof who === 'string' ? this.actorOf(who) : who;
     const o = this.objects.get(objId);
     if (!o) return { ok: false, reason: 'unknown-object' };
-    if (o.sel !== userId) return { ok: false, reason: 'not-owner' };
-    if (!['found', 'level', 'tag'].includes(key)) return { ok: false, reason: 'invalid' };
-    const next = sanitizeExp({ [key]: value }, o.exp);
-    if (JSON.stringify(next) === JSON.stringify(o.exp)) return { ok: false, reason: 'unchanged' };
-    o.exp = next;
-    return { ok: true, obj: this.publicObject(o), key, value: next[key] };
+    if (o.sel !== actor.id) return { ok: false, reason: 'not-owner' };
+    const cls = this.classOf(o);
+    const prop = cls.properties.find((p) => p.name === key);
+    if (!prop) return { ok: false, reason: 'invalid' };
+    if (!this.domain.mayWrite(actor, prop)) return { ok: false, reason: 'forbidden', detail: `${prop.name} : réservée aux rôles ${prop.writableBy.join(', ') || '(aucun)'}` };
+    let next;
+    if (cls.lenient && prop.legacyPath) next = sanitizeExp({ [key]: value }, o.exp)[key];   // classe implicite : valeur bornée / ignorée, comme avant
+    else {
+      const c = checkValue(prop, value);
+      if (!c.ok) return { ok: false, reason: 'invalid', detail: `${prop.name} : ${c.error}` };
+      next = c.value;
+    }
+    if (sameJson(next, getPropValue(o, prop))) return { ok: false, reason: 'unchanged' };
+    setPropValue(o, prop, next);
+    return { ok: true, obj: this.publicObject(o), key, value: next };
   }
 
   /* ---------------------------------------------------------- pointage de joueurs */

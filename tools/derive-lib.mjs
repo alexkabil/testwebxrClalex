@@ -115,9 +115,9 @@ function entiteClass() {
     id: 'Entite', name: 'Entité', abstract: true, stereotypes: ['entityClass'],
     description: 'Racine : les paramètres d\'expérimentation que porte chaque objet du monde actuel (champ « exp »).',
     properties: [
-      { name: 'found', type: 'bool', default: false, observable: true, writableBy: ['Participant', 'Admin'], legacyPath: 'exp.found' },
-      { name: 'level', type: 'int', range: [0, 5], default: 0, observable: true, writableBy: ['Participant', 'Admin'], legacyPath: 'exp.level' },
-      { name: 'tag', type: 'enum', values: ['none', 'target', 'decoy', 'neutral'], default: 'none', observable: true, writableBy: ['Participant', 'Admin'], legacyPath: 'exp.tag' },
+      { name: 'found', type: 'bool', label: 'Trouvé', default: false, observable: true, writableBy: ['Participant', 'Admin'], legacyPath: 'exp.found' },
+      { name: 'level', type: 'int', label: 'Confiance', display: 'stars', range: [0, 5], default: 0, observable: true, writableBy: ['Participant', 'Admin'], legacyPath: 'exp.level' },
+      { name: 'tag', type: 'enum', label: 'Étiquette', values: ['none', 'target', 'decoy', 'neutral'], valueLabels: { none: '—', target: 'Cible', decoy: 'Leurre', neutral: 'Neutre' }, default: 'none', observable: true, writableBy: ['Participant', 'Admin'], legacyPath: 'exp.tag' },
     ],
   };
 }

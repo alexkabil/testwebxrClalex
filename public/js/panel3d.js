@@ -1,15 +1,20 @@
 // Pupitre 3D dans la scène : boutons en volume pour ajouter / retirer des objets. Réservé aux « éditeurs » (droit donné par
 // l'administrateur) : pour les autres joueurs il est caché ET le serveur refuse leurs demandes.
 //
+// Les boutons « Ajouter » sont GÉNÉRÉS : un par classe instanciable du domaine (setItems), ou une par forme sans domaine (SHAPE_ITEMS).
+// Plus de 9 entrées : deux boutons ‹ › tournent les pages.
+//
 // Les boutons sont de vrais objets 3D (des Mesh). Chacun porte sa fonction dans `mesh.userData.ui` : le lancer de rayon de
 // Controls les traite donc exactement comme les objets sélectionnables (même rayon, même gâchette, même clic souris).
 import * as THREE from 'three';
 
-const SHAPE_LABELS = [
-  ['box', 'Cube'], ['sphere', 'Sphère'], ['icosa', 'Icosaèdre'],
-  ['cylinder', 'Cylindre'], ['torus', 'Tore'], ['cone', 'Cône'],
-  ['octa', 'Octaèdre'],
+/** Sans domaine : une entrée par forme (la clé est la forme). Avec un domaine : une entrée par classe (la clé est son identifiant). */
+export const SHAPE_ITEMS = [
+  { key: 'box', label: 'Cube' }, { key: 'sphere', label: 'Sphère' }, { key: 'icosa', label: 'Icosaèdre' },
+  { key: 'cylinder', label: 'Cylindre' }, { key: 'torus', label: 'Tore' }, { key: 'cone', label: 'Cône' },
+  { key: 'octa', label: 'Octaèdre' },
 ];
+const PAGE = 9;   // entrées par page : 3 colonnes × 3 rangées
 
 function labelTexture(text, { w = 320, h = 100, bg = '#1b2440', fg = '#ffffff', size = 46 } = {}) {
   const c = document.createElement('canvas');
@@ -26,7 +31,7 @@ function labelTexture(text, { w = 320, h = 100, bg = '#1b2440', fg = '#ffffff', 
 
 /**
  * @param {THREE.Scene} scene
- * @param {{onAdd:(shape:string)=>void, onRemoveMine:()=>void}} opts
+ * @param {{onAdd:(key:string)=>void, onRemoveMine:()=>void}} opts   `key` : la forme ou la classe de l'entrée pressée
  */
 export function createPanel3D(scene, { onAdd, onRemoveMine }) {
   const root = new THREE.Group();
@@ -43,7 +48,7 @@ export function createPanel3D(scene, { onAdd, onRemoveMine }) {
   root.add(board);
   board.add(new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.66, 0.04), new THREE.MeshStandardMaterial({ color: 0x10152a, roughness: 0.6, metalness: 0.2 })));
 
-  const meshes = [];                 // les boutons : c'est ce qu'on donne au Raycaster
+  const meshes = [];                 // les boutons : c'est ce qu'on donne au Raycaster (même tableau pour toujours : on le vide et on le remplit)
   const buttons = [];
   const addButton = (label, x, y, w, onPress, opts) => {
     const { tex } = labelTexture(label, { w: Math.round(w * 940), h: 100, ...opts });
@@ -52,6 +57,23 @@ export function createPanel3D(scene, { onAdd, onRemoveMine }) {
     mesh.userData.ui = onPress;      // <- « je suis un bouton » + l'action à lancer
     board.add(mesh); meshes.push(mesh);
     buttons.push({ mesh, baseZ: mesh.position.z, pressedUntil: 0 });
+  };
+  const clearButtons = () => {
+    for (const b of buttons) { board.remove(b.mesh); b.mesh.geometry.dispose(); b.mesh.material.map?.dispose(); b.mesh.material.dispose(); }
+    buttons.length = 0; meshes.length = 0;
+  };
+  let items = SHAPE_ITEMS, page = 0;
+  const rebuild = () => {
+    clearButtons();
+    const pages = Math.max(1, Math.ceil(items.length / PAGE));
+    page = Math.min(page, pages - 1);
+    items.slice(page * PAGE, (page + 1) * PAGE).forEach((it, i) => addButton(it.label, ((i % 3) - 1) * 0.375, 0.13 - Math.floor(i / 3) * 0.13, 0.34, () => onAdd(it.key), { size: it.label.length > 11 ? 34 : 46 }));
+    if (pages > 1) {
+      addButton('‹', -0.375, -0.26, 0.2, () => { page = (page + pages - 1) % pages; rebuild(); }, { bg: '#2a3150' });
+      addButton(`${page + 1} / ${pages}`, -0.15, -0.26, 0.17, () => {}, { bg: '#10152a', fg: '#9fd4ff', size: 40 });
+      addButton('›', 0.075, -0.26, 0.2, () => { page = (page + 1) % pages; rebuild(); }, { bg: '#2a3150' });
+      addButton('Retirer ma sélection', 0.3625, -0.26, 0.28, () => onRemoveMine(), { bg: '#5a1e24', size: 30 });
+    } else addButton('Retirer ma sélection', 0, -0.26, 0.71, () => onRemoveMine(), { bg: '#5a1e24', size: 40 });
   };
 
   const title = labelTexture('Ajouter un objet', { w: 640, h: 80, bg: '#10152a', size: 40 });
@@ -63,14 +85,16 @@ export function createPanel3D(scene, { onAdd, onRemoveMine }) {
   counterMesh.position.set(0.43, 0.26, 0.022);
   board.add(counterMesh);
 
-  SHAPE_LABELS.forEach(([shape, label], i) => addButton(label, ((i % 3) - 1) * 0.375, 0.13 - Math.floor(i / 3) * 0.13, 0.34, () => onAdd(shape)));
-  addButton('Retirer ma sélection', 0.1875, 0.13 - 2 * 0.13, 0.71, () => onRemoveMine(), { bg: '#5a1e24', size: 40 });
+  rebuild();
 
   const hoverColor = new THREE.Color();
   return {
     group: root,
     meshes,
     get visible() { return root.visible; },
+
+    /** Les entrées « Ajouter » : [{ key, label }] (classes du domaine, ou formes). Reconstruit les boutons. */
+    setItems(list) { items = list.length ? list : SHAPE_ITEMS; page = 0; rebuild(); },
 
     /** Affiche le pupitre à (x, z) — ou le cache. Les boutons n'existent pour le lancer de rayon que s'il est affiché. */
     /** Affiche le pupitre à (x, z), tablette à la hauteur `h` (m) — ou le cache. */

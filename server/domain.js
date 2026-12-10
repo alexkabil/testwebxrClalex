@@ -1,0 +1,143 @@
+// Domaine chargé par le serveur (phase 1) : un modèle M1 (.xrm.json) et sa scène M0 (.xrs.json), validés, indexés, héritage résolu.
+// Sans domaine (option DOMAIN absente), `Domain.legacy()` fournit la seule classe implicite « Legacy » : le comportement est celui d'avant.
+//
+// Ce module ne contient AUCUNE règle de jeu : il répond à « quelle est cette classe ? », « cet acteur peut-il écrire cette propriété ? »,
+// « à quoi ressemble un objet neuf de cette classe ? ». Les règles (sélection, propriété, rayon…) restent dans world.js jusqu'à la phase 2.
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  validateDomain, validateScene, resolveClass, instantiate, buildWorld, legacyClass, describeClass, effectiveRoles, canWriteProp,
+} from '../public/js/metamodel.js';
+import { LEGACY_CLASS, defaultObject, sanitizeObject } from '../public/js/shared.js';
+
+/** Erreur de modèle : arrêt franc, jamais un état à moitié chargé. `errors` = [{ file, path, msg }]. */
+export class DomainError extends Error {
+  constructor(errors) {
+    super(`Erreur de modèle :\n${errors.map((e) => `  ${e.file ? `${e.file} — ` : ''}${e.path ? `${e.path} : ` : ''}${e.msg}`).join('\n')}`);
+    this.name = 'DomainError';
+    this.errors = errors;
+  }
+}
+
+export class Domain {
+  /** @param {{model:object|null, scene:object|null, source?:{model:string,scene:string}}} p  documents DÉJÀ validés (ou null : classe Legacy seule) */
+  constructor({ model = null, scene = null, source = null } = {}) {
+    this.model = model;
+    this.scene = scene;
+    this.source = source;
+    this.id = model?.id ?? null;
+    this.name = model?.name ?? null;
+    this.roleDefs = model ? model.organisation.roles : null;
+    this.classes = new Map();
+    for (const k of model?.classes ?? []) this.classes.set(k.id, resolveClass(model, k.id));
+    this.legacy = legacyClass();
+  }
+
+  static legacy() { return new Domain(); }
+
+  /** Un domaine chargé (≠ mode « sans option »). */
+  get active() { return this.model !== null; }
+
+  /** Cette classe existe-t-elle ? (« Legacy » existe toujours.) */
+  has(classId) { return classId === LEGACY_CLASS || this.classes.has(classId); }
+
+  /** Classe résolue d'un objet : `classId` absent ou inconnu → Legacy. */
+  classOf(classId) { return (classId && this.classes.get(classId)) || this.legacy; }
+
+  /** Classes qu'on peut instancier (concrètes). `forPlayers` : sans les décors non sélectionnables (le pupitre n'en ajoute pas). */
+  instantiable({ forPlayers = false } = {}) {
+    return [...this.classes.values()].filter((k) => !k.abstract && (!forPlayers || k.interaction.selectable !== false));
+  }
+
+  /** @returns {{ok:true, cls:object}|{ok:false, reason:string}} */
+  pickClass(classId, { forPlayers = false } = {}) {
+    if (typeof classId !== 'string' || !this.classes.has(classId)) return { ok: false, reason: 'unknown-class' };
+    const cls = this.classes.get(classId);
+    if (cls.abstract) return { ok: false, reason: 'abstract-class' };
+    if (forPlayers && cls.interaction.selectable === false) return { ok: false, reason: 'unknown-class' };
+    return { ok: true, cls };
+  }
+
+  /** Un objet NEUF de cette classe, aux valeurs par défaut de la classe (représentation, interaction, valeurs), avant sanitizeObject. */
+  newObjectDef(classId, { id, label } = {}) {
+    const def = instantiate(this.model, { id: id ?? 'obj-0', class: classId, ...(label ? { label } : {}) });
+    return def;
+  }
+
+  /** L'objet neuf, assaini, prêt à recevoir les champs demandés par l'appelant. */
+  newObjectBase(classId, id, label) {
+    const base = { ...defaultObject(), id, label };
+    return { ...sanitizeObject(this.newObjectDef(classId, { id, label }), base), id };
+  }
+
+  /** Le monde initial décrit par M1 + M0 (format de world.json). */
+  initialWorld() { return this.scene ? buildWorld(this.model, this.scene) : null; }
+
+  /* ---------------------------------------------------------------- autorisations */
+  /** Rôles effectifs d'un acteur (humain OU agent) dans ce domaine. @param {{kind:string,id:string,roles?:string[]}} actor */
+  rolesOf(actor) { return effectiveRoles(actor, this.roleDefs); }
+
+  /** `Property.writableBy`, appliqué : l'acteur tient-il au moins un des rôles autorisés (compte tenu de leur genre humain / agent) ? */
+  mayWrite(actor, prop) { return canWriteProp(prop, this.rolesOf(actor)); }
+
+  /* ---------------------------------------------------------------- vue client */
+  /** Ce que les clients reçoivent (welcome, admin:init) : propriétés et interaction de chaque classe, jamais la représentation. */
+  describe() {
+    const classes = { [LEGACY_CLASS]: describeClass(this.legacy) };
+    for (const [id, k] of this.classes) classes[id] = describeClass(k);
+    return {
+      id: this.id, name: this.name, active: this.active, classes,
+      instantiable: this.instantiable().map((k) => ({ id: k.id, name: k.name, selectable: k.interaction.selectable !== false })),
+      roles: (this.roleDefs ?? []).map((r) => ({ id: r.id, actorKind: r.actorKind })),
+    };
+  }
+}
+
+/* ------------------------------------------------------------------ chargement */
+function readJson(file, kind) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { throw new DomainError([{ file, msg: e.code === 'ENOENT' ? `${kind} introuvable` : `${kind} illisible (${e.message})` }]); }
+  try { return JSON.parse(text.replace(/^﻿/, '')); } catch (e) { throw new DomainError([{ file, msg: `JSON invalide : ${e.message}` }]); }
+}
+
+/** Le chemin de la scène associée à un modèle : même nom de base, `.xrm.json` → `.xrs.json`. */
+export function sceneFileFor(modelFile) {
+  return /\.xrm\.json$/i.test(modelFile) ? modelFile.replace(/\.xrm\.json$/i, '.xrs.json') : modelFile.replace(/(\.json)?$/i, '.xrs.json');
+}
+
+/**
+ * Charge et VALIDE un modèle (M1) et sa scène (M0). Toute erreur → DomainError (chemin JSON + cause) : on ne démarre jamais avec un
+ * modèle à moitié chargé. @returns {Domain}
+ */
+export function loadDomainFiles(modelFile, sceneFile = sceneFileFor(modelFile)) {
+  const mj = readJson(modelFile, 'modèle (M1)');
+  const m = validateDomain(mj);
+  if (!m.ok) throw new DomainError(m.errors.map((e) => ({ file: modelFile, ...e })));
+  const sj = readJson(sceneFile, 'scène (M0)');
+  return buildDomain(m, validateScene(sj, m.domain), { model: modelFile, scene: sceneFile });
+}
+
+/** Comme loadDomainFiles, depuis des documents déjà lus (tests, outils). */
+export function loadDomainDocs(modelJson, sceneJson, source = { model: 'M1', scene: 'M0' }) {
+  const m = validateDomain(modelJson);
+  if (!m.ok) throw new DomainError(m.errors.map((e) => ({ file: source.model, ...e })));
+  return buildDomain(m, validateScene(sceneJson, m.domain), source);
+}
+
+function buildDomain(m, s, source) {
+  const errors = [];
+  if (!s.ok) errors.push(...s.errors.map((e) => ({ file: source.scene, ...e })));
+  m.domain.classes.forEach((k, i) => { if (k.id === LEGACY_CLASS) errors.push({ file: source.model, path: `classes[${i}].id`, msg: `« ${LEGACY_CLASS} » est le nom de la classe implicite des objets sans classe : choisissez un autre identifiant` }); });
+  if (errors.length) throw new DomainError(errors);
+  const domain = new Domain({ model: m.domain, scene: s.scene, source });
+  domain.warnings = [...m.warnings.map((w) => ({ file: source.model, ...w })), ...s.warnings.map((w) => ({ file: source.scene, ...w }))];
+  return domain;
+}
+
+/** Résout l'option DOMAIN : chemin absolu, ou relatif au dossier courant puis à la racine du projet. */
+export function resolveDomainPath(p, root) {
+  const direct = path.resolve(p);
+  if (fs.existsSync(direct)) return direct;
+  const fromRoot = path.resolve(root, p);
+  return fs.existsSync(fromRoot) ? fromRoot : direct;
+}

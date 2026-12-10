@@ -1,6 +1,6 @@
 # 06 — Un métamodèle d'environnement virtuel instanciable et adaptable (démarche MASCARET)
 
-> **Statut : la phase 0 est réalisée** (voir § 10 et [07 — guide de modélisation](07-guide-modelisation-de-domaine.md)) ; les phases suivantes restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
+> **Statut : les phases 0 et 1 sont réalisées** (voir § 10 et § 11, et [07 — guide de modélisation](07-guide-modelisation-de-domaine.md)) ; la phase 1b (import XMI) et les phases 2 à 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
 > l'application actuelle, et la liste des interfaces et fichiers à modifier. Il est rangé dans la sauvegarde `xr-multi-backup-2026-12-09`
 > comme demandé.
 >
@@ -513,7 +513,7 @@ Si vous me fournissez l'article de 2004, je mettrai à jour les paquetages `acti
 | Phase | Contenu | Résultat visible | Effort |
 |---|---|---|---|
 | **0** ✅ | `metamodel.js`, `tools/derive-domain.mjs`, M1 brouillon du monde actuel, boucle de vérification | le monde actuel **décrit** par un modèle ; zéro changement de comportement | M |
-| **1** | classes + héritage, instanciation, `classId` dans les objets, inspecteur / tooltip générés depuis les propriétés ; **`AgentClass` et `ActorRef` (humain \| agent) dans le M2 et dans les interfaces dès maintenant** | « une classe = une interface » ; import 3D lié aux classes ; le modèle ne suppose jamais « acteur = humain » | M |
+| **1** ✅ | classes + héritage, instanciation, `classId` dans les objets, inspecteur / tooltip générés depuis les propriétés ; **`AgentClass` et `ActorRef` (humain \| agent) dans le M2 et dans les interfaces dès maintenant** | « une classe = une interface » ; import 3D lié aux classes ; le modèle ne suppose jamais « acteur = humain » | M |
 | **1b** | **profil UML (stéréotypes) + `tools/xmi-to-xrm.mjs`** : import d'un XMI Papyrus / Modelio / MASCARET → `.xrm.json`, avec rapport de ce qui n'a pas pu être converti | un M1 écrit dans un modeleur UML devient un domaine chargeable | M |
 | **2** | `expr.js` (contraintes) + `behavior.js` (machines) ; migration de la sélection | comportements éditables sans code ; la prise de contrôle devient un modèle | L |
 | **3** | `activity.js` : rôles, procédures, pré/post, HUD « tâche en cours », **journal et analyse par procédure** (priorité : expérimentation) | protocoles expérimentaux déclaratifs et mesurés (qui a trouvé quoi, en combien de temps, avec quels détours) | L |
@@ -558,11 +558,53 @@ administration toujours limitée à la machine locale. (4) *Compatibilité* : `L
 | rejeu des suites de tests sur le monde reconstruit (§ 4, étape 5) | **comparaison exacte** du monde reconstruit à l'original (champ à champ, ordre compris), après normalisation par `World.loadJSON` | plus stricte : un monde identique fait nécessairement passer les mêmes suites |
 | `server/generators.js` | générateur « anneaux » **déclaré** (paramètres) et non exécuté | exécution = phase 5 ; les instances sont listées dans la scène |
 | langage d'expressions (`expr.js`) | expressions = textes bornés, validés seulement quant à la longueur et aux caractères de contrôle | évaluateur = phase 2 ; `<` et `>` sont permis dans les expressions, interdits dans les textes affichables |
-| `Property.writableBy` appliqué | déclaré et vérifié (rôles existants), **non appliqué** : `World.setParam` garde sa règle | phase 1 |
+| `Property.writableBy` appliqué | déclaré et vérifié (rôles existants), **non appliqué** : `World.setParam` garde sa règle | phase 1 — **fait en phase 1** (§ 11) |
 
 **Ce que la vérification a déjà attrapé** : au premier essai l'outil écrivait les instances regroupées par classe et non dans l'ordre d'origine ; la comparaison a
 signalé `objects[1].id : obj-1 ≠ obj-7`. C'est exactement le rôle du garde-fou prévu à l'étape 5.
 
 **Mesures** : 24 objets d'origine → 7 classes concrètes + 2 mères, 17 instances avec surcharges, round-trip exact. Sur le `data/world.json` du développeur
 (35 objets dont 4 modèles et des décors) : 19 classes concrètes + 3 mères, round-trip exact.
+
+---
+
+## 11. Phase 1 : ce qui a été réalisé, et les écarts avec ce document
+
+**Le serveur lit le modèle.** `DOMAIN=<fichier .xrm.json>` charge le domaine (M1) et sa scène (M0, le `.xrs.json` du même nom, ou `DOMAIN_SCENE=`). **Sans l'option, rien ne change** :
+les objets sont de classe implicite *Legacy*, `world.json` n'a aucun champ de plus, et les suites existantes passent sans modification de leurs attentes.
+
+### Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Chargement | `server/domain.js` (**nouveau**) | `loadDomainFiles`, validation (`validateDomain` / `validateScene`), classes résolues (héritage), `pickClass`, `newObjectBase`, `mayWrite`, `describe()` (vue client). Erreur de modèle → `DomainError` (fichier, chemin JSON, cause) : le serveur s'arrête **avant** d'écouter (code 1) |
+| `classId`, `values` | `shared.js`, `world.js` | `classId` absent = Legacy ; `values` = valeurs des propriétés sans champ historique. Aucun des deux n'est écrit quand il est inutile : le JSON d'un monde sans domaine est **octet pour octet** celui d'avant |
+| Valeurs validées | `world.js` (`setParam`, `updateObject`, `checkPatch`, `reconcile`) | une propriété doit exister dans la classe, être modifiable par l'acteur et valide (type, intervalle, énuméré) : **refus** (`invalid`, `forbidden`, `unknown-property`), jamais de correction silencieuse. Au **chargement** d'un fichier, une valeur invalide est ramenée dans la classe (bornée, sinon défaut) et une classe inconnue devient *Legacy* (remarque dans le journal) |
+| `writableBy` appliqué | `world.js`, `metamodel.js` | rôles : `player` → **Participant** (+ **Editeur** si l'administrateur a donné le droit du pupitre), `admin` → **Admin**, `monitor` → **Moniteur**. Liste vide = personne |
+| Acteurs | `metamodel.js`, `world.js` | `ActorRef = { kind: 'human' \| 'agent', id }` + `roles` dans `setParam`, `updateObject`, `Domain.mayWrite`. Un rôle `actorKind: 'human'` n'est jamais tenu par un agent (testé). Le moteur d'agents reste la phase 4 |
+| Interfaces générées | `tooltip.js`, `panel3d.js`, `admin.js` | info-bulle : bool → bouton, entier / décimal borné → − / +, énuméré → liste cyclique, texte / couleur / référence affichés ; pupitre : un bouton par classe instanciable (pages de 9) ; inspecteur : propriétés de la classe de l'objet, sélecteur de classe, rôle `Admin` respecté (lecture seule sinon) ; en-tête : sélecteur de classe à l'ajout |
+| Import 3D | `sceneparams.js`, `convert.js`, `admin.js` | `class=` dans le nom du nœud ; clés inconnues gardées (`extra`) puis rattachées aux propriétés de la classe (`parseValueFor`) ; la fenêtre « Scène 3D… » a une colonne *Classe* et reprend l'interaction de la classe |
+| Protocole | `index.js`, `admin.js` | `welcome` et `admin:init` : `domain` (classes : propriétés et interaction, **jamais la représentation**, qui peut porter du GLSL) ; `welcome.roles`, `perm.roles` ; `addObject { classId }` ; `a:add { classId }` ; `a:set { classId }` (changer de classe) ; `deny` : `forbidden`, `unknown-class`, `abstract-class` ; `setParam` : clé jusqu'à 40 caractères, valeur de tout type simple |
+| M2 | `metamodel.js` | `Property.label`, `valueLabels`, `display: 'stars'` (libellés et présentation des interfaces générées) ; `legacyClass()` ; `getPropValue` / `setPropValue` ; `coerceValue` ; `rolesForSession`, `effectiveRoles`, `canWriteProp` |
+| Tests | `test/metamodel.test.mjs` (141, dont 63 nouvelles), `test/domain.test.mjs` (**nouveau**, 56) | voir `npm test` |
+
+### Décisions prises en cours de route (à valider)
+
+1. **Où vivent les valeurs sans champ historique.** Seules `found`, `level`, `tag` avaient un champ (`exp`). Les autres propriétés d'une classe vivent dans `values: { nom: valeur }` de l'objet ; `legacyPath` reste le pont. Deux rangements, une seule lecture (`getPropValue`).
+2. **`writableBy` remplace la règle « seules found / level / tag », pas la règle « propriétaire »** : `setParam` exige toujours que le joueur **tienne** l'objet. C'est la garde de la machine de sélection (`self.holder = actor`) ; elle sera déclarative en phase 2. Les deux conditions s'appliquent donc : propriétaire **et** rôle autorisé.
+3. **Strict pour les classes du domaine, indulgent pour Legacy.** Une valeur hors intervalle est refusée pour une classe du domaine (exigence) ; la classe *Legacy* garde le comportement d'avant (confiance 99 → 5, énuméré inconnu ignoré) parce que « sans option, strictement identique » et que `test/qol.test.mjs` l'exige (`lenient: true` dans `legacyClass()`).
+4. **`world.json` avec un domaine.** S'il existe, il est relu (la scène éditée survit au redémarrage, comme avant) ; sinon le monde est la scène M0. Il porte `domain: <id>` ; un fichier écrit pour un autre domaine, ou sans domaine, est lu avec des objets *Legacy* pour ceux dont la classe est inconnue (avertissement au démarrage). **Pour repartir de l'état initial du domaine : supprimer `world.json`.** C'est un écart avec la décision n° 5 du § 9 (« on repart de l'état initial ») : celle-ci vise l'état d'**exécution** (machines, procédures — qui n'existent pas encore), pas la scène éditée ; à reprendre en phase 2 si l'on veut des essais reproductibles par défaut (option `DOMAIN_RESET` ?).
+5. **Classe immuable ? Non.** L'administrateur peut changer la classe d'un objet (`a:set { classId }`) : les valeurs sont ramenées dans la nouvelle classe, la représentation de l'objet est gardée. Un objet *Legacy* peut ainsi être rattaché à une classe.
+6. **Création = indulgence, modification = rigueur.** `addObject` complète une demande avec les valeurs de la classe et écarte ce qui ne lui convient pas (une copie, un import contiennent toujours tout) ; `setParam` et `a:set` refusent.
+7. **Le pupitre n'ajoute que des classes concrètes et sélectionnables** (les décors, comme avant, se gèrent depuis l'administration).
+
+### Ce qui n'est PAS fait (et pourquoi)
+
+- `Role.allowedActions` (`addObject`, `setParam`…) n'est pas appliqué : le droit du pupitre reste `World.isEditor` (phase 3, avec les procédures).
+- Les contraintes de classe (`constraints`) et les gardes restent des textes non évalués (phase 2). Les machines, procédures, agents et générateurs sont validés, pas exécutés.
+- Pas d'édition de modèle dans l'administration (le M1 s'écrit à la main, § 9 n° 3) ; pas de rechargement à chaud : il faut redémarrer le serveur.
+- Les propriétés `string` / `color` / `ref` s'affichent dans l'info-bulle sans pouvoir y être modifiées (pas de clavier en VR) ; elles se modifient dans l'inspecteur.
+- Un monde déjà dérivé (`tools/derive-lib.mjs`) ne gère que les trois propriétés historiques : `values` n'est pas rétro-modélisé.
+- Vérification dans un casque : **non faite** (navigateur de bureau seulement : info-bulle, pupitre et inspecteur, clics à la souris).
+- Import XMI : phase 1b.
 

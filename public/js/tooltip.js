@@ -1,20 +1,45 @@
 // Info-bulle sur un objet. Deux modes, un seul panneau réutilisé :
 //   - INFO (objet pointé que je ne tiens pas) : son nom, qui le tient, qui le regarde ;
-//   - ÉDITION (objet que JE tiens) : reste affichée même quand je ne la pointe plus, et permet de régler les paramètres d'expérimentation
-//     de l'objet (booléen « Trouvé », niveau de confiance, étiquette). Elle disparaît dès que je relâche l'objet.
+//   - ÉDITION (objet que JE tiens) : reste affichée même quand je ne la pointe plus, et permet de régler les propriétés de la CLASSE de
+//     l'objet que mes rôles m'autorisent à écrire (`Property.writableBy`). Elle disparaît dès que je relâche l'objet.
+//
+// Le panneau d'édition est GÉNÉRÉ depuis les propriétés de la classe (phase 1 du métamodèle) : booléen → bouton, entier ou décimal borné
+// → « − valeur + », énuméré → un bouton qui fait défiler les valeurs ; texte, couleur et référence s'affichent sans pouvoir être
+// saisis (pas de clavier en VR). Pour la classe implicite « Legacy » cela redonne les trois réglages d'avant : trouvé, confiance, étiquette.
 //
 // C'est un rectangle 3D orienté vers la caméra dont la texture est un <canvas> : en VR le HTML n'est pas visible. Les boutons sont
 // retrouvés par lancer de rayon (coordonnées de texture `uv` → pixels du canvas), exactement comme pour XRMenu.
 import * as THREE from 'three';
-import { EXP_TAGS, EXP_LEVEL_MAX } from './shared.js';
+import { stepOf } from './metamodel.js';
 
 const W = 512;
-const H_INFO = 128, H_EDIT = 396;
+const H_INFO = 128;
+const HEAD = 124, ROW = 100, MAX_ROWS = 7;           // en-tête, hauteur d'une propriété, nombre maximal de propriétés affichées
+const H_MAX = HEAD + MAX_ROWS * ROW + 12;            // hauteur du canvas (le panneau n'en montre que la bande utile)
+
+/** Libellé d'une propriété / d'une valeur d'énuméré : celui du modèle, sinon son identifiant. */
+export const propLabel = (p) => p.label ?? p.name;
+export const valueLabel = (p, v) => (p.valueLabels?.[v] ?? String(v));
+
+/** Texte d'une valeur numérique : étoiles (`display: 'stars'`) ou nombre avec son unité. */
+function numberText(p, v) {
+  if (p.display === 'stars' && Array.isArray(p.range) && p.range[0] === 0 && p.range[1] <= 10) return '★'.repeat(v) + '☆'.repeat(p.range[1] - v);
+  return `${Number.isInteger(v) ? v : +v.toFixed(3)}${p.unit ? ` ${p.unit}` : ''}`;
+}
+
+/** Nouvelle valeur d'un « − » (dir = -1) ou d'un « + » (dir = +1), bornée par l'intervalle de la propriété. */
+export function stepValue(p, v, dir) {
+  const step = stepOf(p);
+  const digits = Math.max(0, Math.ceil(-Math.log10(step)) + 1);
+  let n = +(Number(v) + dir * step).toFixed(digits);
+  if (Array.isArray(p.range)) n = Math.min(p.range[1], Math.max(p.range[0], n));
+  return n;
+}
 
 export class Tooltip {
   constructor(scene) {
     this.canvas = document.createElement('canvas');
-    this.canvas.width = W; this.canvas.height = H_EDIT;
+    this.canvas.width = W; this.canvas.height = H_MAX;
     this.g = this.canvas.getContext('2d');
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
@@ -35,17 +60,20 @@ export class Tooltip {
   }
 
   get visible() { return this.mesh.visible; }
-  get interactive() { return this.mesh.visible && this.h === H_EDIT; }
+  get interactive() { return this.mesh.visible && !!this.edit; }
 
   /**
-   * @param {{title:string, lines:{text:string,color?:string}[], edit?:{exp:{found:boolean,level:number,tag:string}, get:()=>object, set:(key:string,value:any)=>void}}} content
+   * @param {{title:string, lines:{text:string,color?:string}[], edit?:{props:object[], get:()=>object, set:(name:string,value:any)=>void}}} content
+   *   `edit.props` : propriétés de la classe que le joueur peut écrire (nom, type, intervalle, libellés…) ; `get()` : leurs valeurs COURANTES
    * @param {THREE.Vector3} pos position monde du POINT D'ANCRAGE : le bord bas de l'info-bulle se place là (au-dessus de l'objet)
    */
   show(content, pos, camera) {
-    this.edit = content.edit ?? null;
-    const h = this.edit ? H_EDIT : H_INFO;
-    const key = JSON.stringify([content.title, content.lines, this.edit?.exp, h, this.hoverKey]);
-    if (key !== this.key) { this.key = key; this.h = h; this.draw(content); }
+    this.edit = content.edit?.props?.length ? content.edit : null;
+    const rows = this.edit ? Math.min(this.edit.props.length, MAX_ROWS) : 0;
+    const h = this.edit ? HEAD + rows * ROW + 12 : H_INFO;
+    const values = this.edit ? this.edit.get() : null;
+    const key = JSON.stringify([content.title, content.lines, this.edit?.props.map((p) => p.name), values, h, this.hoverKey]);
+    if (key !== this.key) { this.key = key; this.h = h; this.draw(content, values); }
     camera.getWorldPosition(this.camPos);
     const d = Math.max(0.5, this.camPos.distanceTo(pos));
     const unit = Math.min(Math.max(d * 0.065, 0.08), 3);     // reste lisible de près comme de loin, sans écraser la scène
@@ -55,10 +83,10 @@ export class Tooltip {
     // ancrage par le BORD BAS (l'info-bulle grandit vers le haut) et jamais plus bas que 15 cm du sol : elle ne touche plus le sol
     this.mesh.position.set(pos.x, Math.max(pos.y, 0.15) + hw / 2, pos.z);
     this.mesh.quaternion.copy(camera.getWorldQuaternion(this.camQ));   // toujours de face
-    // le canvas fait toujours H_EDIT de haut : en mode info on n'affiche que la bande du haut
+    // le canvas fait toujours H_MAX de haut : on n'affiche que la bande du haut utile
     const tex = this.tex;
-    tex.repeat.set(1, h / H_EDIT);
-    tex.offset.set(0, 1 - h / H_EDIT);
+    tex.repeat.set(1, h / H_MAX);
+    tex.offset.set(0, 1 - h / H_MAX);
     this.mesh.visible = true;
   }
 
@@ -80,10 +108,10 @@ export class Tooltip {
     if (k !== this.hoverKey) { this.hoverKey = k; this.key = ''; }   // force le redessin
   }
 
-  draw({ title, lines, edit }) {
+  draw({ title, lines, edit }, values) {
     const g = this.g, H = this.h;
     this.buttons = [];
-    g.clearRect(0, 0, W, H_EDIT);
+    g.clearRect(0, 0, W, H_MAX);
     g.fillStyle = 'rgba(10,12,20,0.9)';
     g.beginPath(); g.roundRect(6, 6, W - 12, H - 12, 26); g.fill();
     g.textBaseline = 'middle'; g.textAlign = 'left';
@@ -97,13 +125,13 @@ export class Tooltip {
       g.fillText(l.text, x, 92);
       x += g.measureText(l.text).width + 22;
     }
-    if (edit) this.drawEdit(edit);
+    if (edit && this.edit) this.drawEdit(edit, values);
     this.tex.needsUpdate = true;
   }
 
-  drawEdit({ exp, set, get }) {
+  drawEdit({ props, set, get }, values) {
     const g = this.g;
-    const cur = () => get?.() ?? exp;     // valeur COURANTE au moment du clic (deux clics rapides s'additionnent, même avant l'écho du serveur)
+    const cur = () => get?.() ?? values;     // valeurs COURANTES au moment du clic (deux clics rapides s'additionnent, même avant l'écho du serveur)
     const btn = (x, y, w, h, label, action, { on, small } = {}) => {
       const b = { x, y, w, h, action, enabled: true };
       this.buttons.push(b);
@@ -114,22 +142,29 @@ export class Tooltip {
       g.fillStyle = '#e8ecf6'; g.textAlign = 'center'; g.font = `${small ? 600 : 700} ${small ? 30 : 38}px system-ui, sans-serif`;
       g.fillText(label, x + w / 2, y + h / 2 + 2, w - 12); g.textAlign = 'left';
     };
-    const label = (t, y) => { g.fillStyle = '#8b96ad'; g.font = '600 24px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(t.toUpperCase(), 28, y); };
+    const label = (t, y) => { g.fillStyle = '#8b96ad'; g.font = '600 24px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(t.toUpperCase(), 28, y, W - 56); };
+    const plain = (t, y) => { g.fillStyle = '#cfd6ea'; g.font = '600 32px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(t, W / 2, y, W - 56); g.textAlign = 'left'; };
 
     g.strokeStyle = '#2a3150'; g.lineWidth = 2; g.beginPath(); g.moveTo(28, 124); g.lineTo(W - 28, 124); g.stroke();
 
-    label('Trouvé', 148);
-    btn(28, 160, W - 56, 62, exp.found ? '✓ Oui, trouvé' : '✗ Pas encore', () => set('found', !cur().found), { on: exp.found });
-
-    label('Confiance', 252);
-    btn(28, 264, 84, 62, '−', () => set('level', Math.max(0, cur().level - 1)));
-    g.fillStyle = '#ffd60a'; g.textAlign = 'center'; g.font = '700 44px system-ui, sans-serif';
-    g.fillText('★'.repeat(exp.level) + '☆'.repeat(EXP_LEVEL_MAX - exp.level), W / 2, 296, 280); g.textAlign = 'left';
-    btn(W - 28 - 84, 264, 84, 62, '+', () => set('level', Math.min(EXP_LEVEL_MAX, cur().level + 1)));
-
-    label('Étiquette', 358);
-    const tags = Object.keys(EXP_TAGS);
-    // (la ligne d'étiquette est à droite du libellé : un seul bouton qui fait défiler les valeurs)
-    btn(232, 336, W - 28 - 232, 44, EXP_TAGS[exp.tag] ?? '—', () => set('tag', tags[(tags.indexOf(cur().tag) + 1) % tags.length]), { small: true });
+    props.slice(0, MAX_ROWS).forEach((p, i) => {
+      const y0 = HEAD + i * ROW, yb = y0 + 36, hb = 56;
+      const v = values?.[p.name] ?? p.default;
+      label(propLabel(p), y0 + 20);
+      if (p.type === 'bool') {
+        btn(28, yb, W - 56, hb, v ? '✓ Oui' : '✗ Non', () => set(p.name, !cur()[p.name]), { on: !!v });
+      } else if (p.type === 'int' || p.type === 'float') {
+        const n = Number(v) || 0;
+        btn(28, yb, 84, hb, '−', () => set(p.name, stepValue(p, cur()[p.name] ?? p.default, -1)));
+        g.fillStyle = p.display === 'stars' ? '#ffd60a' : '#e8ecf6'; g.textAlign = 'center'; g.font = `700 ${p.display === 'stars' ? 44 : 40}px system-ui, sans-serif`;
+        g.fillText(numberText(p, n), W / 2, yb + hb / 2 + 2, 280); g.textAlign = 'left';
+        btn(W - 28 - 84, yb, 84, hb, '+', () => set(p.name, stepValue(p, cur()[p.name] ?? p.default, +1)));
+      } else if (p.type === 'enum') {
+        const list = p.values ?? [];
+        btn(28, yb, W - 56, hb, valueLabel(p, v), () => set(p.name, list[(list.indexOf(cur()[p.name]) + 1) % list.length]), { small: true });
+      } else {
+        plain(p.type === 'color' ? String(v) : String(v ?? '—'), yb + hb / 2 + 2);   // texte, couleur, référence : affichés, non modifiables en VR
+      }
+    });
   }
 }

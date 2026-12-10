@@ -3,10 +3,11 @@
 import * as THREE from 'three';
 import { SceneObjects, applyEnvironmentMap } from './scene.js';
 import { MIX_MODES } from './colormix.js';
-import { readModelFile, wholeToGlb, sceneNodes, nodeToGlb, normalizeParams, MODEL_EXTENSIONS, UNITS } from './convert.js';
+import { readModelFile, wholeToGlb, sceneNodes, nodeToGlb, normalizeParams, parseValueFor, MODEL_EXTENSIONS, UNITS } from './convert.js';
 import {
-  CATEGORY_LABELS, SELECTION_MODES, MIX_MODE_KEYS, EXP_TAGS, EXP_LEVEL_MAX, MATERIAL_TYPES, SHADER_PRESETS, ANIM_PRESETS, CUSTOM_TEMPLATE, LIMITS, SHAPES, validateGlsl,
+  CATEGORY_LABELS, SELECTION_MODES, MIX_MODE_KEYS, MATERIAL_TYPES, SHADER_PRESETS, ANIM_PRESETS, CUSTOM_TEMPLATE, LIMITS, SHAPES, validateGlsl, LEGACY_CLASS, classIdOf,
 } from './shared.js';
+import { canWriteProp, getPropValue, stepOf } from './metamodel.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -18,12 +19,15 @@ const state = {
   decor: (() => { try { return localStorage.getItem('xr-admin-decor') || 'outline'; } catch { return 'outline'; } })(),   // objets non sélectionnables sur le plan : contour / masqué
   alias: new Map(), expectAdd: 0, aliasNext: null,
   objects: new Map(), models: [], players: [], selId: null, maxObjects: 200,
+  domain: { id: null, active: false, classes: {}, instantiable: [] },   // le modèle de domaine (classes, propriétés) : reçu dans « admin:init »
   filter: 'all', search: '', tab: 'object', snap: true, selectNext: false, connected: false,
 };
 const view = { cx: 0, cz: 0, k: 22 };       // plan : centre (m) et échelle (pixels par mètre)
 
 const selected = () => state.objects.get(state.selId) ?? null;
-const clone = (o) => JSON.parse(JSON.stringify(o));
+const clone = (o) => (o === undefined ? undefined : JSON.parse(JSON.stringify(o)));
+/** La classe d'un objet (description reçue du serveur) ; « Legacy » si elle est inconnue. */
+const classDef = (o) => state.domain.classes[classIdOf(o)] ?? state.domain.classes[LEGACY_CLASS] ?? { id: LEGACY_CLASS, name: 'Hérité', properties: [], interaction: {} };
 function deepMerge(t, p) {
   for (const [k, v] of Object.entries(p)) {
     if (v && typeof v === 'object' && !Array.isArray(v)) { if (!t[k] || typeof t[k] !== 'object') t[k] = {}; deepMerge(t[k], v); } else t[k] = v;
@@ -93,7 +97,7 @@ function commitObject(obj) {
   if (drag && drag.id === obj.id && prev) obj = { ...obj, p: prev.p };    // pas de saut pendant un glisser
   state.objects.set(obj.id, obj);
   renderList();
-  if (obj.id === state.selId) { syncInspector(); preview.set(obj); }
+  if (obj.id === state.selId) { if (prev && prev.classId !== obj.classId) buildInspector(); else syncInspector(); preview.set(obj); }
   requestRender();
 }
 
@@ -101,6 +105,7 @@ function onMessage(m) {
   switch (m.t) {
     case 'admin:init':
       state.settings = m.settings ?? state.settings; syncSettings();
+      state.domain = m.domain ?? state.domain; fillClassSelect();
       state.objects = new Map(m.objects.map((o) => [o.id, o]));
       state.maxObjects = m.maxObjects;
       if (m.savedAt) setSaved(`✓ Sauvegardé ${hms(m.savedAt)}`, 'ok'); else setSaved('scène d’origine (pas encore sauvegardée)');
@@ -243,7 +248,7 @@ function visibleObjects() {
   const q = state.search.trim().toLowerCase();
   return [...state.objects.values()].filter((o) =>
     (state.filter === 'all' || (state.filter === 'model' ? o.kind === 'model' : o.category === state.filter))
-    && (!q || `${o.label} ${o.id} ${o.shape}`.toLowerCase().includes(q)));
+    && (!q || `${o.label} ${o.id} ${o.shape} ${o.classId ?? ''}`.toLowerCase().includes(q)));
 }
 
 function renderFilters() {
@@ -261,7 +266,7 @@ function renderList() {
       <span class="name">${esc(o.label)}</span>
       ${o.category === 'animated' ? '<span class="badge anim" title="Animé">↻</span>' : ''}
       ${o.selectable === false ? '<span class="badge" title="Non sélectionnable par les joueurs">🔒</span>' : ''}
-      ${o.kind === 'model' ? '<span class="badge model">glb</span>' : `<span class="badge">${esc(SHAPE_LABELS[o.shape] ?? o.shape)}</span>`}
+      ${state.domain.active && o.classId ? `<span class="badge" title="Classe">${esc(classDef(o).name)}</span>` : o.kind === 'model' ? '<span class="badge model">glb</span>' : `<span class="badge">${esc(SHAPE_LABELS[o.shape] ?? o.shape)}</span>`}
       ${owner ? `<span class="dot" title="Tenu par ${esc(owner.name)}" style="background:${esc(owner.color)}"></span>` : ''}
     </div>`;
   }).join('') || '<div class="empty">Aucun objet</div>';
@@ -567,14 +572,27 @@ function centerOn(id) {
 }
 
 /* ------------------------------------------------------------- actions sur la scène */
+/** Avec un domaine, le sélecteur de l'en-tête liste les CLASSES (on instancie une classe : elle fournit forme, matériau, interaction, valeurs) ; sinon les formes. */
+function fillClassSelect() {
+  const sel = $('#new-shape');
+  if (!sel) return;
+  const keep = sel.value;
+  sel.title = state.domain.active ? 'Classe à instancier' : 'Forme';
+  sel.innerHTML = state.domain.active
+    ? state.domain.instantiable.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')
+    : SHAPES.map((sh) => `<option value="${sh}">${SHAPE_LABELS[sh]}</option>`).join('');
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+}
+const chosenClass = () => (state.domain.active ? $('#new-shape').value || undefined : undefined);
 function addPrimitive(shape, p) {
   if (state.objects.size >= state.maxObjects) return toast(`Limite de ${state.maxObjects} objets atteinte`, 'err');
   state.selectNext = true; state.expectAdd++;
-  send({ t: 'a:add', obj: { kind: 'primitive', shape, p: p ?? [snap(view.cx), 1.2, snap(view.cz)], s: 0.3, category: 'static' } });
+  const at = p ?? [snap(view.cx), 1.2, snap(view.cz)];
+  send({ t: 'a:add', obj: state.domain.active ? { classId: shape, p: at } : { kind: 'primitive', shape, p: at, s: 0.3, category: 'static' } });
 }
 function addModelObject(model, p) {
   state.selectNext = true; state.expectAdd++;
-  send({ t: 'a:add', obj: { kind: 'model', model: model.id, label: model.name.replace(/\.glb$/i, ''), p: p ?? [snap(view.cx), 1.2, snap(view.cz)], s: 0.5, category: 'static', material: { type: 'original' } } });
+  send({ t: 'a:add', obj: { classId: chosenClass(), kind: 'model', model: model.id, label: model.name.replace(/\.glb$/i, ''), p: p ?? [snap(view.cx), 1.2, snap(view.cz)], s: 0.5, category: 'static', material: { type: 'original' } } });
 }
 const removeSelected = () => { const o = selected(); if (o) { pushHistory({ type: 'remove', id: o.id, def: clone(o) }); send({ t: 'a:remove', id: o.id }); } };
 const duplicateSelected = () => { const o = selected(); if (o) { state.selectNext = true; state.expectAdd++; send({ t: 'a:duplicate', id: o.id }); } };
@@ -616,14 +634,43 @@ async function importScene3D(file) {
   openSceneDialog(file.name, parsed, nodes);
 }
 
+/** Valeurs des propriétés de la classe lues dans les paramètres : { exp: {...}, values: {...} } (rien d'autre que ce que la classe connaît). */
+function rowValuesOf(r) {
+  const out = { exp: {}, values: {} };
+  const k = state.domain.classes[r.classId];
+  if (!k) return out;
+  for (const p of k.properties) {
+    const key = p.legacyPath?.split('.')[1];
+    const raw = key ? r[key] : r.extra?.[p.name];
+    if (key ? !r.touched.has(key) : raw === undefined) continue;   // seulement ce que le fichier a dit : le reste garde les valeurs de la classe
+    const v = typeof raw === 'string' ? parseValueFor(p, raw) : raw;
+    if (v === undefined) continue;
+    if (key) out.exp[key] = v; else out.values[p.name] = v;
+  }
+  return out;
+}
+
 function openSceneDialog(fileName, parsed, nodes) {
   if ($('#s3dlg')) return;
   const room = Math.max(0, state.maxObjects - state.objects.size);
-  const rows = nodes.map((n, i) => ({
-    node: n.node, on: i < room, name: n.name,
-    selectable: true, blocksRay: true, morph: true, found: false, level: 0, tag: 'none',
-    ...Object.fromEntries(Object.entries(n.params).filter(([k]) => k !== 'exp')), ...(n.params.exp ?? {}),
-  }));
+  const withClass = state.domain.active;            // avec un domaine : chaque nœud se rattache à une CLASSE (clé « class= » du nom, ou choix ici)
+  const classKnown = (id) => state.domain.instantiable.some((c) => c.id === id);
+  /** La classe choisie donne leurs valeurs de départ à Sélect. / Rayon / Forme (sinon un décor deviendrait sélectionnable). */
+  const applyClass = (r) => { const k = state.domain.classes[r.classId]; for (const key of ['selectable', 'blocksRay', 'morph']) r[key] = k?.interaction?.[key] ?? true; };
+  /** Paramètres lus (nom du nœud, fichier .json) → ligne. La classe d'abord (ses valeurs de départ), puis les paramètres explicites par-dessus. */
+  const applyParams = (r, q) => {
+    if (withClass && q.classId !== undefined && classKnown(q.classId)) { r.classId = q.classId; applyClass(r); }
+    Object.assign(r, Object.fromEntries(Object.entries(q).filter(([k]) => !['exp', 'classId', 'extra'].includes(k))), q.exp ?? {});
+    if (q.extra) r.extra = { ...r.extra, ...q.extra };
+    for (const k of Object.keys(q.exp ?? {})) r.touched.add(k);
+  };
+  const rowValues = rowValuesOf;
+  const rows = nodes.map((n, i) => {
+    const r = { node: n.node, on: i < room, name: n.name, classId: '', selectable: true, blocksRay: true, morph: true, found: false, level: 0, tag: 'none', extra: {}, touched: new Set() };
+    applyParams(r, n.params);
+    return r;
+  });
+  const cols = withClass ? '28px 1fr 140px 52px 52px 52px 1fr' : '28px 1fr 52px 52px 52px 52px 56px 92px';
   // unité : la plus proche de celle annoncée par le fichier
   let unitKey = Object.entries(UNITS).sort((a, b) => Math.abs(Math.log(a[1][1] / parsed.unit)) - Math.abs(Math.log(b[1][1] / parsed.unit)))[0][0];
   let ground = false;
@@ -632,13 +679,23 @@ function openSceneDialog(fileName, parsed, nodes) {
   const importBtn = h('button', { class: 'primary' });
   const cb = (r, key) => { const c = h('input', { type: 'checkbox' }); c.checked = !!r[key]; c.onchange = () => { r[key] = c.checked; refresh(); }; return c; };
   function renderRows() {
-    const head = h('div', { class: 'srow shead' }, ...['', 'Nom', 'Sélect.', 'Rayon', 'Forme', 'Trouvé', 'Conf.', 'Étiquette'].map((t) => h('span', { text: t })));
+    const head = h('div', { class: 'srow shead', style: `grid-template-columns:${cols}` }, ...(withClass ? ['', 'Nom', 'Classe', 'Sélect.', 'Rayon', 'Forme', 'Valeurs lues'] : ['', 'Nom', 'Sélect.', 'Rayon', 'Forme', 'Trouvé', 'Conf.', 'Étiquette']).map((t) => h('span', { text: t })));
     body.replaceChildren(head, ...rows.map((r) => {
       const name = h('input', { type: 'text', value: r.name, maxLength: 40 }); name.oninput = () => { r.name = name.value; };
+      if (withClass) {
+        const cs = h('select', { title: 'Classe du domaine à laquelle se rattache ce nœud (clé « class= » du nom)' },
+          [h('option', { value: '', text: '(sans classe)' }), ...state.domain.instantiable.map((c) => h('option', { value: c.id, text: c.name }))]);
+        cs.value = r.classId; cs.onchange = () => { r.classId = cs.value; applyClass(r); renderRows(); refresh(); };
+        const v = rowValues(r);
+        const shown = [...Object.entries(v.exp), ...Object.entries(v.values)].map(([k, x]) => `${k}=${x}`).join(', ');
+        const lost = Object.keys(r.extra ?? {}).filter((k) => !state.domain.classes[r.classId]?.properties.some((p) => p.name === k));
+        return h('div', { class: 'srow', style: `grid-template-columns:${cols}` }, cb(r, 'on'), name, cs, cb(r, 'selectable'), cb(r, 'blocksRay'), cb(r, 'morph'),
+          h('span', { class: 'badge', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap', title: lost.length ? `Ignorés (la classe n’a pas ces propriétés) : ${lost.join(', ')}` : '', text: shown || '—' }));
+      }
       const lv = h('input', { type: 'number', min: 0, max: 5, step: 1, value: r.level }); lv.oninput = () => { r.level = Math.max(0, Math.min(5, Math.round(Number(lv.value) || 0))); };
       const tag = h('select', {}, [['none', '—'], ['target', 'Cible'], ['decoy', 'Leurre'], ['neutral', 'Neutre']].map(([v, l]) => h('option', { value: v, text: l })));
       tag.value = r.tag; tag.onchange = () => { r.tag = tag.value; };
-      return h('div', { class: 'srow' }, cb(r, 'on'), name, cb(r, 'selectable'), cb(r, 'blocksRay'), cb(r, 'morph'), cb(r, 'found'), lv, tag);
+      return h('div', { class: 'srow', style: `grid-template-columns:${cols}` }, cb(r, 'on'), name, cb(r, 'selectable'), cb(r, 'blocksRay'), cb(r, 'morph'), cb(r, 'found'), lv, tag);
     }));
   }
   function refresh() {
@@ -655,7 +712,7 @@ function openSceneDialog(fileName, parsed, nodes) {
       const map = JSON.parse(await jsonIn.files[0].text()); let n = 0;
       for (const r of rows) {
         const p = map?.[r.name] ?? map?.[r.node.name]; if (!p || typeof p !== 'object') continue;
-        const q = normalizeParams(p); Object.assign(r, Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'exp')), q.exp ?? {}); n++;
+        applyParams(r, normalizeParams(p)); n++;
       }
       renderRows(); refresh(); toast(`Paramètres appliqués à ${n} objet(s)`, 'ok');
     } catch { toast('Fichier de paramètres illisible (JSON attendu : { "nom": { "selectable": false, "found": true } })', 'err', 7000); }
@@ -667,7 +724,9 @@ function openSceneDialog(fileName, parsed, nodes) {
     row('Unité du fichier', unitSel, h('span', { class: 'badge', text: parsed.kind === 'fbx' ? 'FBX : centimètres le plus souvent' : 'glTF : mètres' })),
     row('Sol', groundChk, h('span', { text: 'poser la scène sur le sol (le point le plus bas à y = 0)' })),
     body,
-    h('div', { class: 'msg info', text: 'Paramètres : lus dans le nom du nœud (Chaise__selectable=0__found=1__tag=cible), dans les propriétés personnalisées d’un .glb, ou saisis ici. Un fichier .json { "nom": { … } } peut aussi les fournir.' }),
+    h('div', { class: 'msg info', text: withClass
+      ? 'Paramètres : lus dans le nom du nœud (Chaise__class=Siege__selectable=0__found=1), dans les propriétés personnalisées d’un .glb, ou saisis ici. « class= » rattache le nœud à une classe du domaine ; les autres clés qui portent le nom d’une propriété de la classe en donnent la valeur. Un fichier .json { "nom": { "class": "Siege", … } } peut aussi les fournir.'
+      : 'Paramètres : lus dans le nom du nœud (Chaise__selectable=0__found=1__tag=cible), dans les propriétés personnalisées d’un .glb, ou saisis ici. Un fichier .json { "nom": { … } } peut aussi les fournir.' }),
     h('div', { class: 'btns', style: 'display:flex;gap:8px;justify-content:flex-end' },
       h('button', { text: 'Paramètres depuis un .json…', onclick: () => jsonIn.click() }),
       h('button', { text: 'Annuler', onclick: () => dlg.remove() }), importBtn), jsonIn));
@@ -697,10 +756,13 @@ async function runSceneImport(chosen, k, ground) {
     if (Math.abs(p[0]) > LIMITS.xz || Math.abs(p[2]) > LIMITS.xz || p[1] < LIMITS.yMin || p[1] > LIMITS.yMax) clamped++;
     const s = Math.min(LIMITS.scale[1], Math.max(LIMITS.scale[0], Math.max(b.size.x, b.size.y, b.size.z) / 2));
     state.expectAdd++;
+    const vals = b.r.classId ? rowValuesOf(b.r) : null;
     send({ t: 'a:add', obj: {
+      ...(b.r.classId ? { classId: b.r.classId } : {}),
       kind: 'model', model: up.model.id, label: b.r.name, p: p.map((v) => Math.round(v * 1000) / 1000), s: Math.round(s * 1000) / 1000, category: 'static',
       material: { type: 'original' }, selectable: b.r.selectable, blocksRay: b.r.blocksRay, morph: b.r.morph,
-      exp: { found: b.r.found, level: b.r.level, tag: b.r.tag },
+      // avec un domaine : seulement les valeurs que le fichier a données (le reste vient de la classe) ; sinon les trois champs d'avant
+      ...(state.domain.active ? { exp: vals?.exp, values: vals?.values } : { exp: { found: b.r.found, level: b.r.level, tag: b.r.tag } }),
     } });
     ok++;
     if ((i + 1) % 5 === 0) toast(`Import ${i + 1}/${built.length}…`, 'info', 2500);
@@ -803,8 +865,74 @@ function buildInspector() {
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === state.tab);
   if (!o) { box.replaceChildren(h('div', { class: 'empty', text: 'Sélectionnez un objet dans la liste ou sur le plan.' })); return; }
   const parts = state.tab === 'material' ? materialTab(o) : state.tab === 'anim' ? animTab(o) : objectTab(o);
-  box.replaceChildren(...parts);
+  box.replaceChildren(...parts.filter(Boolean));
   syncInspector();
+}
+
+/**
+ * Propriétés de la CLASSE de l'objet, générées : booléen → case, entier / décimal → nombre borné, énuméré → liste, texte, couleur.
+ * Une propriété que le rôle « Admin » n'a pas le droit d'écrire (`writableBy`) est affichée en lecture seule : le serveur la refuserait.
+ */
+function propRow(p) {
+  const path = p.legacyPath ?? `values.${p.name}`;
+  const val = () => getPropValue(selected(), p);
+  const can = canWriteProp(p, ['Admin']);
+  const has = Array.isArray(p.range);
+  let ctl;
+  if (p.type === 'bool') {
+    ctl = h('input', { type: 'checkbox' });
+    ctl.onchange = () => setPath(path, ctl.checked);
+    syncers.push(() => { ctl.checked = !!val(); });
+  } else if (p.type === 'int' || p.type === 'float') {
+    ctl = h('input', { type: 'number', step: stepOf(p), ...(has ? { min: p.range[0], max: p.range[1] } : {}) });
+    ctl.oninput = () => {
+      const v = parseFloat(ctl.value);
+      if (!Number.isFinite(v)) return;
+      const n = p.type === 'int' ? Math.round(v) : v;
+      setPath(path, has ? Math.min(p.range[1], Math.max(p.range[0], n)) : n);
+    };
+    syncers.push(() => { if (document.activeElement !== ctl) ctl.value = val(); });
+  } else if (p.type === 'enum') {
+    ctl = h('select', { style: 'flex:1;min-width:0' }, p.values.map((v) => h('option', { value: v, text: p.valueLabels?.[v] ?? v })));
+    ctl.onchange = () => setPath(path, ctl.value);
+    syncers.push(() => { ctl.value = val() ?? ''; });
+  } else if (p.type === 'color') {
+    ctl = h('input', { type: 'color' });
+    ctl.oninput = () => setPath(path, ctl.value);
+    syncers.push(() => { if (document.activeElement !== ctl) ctl.value = val(); });
+  } else {
+    ctl = h('input', { type: 'text', maxLength: 200, style: 'flex:1;min-width:0' });
+    ctl.oninput = () => setPath(path, ctl.value);
+    syncers.push(() => { if (document.activeElement !== ctl) ctl.value = val() ?? ''; });
+  }
+  if (!can) { ctl.disabled = true; ctl.title = `Réservée aux rôles : ${p.writableBy.join(', ') || '(aucun)'}`; }
+  const hint = !can ? h('span', { class: 'badge', text: 'lecture seule' }) : has ? h('span', { class: 'badge', text: `${p.range[0]} à ${p.range[1]}${p.unit ? ` ${p.unit}` : ''}` }) : p.unit ? h('span', { class: 'badge', text: p.unit }) : null;
+  return row(p.label ?? p.name, ctl, hint);
+}
+
+/** Sélecteur de classe d'un objet (domaine chargé seulement) : changer de classe ramène les valeurs dans la nouvelle classe (le serveur décide). */
+function classRow(o) {
+  const cur = classIdOf(o);
+  const list = [{ id: LEGACY_CLASS, name: `${state.domain.classes[LEGACY_CLASS]?.name ?? 'Hérité'}` }, ...state.domain.instantiable];
+  if (!list.some((c) => c.id === cur)) list.push({ id: cur, name: classDef(o).name });
+  const s = h('select', { style: 'flex:1;min-width:0' }, list.map((c) => h('option', { value: c.id, text: c.name })));
+  s.value = cur;
+  s.onchange = () => setPath('classId', s.value);
+  return row('Classe', s);
+}
+
+function propertiesBlock(o) {
+  const cls = classDef(o);
+  const old = !state.domain.active || cls.lenient;
+  return [
+    h('div', { style: 'font-weight:700;margin-top:6px', text: old ? 'Expérimentation (valeurs fictives)' : `Propriétés de la classe « ${cls.name} »` }),
+    state.domain.active ? classRow(o) : null,
+    ...cls.properties.map(propRow),
+    cls.properties.length ? null : h('div', { class: 'msg info', text: 'Cette classe n’a aucune propriété.' }),
+    h('div', { class: 'msg info', text: old
+      ? 'Le joueur qui TIENT l’objet règle ces trois paramètres depuis son info-bulle ; vous pouvez aussi les modifier ici.'
+      : 'Le joueur qui TIENT l’objet règle depuis son info-bulle les propriétés que son rôle lui permet d’écrire ; ici, celles du rôle « Admin ». Une valeur hors intervalle est refusée par le serveur.' }),
+  ];
 }
 
 function objectTab(o) {
@@ -825,11 +953,7 @@ function objectTab(o) {
     row('Rayon', checkCtl('blocksRay', 'ne peut pas être traversé par le rayon de pointage')),
     row('Forme', checkCtl('morph', 'change de forme (et grossit) quand il est sélectionné')),
     o.kind === 'model' ? h('div', { class: 'msg info', text: 'Un modèle .glb ne change pas de forme : il grossit seulement. Pour un décor creux ou dont le sol gêne le pointage, décochez « Rayon ».' }) : null,
-    h('div', { style: 'font-weight:700;margin-top:6px', text: 'Expérimentation (valeurs fictives)' }),
-    row('Trouvé', checkCtl('exp.found', 'l’objet a été trouvé')),
-    row('Confiance', numCtl('exp.level', { min: 0, max: EXP_LEVEL_MAX, step: 1, digits: 0 }), h('span', { class: 'badge', text: `0 à ${EXP_LEVEL_MAX}` })),
-    row('Étiquette', selCtl('exp.tag', Object.entries(EXP_TAGS))),
-    h('div', { class: 'msg info', text: 'Le joueur qui TIENT l’objet règle ces trois paramètres depuis son info-bulle ; vous pouvez aussi les modifier ici.' }),
+    ...propertiesBlock(o),
     h('div', { class: 'quick' }, h('button', { text: 'Poser au sol', title: 'Place l\u2019objet pour que sa base touche le sol (y = 0)', onclick: groundSelected })),
     h('div', { class: 'quick' },
       h('button', { text: 'Dupliquer (Ctrl+D)', onclick: duplicateSelected }),
@@ -1028,7 +1152,7 @@ let preview;
 
 /* ----------------------------------------------------------------------- démarrage */
 function bindUi() {
-  $('#new-shape').innerHTML = SHAPES.map((s) => `<option value="${s}">${SHAPE_LABELS[s]}</option>`).join('');
+  fillClassSelect();
   $('#btn-add').onclick = () => addPrimitive($('#new-shape').value);
   $('#btn-glb').onclick = () => $('#file-glb').click();
   $('#file-glb').onchange = async (e) => { for (const f of e.target.files) await importGlb(f); e.target.value = ''; };

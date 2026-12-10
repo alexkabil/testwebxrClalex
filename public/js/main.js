@@ -7,7 +7,9 @@ import { RemoteUsers } from './avatars.js';
 import { Controls } from './controls.js';
 import { XRHud } from './hud.js';
 import { XRMenu } from './menu.js';
-import { createPanel3D } from './panel3d.js';
+import { createPanel3D, SHAPE_ITEMS } from './panel3d.js';
+import { canWriteProp, getPropValue, setPropValue } from './metamodel.js';
+import { LEGACY_CLASS, classIdOf } from './shared.js';
 import { Sfx } from './audio.js';
 import { Tooltip } from './tooltip.js';
 import { PointAlert } from './pointalert.js';
@@ -64,8 +66,10 @@ const controls = new Controls({ renderer, scene, camera, rig, objects, net, canv
 const hud = new XRHud(camera);
 controls.userColor = (uid) => users.users.get(uid)?.color;
 
-const me = { id: null, name: '', color: '#888888', mode: 'desktop', palette: [], canEdit: false };
+const me = { id: null, name: '', color: '#888888', mode: 'desktop', palette: [], canEdit: false, roles: ['Participant'] };
 let settings = null;   // réglages de la scène (dernier état reçu du serveur)
+let domain = { id: null, active: false, classes: {}, instantiable: [] };   // le modèle de domaine (classes, propriétés, droits) : reçu dans « welcome »
+const classOf = (def) => domain.classes[classIdOf(def)] ?? domain.classes[LEGACY_CLASS] ?? { properties: [] };
 
 /* ------------------------------------------------------------ confort : sons, fondu, info-bulle */
 const sfx = new Sfx();
@@ -211,7 +215,8 @@ function spawnPointInFront() {
   return [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)];
 }
 const panel = createPanel3D(scene, {
-  onAdd: (shape) => { sfx.play('add'); net.send({ t: 'addObject', shape, p: spawnPointInFront() }); },   // une DEMANDE : le serveur vérifie le droit
+  // une DEMANDE : le serveur vérifie le droit. Avec un domaine on demande une CLASSE, sans domaine une forme.
+  onAdd: (key) => { sfx.play('add'); net.send({ t: 'addObject', ...(domain.active ? { classId: key } : { shape: key }), p: spawnPointInFront() }); },
   onRemoveMine: () => {
     const mine = [...objects.items.values()].filter((it) => it.sel === me.id);
     if (!mine.length) { log('info', 'interaction', 'Rien à retirer : sélectionnez d’abord un objet', { send: false }); return; }
@@ -220,6 +225,10 @@ const panel = createPanel3D(scene, {
 });
 controls.ui = panel;
 const updateCount = () => panel.setCount(objects.items.size, 200);
+/** Les boutons « Ajouter » : générés depuis le domaine (une classe instanciable = un bouton), sinon une forme = un bouton. */
+function buildPanelItems() {
+  panel.setItems(domain.active ? domain.instantiable.filter((c) => c.selectable).map((c) => ({ key: c.id, label: c.name })) : SHAPE_ITEMS);
+}
 function refreshPanel() {
   const p = settings?.panel;
   panel.show(!!(me.canEdit && p?.enabled), p?.x ?? 0, p?.z ?? 0, p?.h ?? 1.12);
@@ -237,11 +246,12 @@ nameInput.addEventListener('change', () => {
   if (name) net.send({ t: 'rename', name });
 });
 
-const REASONS = { 'not-editor': 'réservé aux éditeurs', 'rate-limit': 'trop vite', invalid: 'valeur invalide', 'out-of-bounds': 'hors de la zone', 'too-many': 'trop d’objets', 'unknown-object': 'objet inconnu', 'not-selectable': 'non sélectionnable', busy: 'déjà sélectionné', 'not-owner': 'pas à vous', 'not-selected': 'non sélectionné', 'already-selected': 'déjà à vous' };
+const REASONS = { forbidden: 'non autorisé', 'unknown-class': 'classe inconnue', 'abstract-class': 'classe abstraite', 'not-editor': 'réservé aux éditeurs', 'rate-limit': 'trop vite', invalid: 'valeur invalide', 'out-of-bounds': 'hors de la zone', 'too-many': 'trop d’objets', 'unknown-object': 'objet inconnu', 'not-selectable': 'non sélectionnable', busy: 'déjà sélectionné', 'not-owner': 'pas à vous', 'not-selected': 'non sélectionné', 'already-selected': 'déjà à vous' };
 
 net
   .on('welcome', (m) => {
-    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit });
+    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'] });
+    if (m.domain) domain = m.domain;
     users.clear();
     users.users.clear();
     controls.setIdentity(m.id, m.color);
@@ -251,7 +261,7 @@ net
     objects.load(m.objects);
     objects.hoverBy.clear();
     for (const [uid, ids] of Object.entries(m.hovers ?? {})) objects.setHoverOf(uid, ids);   // qui pointe quoi, à mon arrivée
-    buildSwatches(); refreshPanel();
+    buildSwatches(); buildPanelItems(); refreshPanel();
     controls.spawn(parseInt(m.id.slice(1), 10) || 1);
     document.documentElement.style.setProperty('--me', m.color);
     $('swatch').style.background = m.color;
@@ -271,7 +281,7 @@ net
   .on('poses', (m) => users.poses(m.u))
   .on('hover', (m) => objects.setHoverOf(m.uid, m.ids))             // un autre joueur pointe ces objets : couleurs mélangées
   .on('perm', (m) => {                                               // l'administrateur donne / retire le droit « éditeur »
-    me.canEdit = !!m.canEdit; refreshPanel();
+    me.canEdit = !!m.canEdit; if (m.roles) me.roles = m.roles; refreshPanel();
     log('info', 'net', me.canEdit ? 'Vous pouvez ajouter / retirer des objets (pupitre 3D)' : 'Droit d’édition retiré', { send: false });
   })
   .on('colorRejected', (m) => {
@@ -415,14 +425,19 @@ function updateTooltip() {
     tooltip.show({
       title: held.def.label,
       lines: others.length ? others.slice(0, 1) : [{ text: 'tenu par vous', color: me.color }],
-      edit: {
-        exp: held.def.exp,
-        get: () => held.def.exp,
-        set: (key, value) => {
-          held.def.exp = { ...held.def.exp, [key]: value };            // effet immédiat chez moi ; le serveur valide et diffuse (l'écho remplace)
-          net.send({ t: 'setParam', id: held.id, key, value });
-        },
-      },
+      // panneau d'édition GÉNÉRÉ : les propriétés de la classe de l'objet que mes rôles m'autorisent à écrire (Property.writableBy)
+      edit: (() => {
+        const props = classOf(held.def).properties.filter((p) => canWriteProp(p, me.roles));
+        const byName = new Map(props.map((p) => [p.name, p]));
+        return {
+          props,
+          get: () => Object.fromEntries(props.map((p) => [p.name, getPropValue(held.def, p)])),
+          set: (name, value) => {
+            setPropValue(held.def, byName.get(name), value);            // effet immédiat chez moi ; le serveur valide et diffuse (l'écho remplace)
+            net.send({ t: 'setParam', id: held.id, key: name, value });
+          },
+        };
+      })(),
     }, above(held), camera);
     return;
   }

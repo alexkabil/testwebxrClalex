@@ -15,6 +15,7 @@
         {
           "name": "found",
           "type": "bool",
+          "label": "Trouvé",
           "default": false,
           "observable": true,
           "writableBy": ["Participant","Admin"],
@@ -23,6 +24,8 @@
         {
           "name": "level",
           "type": "int",
+          "label": "Confiance",
+          "display": "stars",
           "range": [0,5],
           "default": 0,
           "observable": true,
@@ -32,7 +35,14 @@
         {
           "name": "tag",
           "type": "enum",
+          "label": "Étiquette",
           "values": ["none","target","decoy","neutral"],
+          "valueLabels": {
+            "none": "—",
+            "target": "Cible",
+            "decoy": "Leurre",
+            "neutral": "Neutre"
+          },
           "default": "none",
           "observable": true,
           "writableBy": ["Participant","Admin"],

@@ -3,7 +3,8 @@
 //
 // Module PUR (aucune dépendance Node ni navigateur) : partagé serveur / navigateur / outils, dans l'esprit de shared.js.
 //
-// Ce qu'il fait (PHASE 0 : le monde actuel est DÉCRIT par un modèle, aucun comportement n'est encore piloté par lui) :
+// Ce qu'il fait (PHASE 0 : le monde actuel est DÉCRIT par un modèle ; PHASE 1 : le serveur le CHARGE — server/domain.js — et les valeurs
+// des propriétés, les droits d'écriture (writableBy) et les interfaces générées en dérivent ; machines, procédures, agents restent décrits) :
 //   - définit les concepts : domaine (M1), classes d'entités, propriétés, relations, représentation, interaction, machines à états,
 //     organisation (rôles, procédures), agents, générateurs, scène (M0) ;
 //   - VALIDE un domaine ou une scène en rapportant des erreurs PRÉCISES (chemin JSON + cause) : { path: 'classes[2].properties[0].range', msg } ;
@@ -14,7 +15,7 @@
 // Les expressions (gardes, contraintes, pré/post-conditions) ne sont que des TEXTES bornés en phase 0 : l'évaluateur arrive en phase 2.
 import {
   SHAPES, CATEGORIES, MODEL_ID, LIMITS, defaultMaterial, defaultAnim, defaultExp, defaultSettings,
-  sanitizeMaterial, sanitizeAnim, sanitizeSettings, sanitizeObject,
+  sanitizeMaterial, sanitizeAnim, sanitizeSettings, sanitizeObject, EXP_TAGS, EXP_LEVEL_MAX, LEGACY_CLASS,
 } from './shared.js';
 
 export const FORMAT_DOMAIN = 'xr-vem-domain';
@@ -28,6 +29,8 @@ export const ACTION_KINDS = ['setProperty', 'sendSignal', 'startMachine', 'playC
 export const ACTOR_KINDS = ['human', 'agent'];
 export const GENERATOR_KINDS = ['ring', 'grid', 'scatter'];
 export const REPRESENTATION_KINDS = ['primitive', 'model'];
+/** Présentation d'une propriété dans les interfaces générées (info-bulle 3D, inspecteur) : `stars` = ★★☆☆☆ (entier borné). */
+export const PROPERTY_DISPLAYS = ['stars'];
 
 /** Les propriétés d'une classe qui correspondent à un champ de l'objet actuel (le monde n'est pas encore piloté par le modèle). */
 export const LEGACY_PATHS = ['exp.found', 'exp.level', 'exp.tag'];
@@ -48,6 +51,31 @@ export const INSTANCE_ID = /^obj-\d{1,9}$/;
 /** Un acteur est un HUMAIN ou un AGENT : le modèle ne suppose jamais « acteur = humain » (décision de conception n° 2). */
 export const actorRef = (kind, id) => ({ kind: ACTOR_KINDS.includes(kind) ? kind : 'human', id: String(id ?? '').slice(0, 60) });
 export const isActorRef = (a) => !!a && typeof a === 'object' && ACTOR_KINDS.includes(a.kind) && typeof a.id === 'string' && a.id.length > 0;
+
+/* ------------------------------------------------------------------- rôles */
+/** Les rôles du modèle correspondant aux interfaces actuelles (player / éditeur / admin / monitor). */
+export const ROLE = { PARTICIPANT: 'Participant', EDITOR: 'Editeur', ADMIN: 'Admin', MONITOR: 'Moniteur' };
+
+/** Rôles tenus par une session : « player » = Participant (+ Editeur si l'administrateur lui a donné le droit du pupitre). */
+export function rolesForSession({ iface = 'player', editor = false } = {}) {
+  if (iface === 'admin') return [ROLE.ADMIN];
+  if (iface === 'monitor') return [ROLE.MONITOR];
+  return editor ? [ROLE.PARTICIPANT, ROLE.EDITOR] : [ROLE.PARTICIPANT];
+}
+
+/**
+ * Rôles EFFECTIFS d'un acteur : ceux qu'il porte ET que le domaine autorise pour son genre (un rôle `actorKind: 'human'` n'est
+ * jamais tenu par un agent). `roleDefs` = `domain.organisation.roles` ; absent : aucun filtrage (classe implicite Legacy).
+ * @param {{kind:string,id:string,roles?:string[]}} actor
+ */
+export function effectiveRoles(actor, roleDefs = null) {
+  const roles = Array.isArray(actor?.roles) ? actor.roles : [];
+  if (!roleDefs) return roles.slice();
+  return roles.filter((id) => { const d = roleDefs.find((x) => x.id === id); return !d || d.actorKind === 'any' || d.actorKind === actor.kind; });
+}
+
+/** `Property.writableBy` : la propriété est modifiable par au moins un des rôles. Liste vide : personne (propriété en lecture seule). */
+export const canWriteProp = (prop, roles) => Array.isArray(prop?.writableBy) && prop.writableBy.some((r) => roles.includes(r));
 
 /* ----------------------------------------------------------------- outils */
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -153,7 +181,10 @@ export function checkValue(prop, v) {
       if (range && (v < range[0] || v > range[1])) return { ok: false, error: `hors de l'intervalle [${range[0]}, ${range[1]}]` };
       return { ok: true, value: v };
     }
-    case 'string': return typeof v === 'string' && v.length <= M_LIMITS.text ? { ok: true, value: v } : { ok: false, error: `texte de ${M_LIMITS.text} caractères au plus attendu` };
+    case 'string': {
+      if (typeof v !== 'string' || v.length > M_LIMITS.text) return { ok: false, error: `texte de ${M_LIMITS.text} caractères au plus attendu` };
+      return /[\u0000-\u001f\u007f<>]/.test(v) ? { ok: false, error: 'caractères de contrôle ou « < > » interdits' } : { ok: true, value: v };
+    }
     case 'enum': return (prop.values ?? []).includes(v) ? { ok: true, value: v } : { ok: false, error: `valeur parmi ${(prop.values ?? []).join(', ')} attendue` };
     case 'color': return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? { ok: true, value: v.toLowerCase() } : { ok: false, error: 'couleur #rrggbb attendue' };
     case 'ref': return v === null || (typeof v === 'string' && ID.test(v)) ? { ok: true, value: v } : { ok: false, error: 'identifiant ou null attendu' };
@@ -161,9 +192,72 @@ export function checkValue(prop, v) {
   }
 }
 
+/** Une valeur invalide est RAMENÉE dans la propriété (nombre borné et arrondi, sinon valeur par défaut) : pour relire un monde sauvegardé. */
+export function coerceValue(prop, v) {
+  const c = checkValue(prop, v);
+  if (c.ok) return c.value;
+  if ((prop.type === 'int' || prop.type === 'float') && typeof v === 'number' && Number.isFinite(v)) {
+    let n = prop.type === 'int' ? Math.round(v) : v;
+    if (Array.isArray(prop.range)) n = Math.min(prop.range[1], Math.max(prop.range[0], n));
+    return n;
+  }
+  return prop.default;
+}
+
+/** Valeur d'une propriété sur un objet : le champ historique (`exp.found`) ou, sinon, `values.<nom>` ; à défaut la valeur par défaut. */
+export function getPropValue(obj, prop) {
+  if (prop.legacyPath) { const [a, b] = prop.legacyPath.split('.'); return obj?.[a]?.[b] ?? prop.default; }
+  return obj?.values?.[prop.name] ?? prop.default;
+}
+
+/** Écrit la valeur d'une propriété sur un objet (même rangement que getPropValue). */
+export function setPropValue(obj, prop, v) {
+  if (prop.legacyPath) { const [a, b] = prop.legacyPath.split('.'); if (!isObj(obj[a])) obj[a] = {}; obj[a][b] = v; return; }
+  if (!isObj(obj.values)) obj.values = {};
+  obj.values[prop.name] = v;
+}
+
+/** Pas d'un bouton « − / + » : 1 pour un entier ; pour un décimal, environ 1/20 de l'intervalle (1, 2 ou 5 × puissance de 10), sinon 0,1. */
+export function stepOf(prop) {
+  if (prop.type === 'int') return 1;
+  if (!Array.isArray(prop.range)) return 0.1;
+  const raw = (prop.range[1] - prop.range[0]) / 20;
+  if (!(raw > 0)) return 0.1;
+  const k = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map((m) => m * k).find((s) => s >= raw * 0.99) ?? raw;
+}
+
+/** Les trois paramètres d'expérimentation d'avant le métamodèle, vus comme propriétés d'une classe : c'est la classe implicite « Legacy ». */
+export function legacyClass() {
+  const who = [ROLE.PARTICIPANT, ROLE.ADMIN];
+  return {
+    id: LEGACY_CLASS, name: 'Hérité (sans classe)', abstract: false, lenient: true, chain: [LEGACY_CLASS],
+    properties: [
+      { name: 'found', type: 'bool', default: false, observable: true, writableBy: [...who], legacyPath: 'exp.found', label: 'Trouvé' },
+      { name: 'level', type: 'int', range: [0, EXP_LEVEL_MAX], default: 0, observable: true, writableBy: [...who], legacyPath: 'exp.level', label: 'Confiance', display: 'stars' },
+      { name: 'tag', type: 'enum', values: Object.keys(EXP_TAGS), valueLabels: { ...EXP_TAGS }, default: 'none', observable: true, writableBy: [...who], legacyPath: 'exp.tag', label: 'Étiquette' },
+    ],
+    relations: [], constraints: [], representation: {}, interaction: {}, machine: null,
+  };
+}
+
+/** Ce qu'un client a besoin de savoir d'une classe (sans la représentation, qui peut porter du GLSL) : propriétés et interaction. */
+export function describeClass(k) {
+  return {
+    id: k.id, name: k.name, abstract: !!k.abstract, lenient: !!k.lenient, chain: k.chain.slice(),
+    properties: k.properties.map((p) => {
+      const out = { name: p.name, type: p.type, default: p.default, writableBy: p.writableBy.slice() };
+      for (const key of ['range', 'values', 'valueLabels', 'unit', 'label', 'display', 'legacyPath']) if (p[key] !== undefined) out[key] = clone(p[key]);
+      return out;
+    }),
+    interaction: clone(k.interaction ?? {}),
+    selectable: (k.interaction ?? {}).selectable !== false,
+  };
+}
+
 function readProperty(x, path, r) {
   if (!isObj(x)) { r.err(path, 'doit être un objet'); return null; }
-  warnUnknown(x, ['name', 'type', 'default', 'range', 'values', 'unit', 'observable', 'writableBy', 'topological', 'legacyPath'], path, r);
+  warnUnknown(x, ['name', 'type', 'default', 'range', 'values', 'valueLabels', 'unit', 'label', 'display', 'observable', 'writableBy', 'topological', 'legacyPath'], path, r);
   const p = { name: readId(x.name, `${path}.name`, r), type: null };
   if (!PROPERTY_TYPES.includes(x.type)) r.err(`${path}.type`, `type inconnu (attendu : ${PROPERTY_TYPES.join(', ')})`); else p.type = x.type;
   if (p.type === 'enum') {
@@ -177,6 +271,20 @@ function readProperty(x, path, r) {
     else p.range = [x.range[0], x.range[1]];
   }
   if (x.unit !== undefined) p.unit = readText(x.unit, `${path}.unit`, r, { max: 16 });
+  if (x.label !== undefined) { const t = readText(x.label, `${path}.label`, r, { max: 40 }); if (t) p.label = t; }
+  if (x.display !== undefined) { if (PROPERTY_DISPLAYS.includes(x.display)) p.display = x.display; else r.err(`${path}.display`, `attendu : ${PROPERTY_DISPLAYS.join(', ')}`); }
+  if (x.valueLabels !== undefined) {
+    if (p.type !== 'enum') r.warn(`${path}.valueLabels`, 'ignoré : réservé au type enum');
+    else if (!isObj(x.valueLabels)) r.err(`${path}.valueLabels`, 'doit être un objet { valeur: libellé }');
+    else {
+      p.valueLabels = {};
+      for (const k of Object.keys(x.valueLabels)) {
+        if (!p.values?.includes(k)) { r.err(`${path}.valueLabels.${k}`, `« ${k} » n'est pas une valeur de l'énuméré`); continue; }
+        const t = readText(x.valueLabels[k], `${path}.valueLabels.${k}`, r, { max: 40 });
+        if (t) p.valueLabels[k] = t;
+      }
+    }
+  }
   p.observable = readBool(x.observable, `${path}.observable`, r, false);
   p.writableBy = readIdList(x.writableBy, M_LIMITS.listed, `${path}.writableBy`, r);
   if (x.topological !== undefined) {
@@ -486,13 +594,17 @@ export function instantiate(domain, inst) {
     p: clone(inst.p ?? [0, 1.2, 0]), r: clone(inst.r ?? [0, 0, 0]),
     material: rep.material, anim: rep.anim,
     selectable: inter.selectable, blocksRay: inter.blocksRay, morph: inter.morph,
-    exp: defaultExp(),
+    exp: defaultExp(), classId: inst.class,
   };
-  for (const p of k.properties) if (p.legacyPath) setPath(obj, p.legacyPath, p.default);
+  // valeurs : défauts de la classe, puis valeurs de l'instance ; un champ historique (exp.found…) ou, sinon, `values.<nom>`
+  const values = {};
+  for (const p of k.properties) { if (p.legacyPath) setPath(obj, p.legacyPath, p.default); else values[p.name] = p.default; }
   for (const [name, v] of Object.entries(inst.values ?? {})) {
     const p = k.properties.find((q) => q.name === name);
-    if (p?.legacyPath) setPath(obj, p.legacyPath, v);
+    if (!p) continue;
+    if (p.legacyPath) setPath(obj, p.legacyPath, v); else values[name] = v;
   }
+  if (Object.keys(values).length) obj.values = values;
   return obj;
 }
 

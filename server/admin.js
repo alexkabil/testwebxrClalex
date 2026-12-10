@@ -2,7 +2,7 @@
 // Ce module ne connaît NI les sockets NI le serveur HTTP : index.js lui injecte ce dont il a besoin (`ctx`).
 import { validateGlsl } from '../public/js/shared.js';
 import { validateGlb, MAX_MODEL_BYTES } from './store.js';
-import { MAX_OBJECTS } from './world.js';
+import { MAX_OBJECTS, ADMIN_ACTOR } from './world.js';
 
 const MAX_SCENE_BYTES = 60 * 1024 * 1024;
 
@@ -42,7 +42,7 @@ export function createAdmin(ctx) {
   /** Messages envoyés à un administrateur qui vient de se connecter. */
   function initMessages() {
     return [
-      { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved, settings: world.settings },
+      { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved, settings: world.settings, domain: world.domain.describe() },
       modelsMsg(),
     ];
   }
@@ -52,10 +52,10 @@ export function createAdmin(ctx) {
       case 'a:add': {
         if (msg.obj?.kind === 'model' && !store.models.has(msg.obj.model)) return err(conn, 'ajout refusé : modèle inconnu');
         const r = world.addObject(msg.obj);
-        if (!r.ok) return err(conn, `ajout refusé (${r.reason})`);
+        if (!r.ok) return err(conn, `ajout refusé (${r.reason}${msg.obj?.classId ? ` : classe « ${String(msg.obj.classId).slice(0, 40)} »` : ''})`);
         toPlayers({ t: 'objAdd', obj: r.obj });
-        onScene({ op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p });
-        slog('info', 'admin', `Ajout de ${r.obj.label} (${r.obj.kind === 'model' ? `modèle ${r.obj.model}` : r.obj.shape})`);
+        onScene({ op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p, ...(r.obj.classId ? { classId: r.obj.classId } : {}) });
+        slog('info', 'admin', `Ajout de ${r.obj.label} (${r.obj.classId ? `classe ${r.obj.classId}, ` : ''}${r.obj.kind === 'model' ? `modèle ${r.obj.model}` : r.obj.shape})`);
         changed();
         break;
       }
@@ -68,8 +68,12 @@ export function createAdmin(ctx) {
         // le serveur re-valide le GLSL : on avertit l'admin si son code a été écarté
         const code = patch.material?.shader?.code;
         const glsl = code === undefined ? { ok: true } : validateGlsl(code);
-        const r = world.updateObject(msg.id, patch);
-        if (!r.ok) return err(conn, `modification refusée (${r.reason})`);
+        const r = world.updateObject(msg.id, patch, ADMIN_ACTOR);
+        if (!r.ok) {
+          // refus : l'administrateur voit sa valeur locale revenir à celle du serveur (sinon l'inspecteur mentirait jusqu'au prochain écho)
+          send(conn, { t: 'objUpdate', obj: world.publicObject(world.objects.get(msg.id)) });
+          return err(conn, `modification refusée (${r.reason}${r.detail ? ` — ${r.detail}` : ''})`);
+        }
         toPlayers({ t: 'objUpdate', obj: r.obj });
         onScene({ op: 'update', id: r.obj.id, label: r.obj.label, p: r.obj.p, selectable: r.obj.selectable });
         if (!glsl.ok) err(conn, `GLSL refusé : ${glsl.error}`);
@@ -94,7 +98,7 @@ export function createAdmin(ctx) {
         if (!u) return err(conn, 'joueur inconnu');
         const r = world.setEditor(msg.uid, !!msg.canEdit);
         if (!r.ok) return err(conn, 'droit impossible (limite de 50 éditeurs ?)');
-        send(u.conn, { t: 'perm', canEdit: world.isEditor(u) });
+        send(u.conn, { t: 'perm', canEdit: world.isEditor(u), roles: world.rolesOf(u) });
         slog('info', 'admin', `${u.name} ${world.isEditor(u) ? 'devient' : 'n’est plus'} éditeur`);
         changed();
         break;
@@ -126,7 +130,7 @@ export function createAdmin(ctx) {
         world.resetObjects();
         toPlayers({ t: 'objectsReset', objects: world.publicObjects() });
         onScene({ op: 'reset' });
-        slog('info', 'admin', 'Scène réinitialisée (24 objets d’origine)');
+        slog('info', 'admin', world.domain.scene ? `Scène réinitialisée (scène du domaine « ${world.domain.id} »)` : 'Scène réinitialisée (24 objets d’origine)');
         changed();
         break;
       }
@@ -176,7 +180,7 @@ export function createAdmin(ctx) {
           'content-disposition': 'attachment; filename="scene-xr.json"',
           'cache-control': 'no-store',
         });
-        res.end(JSON.stringify({ format: 'xr-multi-scene', version: 1, settings: world.settings, objects, models }));
+        res.end(JSON.stringify({ format: 'xr-multi-scene', version: 1, ...(world.domain.id ? { domain: world.domain.id } : {}), settings: world.settings, objects, models }));
         return true;
       }
 
@@ -197,7 +201,8 @@ export function createAdmin(ctx) {
           remap.set(m.id, r.model.id);
         }
         // 2) les objets (assainis champ par champ par World)
-        const list = data.objects.map((o) => ({ ...o, model: o?.kind === 'model' ? (remap.get(o.model) ?? (store.models.has(o.model) ? o.model : null)) : null }));
+        // une classe absente du domaine actuel : l'objet devient « Legacy » (même règle que pour world.json)
+        const list = data.objects.map((o) => ({ ...o, model: o?.kind === 'model' ? (remap.get(o.model) ?? (store.models.has(o.model) ? o.model : null)) : null, classId: world.domain.has(o?.classId) ? o.classId : undefined }));
         if (mode === 'replace') {
           if (data.settings) { world.setSettings(data.settings); toPlayers({ t: 'settings', settings: world.settings }); }
           world.replaceObjects(list);

@@ -11,6 +11,7 @@ import { World, PALETTE, SHAPES } from './world.js';
 import { Store } from './store.js';
 import { createAdmin } from './admin.js';
 import { Recorder, createRecApi } from './recorder.js';
+import { Domain, DomainError, loadDomainFiles, sceneFileFor, resolveDomainPath } from './domain.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -26,7 +27,24 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const POSE_HZ = 15;
 const MAX_LOGS = 1500;
 
-const world = new World();
+// Modèle de domaine (phase 1) : DOMAIN=<fichier .xrm.json> (la scène M0 est le .xrs.json du même nom, ou DOMAIN_SCENE=<fichier>).
+// Sans l'option : aucune classe sauf « Legacy », comportement d'avant. Un modèle invalide arrête le serveur AVANT toute écoute réseau.
+let domain = Domain.legacy();
+if (process.env.DOMAIN) {
+  try {
+    const modelFile = resolveDomainPath(process.env.DOMAIN, ROOT);
+    domain = loadDomainFiles(modelFile, process.env.DOMAIN_SCENE ? resolveDomainPath(process.env.DOMAIN_SCENE, ROOT) : sceneFileFor(modelFile));
+  } catch (err) {
+    if (!(err instanceof DomainError)) throw err;
+    console.error(`
+${err.message}
+
+Serveur non démarré : corrigez le modèle (option DOMAIN=${process.env.DOMAIN}).`);
+    process.exit(1);
+  }
+}
+
+const world = new World({ domain });
 const store = new Store(DATA_DIR);
 const savedWorld = store.loadWorld();
 if (savedWorld) world.loadJSON(savedWorld);   // la scène éditée survit au redémarrage
@@ -176,6 +194,8 @@ function handleClientMessage(conn, msg) {
       serverTime: Date.now(),   // pour synchroniser les animations entre tous les clients
       epoch: startedAt,
       settings: world.settings,
+      domain: world.domain.describe(),        // les classes (propriétés, droits) : l'info-bulle et le pupitre en sont générés
+      roles: world.rolesOf(u),                // mes rôles dans le modèle (Participant, Editeur)
       palette: PALETTE,                       // couleurs proposées dans le menu (la liste appartient au serveur)
       canEdit: world.isEditor(u),             // droit « éditeur » : pupitre 3D d'ajout / retrait d'objets
       hovers: Object.fromEntries([...world.users.values()].filter((x) => x.id !== u.id && x.hover.length).map((x) => [x.id, x.hover])),
@@ -261,13 +281,16 @@ function handleClientMessage(conn, msg) {
       if (msg.t === 'addObject') {
         const p = msg.p;
         const lim = world.settings.floorRadius;
-        if (!SHAPES.includes(msg.shape) || !finiteArr(p, 3, 1000)) return deny('invalid');
+        // avec un domaine : on instancie une CLASSE (concrète, sélectionnable) ; sans domaine : une forme, comme avant
+        const pick = world.domain.active ? world.domain.pickClass(msg.classId, { forPlayers: true }) : { ok: SHAPES.includes(msg.shape) };
+        if (!pick.ok || !finiteArr(p, 3, 1000)) return deny(pick.reason ?? 'invalid');
         if (Math.hypot(p[0], p[2]) > lim || p[1] < 0.2 || p[1] > 6) return deny('out-of-bounds');
-        const r = world.addObject({ kind: 'primitive', shape: msg.shape, p: p.map((x) => Math.round(x * 100) / 100), s: 0.3, category: 'static' });
+        const at = p.map((x) => Math.round(x * 100) / 100);
+        const r = world.addObject(world.domain.active ? { classId: msg.classId, p: at } : { kind: 'primitive', shape: msg.shape, p: at, s: 0.3, category: 'static' });
         if (!r.ok) return deny(r.reason);
         toPlayers({ t: 'objAdd', obj: r.obj });
-        rec.record({ e: 'scene', op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p, by: user.id });
-        slog('info', 'interaction', `${user.name} (éditeur) ajoute ${r.obj.label} (${r.obj.shape})`, user, { pub: true });
+        rec.record({ e: 'scene', op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p, ...(r.obj.classId ? { classId: r.obj.classId } : {}), by: user.id });
+        slog('info', 'interaction', `${user.name} (éditeur) ajoute ${r.obj.label} (${r.obj.classId ?? r.obj.shape})`, user, { pub: true });
       } else {
         // le décor (non sélectionnable : ville, sol…) ne se retire que depuis l'interface d'administration
         if (world.objects.get(msg.id)?.selectable === false) return deny('not-selectable');
@@ -283,7 +306,7 @@ function handleClientMessage(conn, msg) {
     case 'setParam': {
       // paramètre d'expérimentation de l'objet que CE joueur tient (info-bulle interactive)
       if (!takeToken(user, 'paramBucket', 10, 4)) return send(conn, { t: 'deny', id: msg.id ?? null, reason: 'rate-limit', owner: null });
-      const r = world.setParam(user.id, clean(msg.id, 40), clean(msg.key, 12), msg.value);
+      const r = world.setParam(world.actorOf(user.id), clean(msg.id, 40), clean(msg.key, 40), msg.value);
       if (r.ok) {
         toPlayers({ t: 'objUpdate', obj: r.obj });
         rec.record({ e: 'param', uid: user.id, obj: r.obj.id, key: r.key, value: r.value });
@@ -291,7 +314,7 @@ function handleClientMessage(conn, msg) {
         store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
       } else if (r.reason !== 'unchanged') {
         send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: null });
-        slog('warn', 'interaction', `Réglage d'objet refusé (${r.reason})`, user, { to: user });
+        slog('warn', 'interaction', `Réglage d'objet refusé (${r.reason}${r.detail ? ` — ${r.detail}` : ''})`, user, { to: user });
       }
       break;
     }
@@ -576,6 +599,13 @@ httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
   console.log(`  Administration de la scène   : ${g}http://localhost:${HTTP_PORT}/admin${r}   (données : ${DATA_DIR})`);
   console.log(`  Client local de test         : ${g}http://localhost:${HTTP_PORT}/${r}\n`);
   slog('info', 'server', `Démarré — HTTPS :${HTTPS_PORT}, HTTP :${HTTP_PORT}, ${world.objects.size} objets`);
+  if (domain.active) {
+    slog('info', 'server', `Domaine « ${domain.id} » chargé (${domain.instantiable().length} classes instanciables) : ${domain.source.model}`);
+    for (const w of domain.warnings) slog('warn', 'server', `Modèle : ${w.file} — ${w.path} : ${w.msg}`);
+    if (savedWorld && savedWorld.domain !== domain.id) slog('warn', 'server', `world.json n’a pas été écrit pour ce domaine (${savedWorld.domain ?? 'aucun'}) : ses objets sans classe connue sont de classe Legacy ; supprimez-le pour repartir de la scène du domaine`);
+  }
+  for (const note of world.notes.slice(0, 10)) slog('warn', 'server', note);
+  if (domain.active) for (const o of world.objects.values()) if (o.model && !store.models.has(o.model)) slog('warn', 'server', `${o.id} (${o.label}) : le modèle ${o.model} est absent de la bibliothèque`);
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

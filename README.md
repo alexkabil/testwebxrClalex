@@ -118,18 +118,31 @@ Le serveur n'accepte que du **glTF binaire (.glb)**, format autonome et vérifia
 
 - **Un modèle** : bouton *Importer .glb / .fbx* (ou glisser-déposer sur le plan). Tout le fichier devient un seul objet, animations comprises.
 - **Une scène** : bouton *Scène 3D…* (.fbx ou .glb contenant plusieurs objets). Chaque objet de premier niveau devient un objet XR distinct, **placé comme dans le fichier**, avec ses paramètres.
-  Une fenêtre liste les objets détectés (cocher / renommer, *sélectionnable*, *rayon*, *forme*, *trouvé*, *confiance*, *étiquette*) et propose l'unité du fichier
-  (un FBX est le plus souvent en centimètres) et de poser la scène sur le sol.
+  Une fenêtre liste les objets détectés (cocher / renommer, *sélectionnable*, *rayon*, *forme*, *trouvé*, *confiance*, *étiquette* — ou, avec un domaine, la **classe** de chaque nœud
+  et les valeurs lues) et propose l'unité du fichier (un FBX est le plus souvent en centimètres) et de poser la scène sur le sol.
 - **Où mettre les paramètres dans le fichier ?** Le chargeur FBX ne transmet pas les propriétés personnalisées ; on les écrit donc dans le **nom du nœud** :
   `Chaise__selectable=0__found=1__tag=cible` (clés : `selectable`, `rayon`, `forme`, `found`, `level`, `tag`, `label`, `category` ; booléens `0/1/oui/non`).
+  Avec un domaine : `class=Siege` rattache le nœud à la classe `Siege`, et toute clé qui porte le nom d'une propriété de cette classe (`temperature=21`) en donne la valeur.
   Pour un **.glb**, les propriétés personnalisées du logiciel (Blender : *Custom Properties*) sont lues aussi. Un fichier `.json` `{ "Chaise": { "selectable": false } }` peut les fournir.
 - Autres formats (.obj, .gltf, .dae, .blend…) : les exporter en .glb depuis le logiciel d'origine. L'export/import **JSON de scène** (objets + modèles + tous leurs paramètres) reste le moyen de sauvegarder / transférer une scène complète.
 - Exemple de fichier : `test/fixtures/scene-exemple.fbx` (trois cubes avec paramètres dans leurs noms).
 
-## Modèle de domaine (MASCARET) — phase 0
+## Modèle de domaine (MASCARET) — phases 0 et 1
 
-Le monde actuel est **décrit** par un modèle de domaine (M1, `.xrm.json`) et une scène (M0, `.xrs.json`), et un outil vérifie que ces fichiers reconstruisent **exactement** le monde
-d'origine : `npm run derive` (voir [docs/07](docs/07-guide-modelisation-de-domaine.md), conception dans [docs/06](docs/06-metamodele-mascaret.md)). Le serveur ne lit pas encore ces fichiers.
+Le monde est décrit par un **modèle de domaine** (M1, `.xrm.json` : classes, propriétés typées, rôles) et une **scène** (M0, `.xrs.json` : les instances). Un outil
+(`npm run derive`) en déduit un du monde actuel et prouve qu'ils le reconstruisent **exactement**. Depuis la phase 1, le **serveur peut le charger** :
+
+```powershell
+$env:DOMAIN = "domains/monde-initial.xrm.json"; npm start     # la scène est domains/monde-initial.xrs.json (ou DOMAIN_SCENE=<fichier>)
+```
+
+- **Sans `DOMAIN`** : comportement d'avant, strictement. Les objets sont de classe implicite *Legacy* (trouvé / confiance / étiquette).
+- **Avec `DOMAIN`** : chaque objet a une **classe** (`classId`) ; ses propriétés sont **validées** (type, intervalle, énuméré : une valeur hors intervalle est refusée) et
+  `writableBy` est **appliqué** par le serveur ; l'**info-bulle**, le **pupitre 3D** et l'**inspecteur** d'administration sont **générés** depuis la classe ;
+  l'import de scène 3D rattache un nœud à une classe (`Chaise__class=Siege__temperature=21`). Un modèle invalide arrête le serveur avec le chemin JSON et la cause.
+- `world.json` reste lisible dans les deux sens (un ancien fichier sans `classId` donne des objets *Legacy*). Sans `world.json`, le monde est celui de la scène M0.
+
+Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et statut : [docs/06](docs/06-metamodele-mascaret.md).
 
 ## Tests
 
@@ -137,15 +150,16 @@ d'origine : `npm run derive` (voir [docs/07](docs/07-guide-modelisation-de-domai
 npm test
 ```
 
-Cinq suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
-de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) et **métamodèle** (validation, héritage, rétro-modélisation et vérification du round-trip).
+Six suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
+de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides).
 
 ## Architecture
 
 ```
 server/
   index.js   HTTP (8080, local) + HTTPS (8443) + WebSocket /ws, monitoring, journal serveur
-  world.js   objets, utilisateurs, palette de couleurs, règles de sélection (autorité serveur)
+  world.js   objets, utilisateurs, palette de couleurs, règles de sélection, validation des propriétés par classe (autorité serveur)
+  domain.js  chargement et validation du domaine (M1 + M0), classes résolues, autorisations (writableBy)
   cert.js    certificat auto-signé avec les IP locales en SAN
   admin.js   messages d'administration, import de modèles, export/import de scène
   store.js   persistance (data/world.json) et bibliothèque de modèles (data/models/)
@@ -157,7 +171,8 @@ public/
   js/hud.js, logger.js, net.js panneau XR, journal/erreurs, WebSocket (reconnexion auto)
   js/menu.js, panel3d.js       menu de réglages sur la manette, pupitre 3D (éditeurs)
   js/colormix.js, audio.js, fade.js, pointalert.js  mélange de couleurs, sons, fondu, teinte « on me pointe »
-  js/tooltip.js                info-bulle d'objet (info ou réglage des paramètres d'expérimentation)
+  js/tooltip.js                info-bulle d'objet (info, ou réglage des propriétés de la classe : générée)
+  js/metamodel.js              métamodèle XR-VEM : validation, héritage, instanciation, rôles (partagé serveur / navigateur / outils)
   monitor.html, js/monitor.js  interface de monitoring
   admin.html, js/admin.js      interface d'administration 2D (plan, inspecteur, aperçu 3D)
   js/shared.js                 schéma des objets + validation (partagé serveur / navigateur)
@@ -165,7 +180,7 @@ public/
 ```
 
 Protocole JSON (WebSocket `/ws`) : client → `hello`, `pose` (15 Hz), `select`, `deselect`, `log`, `mode`,
-`rename`, `hover`, `point` (joueur pointé), `setParam` (paramètres d'expérimentation de l'objet tenu), `setColor`, `addObject`/`removeObject` (éditeurs), `ping`/`stats` ; serveur → `welcome`, `join`, `leave`, `user`, `poses`, `sel` (avec `prev` en cas de prise), `hover`, `pointed`, `perm`, `colorRejected`, `deny`, `event`, `pong`.
+`rename`, `hover`, `point` (joueur pointé), `setParam` (une propriété de la classe de l'objet tenu), `setColor`, `addObject` (une forme, ou `classId` avec un domaine) / `removeObject` (éditeurs), `ping`/`stats` ; serveur → `welcome` (avec `domain` : les classes, et `roles`), `join`, `leave`, `user`, `poses`, `sel` (avec `prev` en cas de prise), `hover`, `pointed`, `perm`, `colorRejected`, `deny`, `event`, `pong`.
 Un client natif (Unity, Godot, OpenXR C++) peut parler le même protocole.
 
 ## À propos d'OpenXR
@@ -176,7 +191,7 @@ OpenXR native (APK) n'est pas incluse.
 
 ## Réglages
 
-`HTTPS_PORT` (8443), `HTTP_PORT` (8080), `ALLOW_REMOTE_MONITOR=1`, `DATA_DIR` (données de la scène, défaut `./data`), `ALLOW_REMOTE_ADMIN=1` + `ADMIN_TOKEN`. Objets et palette : `server/world.js`.
+`HTTPS_PORT` (8443), `HTTP_PORT` (8080), `ALLOW_REMOTE_MONITOR=1`, `DATA_DIR` (données de la scène, défaut `./data`), `DOMAIN` (modèle de domaine `.xrm.json`, voir plus haut) et `DOMAIN_SCENE`, `ALLOW_REMOTE_ADMIN=1` + `ADMIN_TOKEN`. Objets et palette : `server/world.js`.
 
 ## Dépannage
 

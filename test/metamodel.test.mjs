@@ -7,8 +7,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   validateDomain, validateScene, resolveClass, instantiate, buildWorld, checkValue, actorRef, isActorRef, merge, M_LIMITS, LEGACY_PATHS,
+  legacyClass, getPropValue, setPropValue, coerceValue, stepOf, rolesForSession, effectiveRoles, canWriteProp,
 } from '../public/js/metamodel.js';
+import { sanitizeObject, defaultObject, classIdOf } from '../public/js/shared.js';
+import { normalizeParams, parseNameParams, parseValueFor } from '../public/js/sceneparams.js';
 import { World } from '../server/world.js';
+import { Domain, DomainError, loadDomainDocs, loadDomainFiles, sceneFileFor } from '../server/domain.js';
 import { deriveFromWorld, verifyRoundTrip, canonicalWorld, pretty, diffJson } from '../tools/derive-lib.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -211,6 +215,159 @@ try {
   c = run('--default', '--dry');
   check(c.status === 0 && !/Écrit/.test(c.stdout), '--dry : n\'écrit rien');
 } finally { rmSync(tmp, { recursive: true, force: true }); }
+
+/* ============================================================== PHASE 1 : le serveur lit le modèle */
+section('11. Classe implicite « Legacy », valeurs de propriétés, rôles et acteurs');
+const LC = legacyClass();
+check(LC.id === 'Legacy' && LC.lenient && J(LC.properties.map((p) => p.name)) === J(['found', 'level', 'tag']) && LC.properties.every((p) => p.legacyPath && p.label), 'Legacy : les trois paramètres d’expérimentation d’avant, avec libellés');
+const objV = { exp: { found: true, level: 3, tag: 'target' }, values: { temp: 12 } };
+const pLevel = LC.properties[1], pTemp = { name: 'temp', type: 'float', default: 20, range: [-10, 40] };
+check(getPropValue(objV, pLevel) === 3 && getPropValue(objV, pTemp) === 12 && getPropValue({}, pTemp) === 20, 'getPropValue : champ historique (exp.level) ou values.<nom>, sinon valeur par défaut');
+const objW = {}; setPropValue(objW, pLevel, 4); setPropValue(objW, pTemp, 5);
+check(J(objW) === J({ exp: { level: 4 }, values: { temp: 5 } }), 'setPropValue : même rangement');
+check(coerceValue(pLevel, 99) === 5 && coerceValue(pLevel, -3) === 0 && coerceValue(pLevel, 2.6) === 3 && coerceValue(pLevel, 'x') === 0 && coerceValue(LC.properties[2], 'zzz') === 'none', 'coerceValue : borné, arrondi, sinon valeur par défaut');
+check(stepOf(pLevel) === 1 && stepOf(pTemp) === 5 && stepOf({ type: 'float' }) === 0.1 && stepOf({ type: 'float', range: [0, 1] }) === 0.05, 'stepOf : pas des boutons − / +', J([stepOf(pTemp), stepOf({ type: 'float', range: [0, 1] })]));
+check(!checkValue({ type: 'string' }, 'a<b').ok && !checkValue({ type: 'string' }, 'a\u0007').ok && checkValue({ type: 'string' }, 'S-001').ok, 'string : caractères de contrôle et « < > » refusés');
+check(J(rolesForSession({ iface: 'player' })) === J(['Participant']) && J(rolesForSession({ iface: 'player', editor: true })) === J(['Participant', 'Editeur']) && J(rolesForSession({ iface: 'admin' })) === J(['Admin']) && J(rolesForSession({ iface: 'monitor' })) === J(['Moniteur']), 'rôles actuels (player / éditeur / admin / monitor) → rôles du modèle');
+const roleDefs = [{ id: 'Participant', actorKind: 'any' }, { id: 'Editeur', actorKind: 'human' }];
+check(J(effectiveRoles({ kind: 'human', id: 'u1', roles: ['Participant', 'Editeur'] }, roleDefs)) === J(['Participant', 'Editeur']) && J(effectiveRoles({ kind: 'agent', id: 'bot', roles: ['Participant', 'Editeur'] }, roleDefs)) === J(['Participant']), 'un agent ne tient jamais un rôle réservé aux humains (actorKind)');
+check(canWriteProp({ writableBy: ['Admin'] }, ['Admin']) && !canWriteProp({ writableBy: ['Admin'] }, ['Participant']) && !canWriteProp({ writableBy: [] }, ['Admin', 'Participant']), 'writableBy : intersection avec les rôles ; liste vide = personne');
+r = validateDomain(dom({ classes: [{ id: 'A', properties: [{ name: 'e', type: 'enum', values: ['a', 'b'], valueLabels: { a: 'Aa', z: 'Zz' }, label: 'É', display: 'planète' }] }] }));
+check(hasErr(r, 'classes[0].properties[0].valueLabels.z', 'pas une valeur') && hasErr(r, 'classes[0].properties[0].display'), 'libellés : valeur inconnue et présentation inconnue refusées');
+
+section('12. Chargement du domaine par le serveur (server/domain.js)');
+const okDom = loadDomainDocs(JSON.parse(readFileSync(path.join(ROOT, 'domains', 'monde-initial.xrm.json'), 'utf8')), JSON.parse(readFileSync(path.join(ROOT, 'domains', 'monde-initial.xrs.json'), 'utf8')));
+check(okDom.active && okDom.id === 'monde-initial' && okDom.instantiable().length === 7 && okDom.has('Cube') && okDom.has('Legacy') && !okDom.has('Absente'), 'monde-initial chargé : 7 classes instanciables, Legacy toujours présente');
+check(okDom.pickClass('Interactable').reason === 'abstract-class' && okDom.pickClass('Absente').reason === 'unknown-class' && okDom.pickClass('Cube').ok, 'pickClass : abstraite et inconnue refusées');
+const desc = okDom.describe();
+check(desc.id === 'monde-initial' && desc.classes.Cube.properties.length === 3 && !('representation' in desc.classes.Cube) && desc.classes.Legacy.lenient && desc.classes.Cube.chain.join() === 'Entite,Interactable,Cube', 'description pour les clients : propriétés et interaction, jamais la représentation', J(Object.keys(desc.classes.Cube)));
+check(!Domain.legacy().active && Domain.legacy().id === null && Domain.legacy().instantiable().length === 0 && Domain.legacy().classOf('Cube').id === 'Legacy', 'Domain.legacy() : aucune classe sauf Legacy');
+const throwsDomain = (fn) => { try { fn(); return null; } catch (e) { return e instanceof DomainError ? e : (() => { throw e; })(); } };
+const mdoc = JSON.parse(readFileSync(path.join(ROOT, 'domains', 'monde-initial.xrm.json'), 'utf8')), sdoc = JSON.parse(readFileSync(path.join(ROOT, 'domains', 'monde-initial.xrs.json'), 'utf8'));
+let bad = JSON.parse(J(mdoc)); bad.classes[0].properties[1].range = [5, 1];
+let de = throwsDomain(() => loadDomainDocs(bad, sdoc, { model: 'm.xrm.json', scene: 'm.xrs.json' }));
+check(de && de.errors[0].file === 'm.xrm.json' && de.errors[0].path === 'classes[0].properties[1].range' && /min supérieur à max/.test(de.message), 'modèle invalide : DomainError avec fichier, chemin JSON et cause', de?.message);
+let badS = JSON.parse(J(sdoc)); badS.instances[2].class = 'Fantome'; badS.instances[3].values = { level: 12 };
+de = throwsDomain(() => loadDomainDocs(mdoc, badS));
+check(de && de.errors.some((e) => e.path === 'instances[2].class' && /inconnue/.test(e.msg)) && de.errors.some((e) => e.path === 'instances[3].values.level' && /intervalle/.test(e.msg)), 'scène invalide : classe inconnue et valeur hors intervalle, toutes les erreurs rapportées', de?.message);
+bad = JSON.parse(J(mdoc)); bad.classes.push({ id: 'Legacy' });
+de = throwsDomain(() => loadDomainDocs(bad, sdoc));
+check(de && de.errors.some((e) => /classe implicite/.test(e.msg)), 'l’identifiant « Legacy » est réservé');
+badS = JSON.parse(J(sdoc)); badS.domain = 'autre';
+check(throwsDomain(() => loadDomainDocs(mdoc, badS))?.errors.some((e) => e.path === 'domain'), 'scène d’un autre domaine refusée');
+check(sceneFileFor('a/b/monde.xrm.json') === 'a/b/monde.xrs.json' && sceneFileFor('x.json') === 'x.xrs.json' && sceneFileFor('x') === 'x.xrs.json', 'sceneFileFor : même nom de base');
+const tmp1 = mkdtempSync(path.join(tmpdir(), 'xr-domain-'));
+try {
+  writeFileSync(path.join(tmp1, 'a.xrm.json'), J(mdoc)); writeFileSync(path.join(tmp1, 'a.xrs.json'), J(sdoc));
+  check(loadDomainFiles(path.join(tmp1, 'a.xrm.json')).id === 'monde-initial', 'loadDomainFiles : modèle et scène du même nom de base');
+  de = throwsDomain(() => loadDomainFiles(path.join(tmp1, 'absent.xrm.json')));
+  check(de && /introuvable/.test(de.message), 'fichier absent : message clair', de?.message);
+  writeFileSync(path.join(tmp1, 'b.xrm.json'), '{ pas du json'); de = throwsDomain(() => loadDomainFiles(path.join(tmp1, 'b.xrm.json')));
+  check(de && /JSON invalide/.test(de.message), 'JSON invalide : message clair', de?.message);
+  writeFileSync(path.join(tmp1, 'c.xrm.json'), J(mdoc)); de = throwsDomain(() => loadDomainFiles(path.join(tmp1, 'c.xrm.json')));
+  check(de && /scène \(M0\) introuvable/.test(de.message), 'scène associée absente : arrêt');
+} finally { rmSync(tmp1, { recursive: true, force: true }); }
+
+section('13. Le monde piloté par le modèle (World + domaine)');
+const same = (a, b) => J(sortKeys(a)) === J(sortKeys(b));
+function sortKeys(v) { if (Array.isArray(v)) return v.map(sortKeys); if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])); return v; }
+const noClass = (o) => { const { classId, ...rest } = o; return rest; };
+const wLegacy = new World(), wDom = new World({ domain: okDom });
+check(wDom.objects.size === 24 && [...wDom.objects.values()].every((o) => o.classId), 'avec le domaine : 24 objets, chacun de sa classe');
+check(same([...wLegacy.objects.values()], [...wDom.objects.values()].map(noClass)) && same(wLegacy.settings, wDom.settings) && wLegacy.nextObj === wDom.nextObj, 'MONDE IDENTIQUE (champ à champ, hors classId) avec et sans domaine');
+const jl = J(wLegacy.toJSON());
+check(!/classId|"values"|"domain"/.test(jl) && wDom.toJSON().domain === 'monde-initial', 'sans domaine, world.json ne gagne aucun champ (ni classId, ni values, ni domain)');
+const wl2 = new World(); wl2.loadJSON(JSON.parse(J(wDom.toJSON())));
+check(same([...wl2.objects.values()], [...wLegacy.objects.values()]) && wl2.notes.length === 24, 'un world.json écrit avec un domaine se relit SANS domaine : objets de classe Legacy, rien de perdu');
+const wOld = new World({ domain: okDom }); wOld.loadJSON(JSON.parse(J(wLegacy.toJSON())));
+check([...wOld.objects.values()].every((o) => o.classId === undefined) && same([...wOld.objects.values()], [...wLegacy.objects.values()]), 'un ancien world.json (sans classId) se relit AVEC un domaine : objets de classe Legacy');
+const wUnk = new World({ domain: okDom });
+wUnk.loadJSON({ nextObj: 2, objects: [{ id: 'obj-0', classId: 'Fantome', p: [0, 1, 0] }, { id: 'obj-1', classId: 'Cube', exp: { level: 99, tag: 'zzz' } }] });
+check(wUnk.objects.get('obj-0').classId === undefined && wUnk.notes.some((n) => /Fantome/.test(n)), 'classe inconnue → Legacy, avec une remarque');
+check(wUnk.objects.get('obj-1').classId === 'Cube' && wUnk.objects.get('obj-1').exp.level === 5 && wUnk.objects.get('obj-1').exp.tag === 'none', 'valeurs stockées hors intervalle : ramenées dans la classe au chargement');
+
+const holder = (w, id = 'obj-3') => { w.users.set('u1', { id: 'u1', name: 'A', hash: 'aaaaaaaaaaaa', hover: [], conn: null }); w.objects.get(id).sel = 'u1'; return w.actorOf('u1'); };
+const wS = new World({ domain: okDom }); let act = holder(wS);
+check(act.kind === 'human' && act.id === 'u1' && J(act.roles) === J(['Participant']), 'actorOf : ActorRef + rôles du joueur');
+check(wS.setParam('u1', 'obj-3', 'level', 4).ok && wS.objects.get('obj-3').exp.level === 4, 'setParam : valeur valide acceptée (par identifiant de joueur)');
+let sp = wS.setParam(act, 'obj-3', 'level', 9);
+check(!sp.ok && sp.reason === 'invalid' && /intervalle/.test(sp.detail) && wS.objects.get('obj-3').exp.level === 4, 'PROPRIÉTÉ HORS INTERVALLE REFUSÉE (classe du domaine : plus de correction silencieuse)', J(sp));
+check(wS.setParam(act, 'obj-3', 'level', 2.5).reason === 'invalid' && wS.setParam(act, 'obj-3', 'tag', 'zzz').reason === 'invalid' && wS.setParam(act, 'obj-3', 'found', 1).reason === 'invalid' && wS.setParam(act, 'obj-3', 'label', 'x').reason === 'invalid', 'décimal pour un entier, énuméré inconnu, 1 pour un booléen, champ étranger : refusés');
+check(wS.setParam(act, 'obj-3', 'level', 4).reason === 'unchanged' && wS.setParam('u2', 'obj-3', 'level', 1).reason === 'not-owner' && wS.setParam(act, 'obj-99', 'level', 1).reason === 'unknown-object', 'inchangé, pas le propriétaire, objet inconnu');
+const wLeg = new World(); holder(wLeg);
+check(wLeg.setParam('u1', 'obj-3', 'level', 99).ok && wLeg.objects.get('obj-3').exp.level === 5 && wLeg.setParam('u1', 'obj-3', 'tag', 'zzz').reason === 'unchanged', 'classe Legacy : comportement d’avant (valeur bornée, énuméré inconnu ignoré)');
+
+// domaine « labo » : propriétés propres, rôles, héritage, agents
+const LABO = {
+  format: 'xr-vem-domain', version: 1, id: 'labo', name: 'Laboratoire',
+  organisation: { roles: [{ id: 'Participant', actorKind: 'any' }, { id: 'Editeur', actorKind: 'human' }, { id: 'Admin', actorKind: 'human' }, { id: 'Moniteur', actorKind: 'human' }] },
+  classes: [
+    { id: 'Mesurable', abstract: true, interaction: { selectable: true, blocksRay: true, morph: false }, properties: [
+      { name: 'note', type: 'int', label: 'Note', range: [0, 10], default: 2, writableBy: ['Participant', 'Admin'] },
+      { name: 'temperature', type: 'float', label: 'Température', unit: '°C', range: [-10, 40], default: 20, writableBy: ['Participant', 'Admin'] },
+      { name: 'etat', type: 'enum', label: 'État', values: ['repos', 'actif', 'alerte'], valueLabels: { repos: 'Repos', actif: 'Actif', alerte: 'Alerte' }, default: 'repos', writableBy: ['Participant', 'Admin'] },
+      { name: 'valide', type: 'bool', label: 'Validé', default: false, writableBy: ['Editeur', 'Admin'] },
+      { name: 'serie', type: 'string', label: 'N° de série', default: 'S-000', writableBy: [] },
+    ] },
+    { id: 'Lentille', extends: 'Mesurable', representation: { shape: 'sphere', s: 0.25, material: { color: '#9fd8ff' } } },
+    { id: 'Prisme', extends: 'Mesurable', representation: { shape: 'cone', s: 0.3 }, properties: [{ name: 'note', type: 'int', range: [0, 3], default: 1, writableBy: ['Participant', 'Admin'] }] },
+    { id: 'Table', interaction: { selectable: false, blocksRay: true }, representation: { shape: 'box', s: 1.2, category: 'static' } },
+  ],
+};
+const LABO_SCENE = { format: 'xr-vem-scene', version: 1, domain: 'labo', meta: { nextObj: 3 }, instances: [
+  { id: 'obj-0', class: 'Lentille', label: 'Lentille A', p: [1, 1.2, -2], values: { note: 5, temperature: 25.5 } },
+  { id: 'obj-1', class: 'Prisme', label: 'Prisme B', p: [-1, 1.2, -2] },
+  { id: 'obj-2', class: 'Table', label: 'Table', p: [0, 0.6, 0] },
+] };
+const labo = loadDomainDocs(LABO, LABO_SCENE);
+const wL = new World({ domain: labo });
+const lo0 = wL.objects.get('obj-0'), lo1 = wL.objects.get('obj-1');
+check(wL.objects.size === 3 && lo0.classId === 'Lentille' && lo0.shape === 'sphere' && lo0.s === 0.25 && lo0.morph === false && wL.objects.get('obj-2').selectable === false, 'domaine « labo » : instances construites depuis les classes (représentation, interaction)');
+check(J(lo0.values) === J({ note: 5, temperature: 25.5, etat: 'repos', valide: false, serie: 'S-000' }) && lo1.values.note === 1, 'valeurs propres : celles de l’instance, sinon les défauts de la classe (note redéclarée par Prisme : défaut 1)', J(lo0.values));
+let humanA = { kind: 'human', id: 'u1', roles: ['Participant'] };
+wL.users.set('u1', { id: 'u1', hover: [] }); lo0.sel = 'u1'; lo1.sel = 'u1';
+check(wL.setParam(humanA, 'obj-0', 'note', 7).ok && lo0.values.note === 7 && wL.setParam(humanA, 'obj-0', 'temperature', 30.5).ok && lo0.values.temperature === 30.5 && wL.setParam(humanA, 'obj-0', 'etat', 'actif').ok, 'propriétés sans champ historique : écrites dans values (entier, décimal, énuméré)');
+check(wL.setParam(humanA, 'obj-0', 'note', 11).reason === 'invalid' && wL.setParam(humanA, 'obj-0', 'temperature', 99).reason === 'invalid' && wL.setParam(humanA, 'obj-1', 'note', 5).reason === 'invalid' && wL.setParam(humanA, 'obj-1', 'note', 3).ok, 'intervalles : celui de la classe, y compris redéclaré par une classe fille (Prisme : 0 à 3)');
+check(wL.setParam(humanA, 'obj-0', 'valide', true).reason === 'forbidden' && wL.setParam(humanA, 'obj-0', 'serie', 'X').reason === 'forbidden', 'WRITABLEBY APPLIQUÉ : un Participant ne règle ni « valide » (Editeur / Admin) ni « serie » (personne)');
+check(wL.setParam({ ...humanA, roles: ['Participant', 'Editeur'] }, 'obj-0', 'valide', true).ok, 'avec le rôle Editeur : « valide » accepté');
+const agent = { kind: 'agent', id: 'bot-1', roles: ['Participant', 'Editeur'] };
+wL.users.set('bot-1', { id: 'bot-1', hover: [] }); wL.objects.get('obj-0').sel = 'bot-1';
+check(wL.setParam(agent, 'obj-0', 'note', 4).ok && wL.setParam(agent, 'obj-0', 'valide', false).reason === 'forbidden', 'ACTEUR AGENT : peut régler ce que Participant permet ; son rôle Editeur (réservé aux humains) ne compte pas');
+check(wL.updateObject('obj-0', { values: { note: 9 } }).ok && lo0.values.note === 9 && wL.updateObject('obj-0', { values: { valide: true } }).ok, 'administrateur (rôle Admin) : écrit les propriétés qui le nomment');
+let up = wL.updateObject('obj-0', { values: { note: 99 } });
+check(!up.ok && up.reason === 'invalid' && lo0.values.note === 9, 'administrateur : valeur hors intervalle refusée, objet intact', J(up));
+up = wL.updateObject('obj-0', { values: { serie: 'Z' } });
+check(!up.ok && up.reason === 'forbidden' && wL.updateObject('obj-0', { values: { absente: 1 } }).reason === 'unknown-property' && wL.updateObject('obj-0', { exp: { found: true } }).reason === 'unknown-property', 'administrateur : propriété en lecture seule, inconnue, ou champ historique que la classe n’a pas : refusés');
+check(wL.updateObject('obj-0', { label: 'Renommée', classId: 'Absente' }).reason === 'unknown-class' && wL.updateObject('obj-0', { classId: 'Mesurable' }).reason === 'abstract-class', 'changement de classe : inconnue ou abstraite refusées');
+check(wL.updateObject('obj-0', { classId: 'Prisme' }).ok && lo0.classId === 'Prisme' && lo0.values.note === 3 && lo0.values.temperature === 30.5, 'changement de classe : les valeurs sont ramenées dans la nouvelle classe (note 9 → 3, le reste est gardé)', J(lo0.values));
+check(wL.updateObject('obj-0', { classId: 'Legacy' }).ok && lo0.classId === undefined && lo0.values === undefined, 'retour à Legacy : classe et valeurs retirées');
+let ad = wL.addObject({ classId: 'Lentille', p: [0, 1, 0] });
+check(ad.ok && ad.obj.classId === 'Lentille' && ad.obj.shape === 'sphere' && ad.obj.s === 0.25 && ad.obj.values.note === 2 && ad.obj.label === 'Objet 4', 'addObject(classe) : valeurs de la classe, complétées par la demande');
+check(wL.addObject({ classId: 'Mesurable' }).reason === 'abstract-class' && wL.addObject({ classId: 'Inconnue' }).reason === 'unknown-class' && new World().addObject({ classId: 'Cube' }).reason === 'unknown-class', 'addObject : classe abstraite ou inconnue refusée (sans domaine, toute classe est inconnue)');
+ad = wL.addObject({ classId: 'Prisme', shape: 'torus', s: 1, values: { note: 3, etat: 'alerte', inconnue: 1 } });
+check(ad.ok && ad.obj.shape === 'torus' && ad.obj.s === 1 && ad.obj.values.etat === 'alerte' && !('inconnue' in ad.obj.values), 'addObject : la demande l’emporte sur la classe ; propriété inconnue écartée');
+const dup = wL.addObject(JSON.parse(J(ad.obj)));
+check(dup.ok && dup.obj.classId === 'Prisme' && J(dup.obj.values) === J(ad.obj.values), 'dupliquer (addObject d’une copie) garde classe et valeurs');
+const wLoad = new World({ domain: labo }); wLoad.loadJSON(JSON.parse(J(wL.toJSON())));
+check(same(wLoad.toJSON().objects, wL.toJSON().objects) && wLoad.toJSON().domain === 'labo', 'sauvegarde puis relecture : monde identique (classes et valeurs comprises)');
+
+section('14. Import 3D lié aux classes (clé « class= »)');
+const pn = parseNameParams('Chaise__class=Siege__found=1__temp_max=30__Etat:Actif__selectable=0');
+check(pn.name === 'Chaise' && pn.params.class === 'Siege' && pn.params.temp_max === '30', 'parseNameParams : « class=Siege » et clés avec chiffres ou « _ »', J(pn));
+const nq = normalizeParams(pn.params);
+check(nq.classId === 'Siege' && nq.exp.found === true && nq.selectable === false && nq.extra.temp_max === '30' && nq.extra.Etat === 'Actif', 'normalizeParams : classId, paramètres connus, et clés inconnues gardées dans « extra »', J(nq));
+check(normalizeParams({ class: '../x' }).classId === undefined && normalizeParams({ Classe: 'A-1' }).classId === 'A-1' && !('classId' in normalizeParams({ found: 1 })), 'identifiant de classe invalide ignoré ; « classe » accepté');
+check(!('extra' in normalizeParams({ found: 1, inconnu: { a: 1 } })) && Object.keys(normalizeParams(Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`k${i}`, i]))).extra).length === 40, '« extra » : valeurs simples seulement, 40 clés au plus');
+const cp = labo.classOf('Lentille').properties;
+const pr = (n) => cp.find((p) => p.name === n);
+check(parseValueFor(pr('note'), '12') === 10 && parseValueFor(pr('note'), 'x') === undefined && parseValueFor(pr('temperature'), '21.5') === 21.5 && parseValueFor(pr('etat'), 'actif') === 'actif' && parseValueFor(pr('etat'), 'ALERTE') === 'alerte' && parseValueFor(pr('etat'), 'inconnu') === undefined && parseValueFor(pr('valide'), 'oui') === true, 'parseValueFor : texte → valeur typée de la propriété (bornée, énuméré par valeur ou libellé)');
+check(parseValueFor({ type: 'enum', values: ['target'], valueLabels: { target: 'Cible' } }, 'cible') === 'target' && parseValueFor({ type: 'string' }, ' <b>x</b> ') === 'bx/b' && parseValueFor({ type: 'color' }, '#FFAA00') === '#ffaa00', 'libellé d’énuméré, texte nettoyé, couleur');
+
+section('15. Objets : classId et values dans sanitizeObject');
+const so = sanitizeObject({ classId: 'Cube', values: { a: 1, b: 'x<y', c: { d: 1 }, __proto__: { polluted: 1 }, 'mauvais nom': 1, n: NaN } });
+check(so.classId === 'Cube' && J(so.values) === J({ a: 1, b: 'xy' }) && ({}).polluted === undefined, 'classId et values assainis (forme seulement : le serveur vérifie le sens)', J(so));
+check(!('classId' in sanitizeObject({ classId: 'Legacy' })) && !('classId' in sanitizeObject({ classId: '../x' })) && !('values' in sanitizeObject({ values: {} })) && J(Object.keys(sanitizeObject({})).sort()) === J(Object.keys(defaultObject()).sort()), 'Legacy, identifiant invalide ou valeurs vides : aucun champ en plus (l’objet reste identique à celui d’avant)');
+check(sanitizeObject({ values: { b: 2 } }, { ...defaultObject(), classId: 'Cube', values: { a: 1 } }).values.a === 1 && classIdOf({}) === 'Legacy' && classIdOf({ classId: 'Cube' }) === 'Cube', 'mise à jour partielle : les valeurs et la classe existantes sont gardées');
 
 console.log(`\n${failures ? `${failures} échec(s) sur ${total} vérifications` : `Tout est OK (${total} vérifications)`}`);
 process.exit(failures ? 1 : 0);

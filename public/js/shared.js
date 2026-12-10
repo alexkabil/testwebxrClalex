@@ -215,7 +215,33 @@ export function sanitizeExp(input, base = defaultExp()) {
 }
 
 /* ---------------------------------------------------------------- objets */
+/** Classe implicite des objets sans `classId` (monde d'avant le métamodèle) : voir metamodel.js (legacyClass) et docs/06 § 11. */
+export const LEGACY_CLASS = 'Legacy';
+export const CLASS_ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
+export const PROP_NAME = CLASS_ID;
+/** La classe d'un objet : `classId` ABSENT = classe implicite « Legacy » (l'objet reste alors identique à celui d'avant la phase 1). */
+export const classIdOf = (o) => (typeof o?.classId === 'string' && o.classId ? o.classId : LEGACY_CLASS);
+
+/**
+ * Valeurs des propriétés de classe qui n'ont PAS de champ historique (`exp`) : { nom: valeur simple }. Assainies ici seulement
+ * quant à la FORME (noms, types simples, tailles) ; leur sens (type, intervalle, énuméré) est contrôlé par le serveur contre la classe.
+ */
+function sanitizeValues(input, base) {
+  const out = {};
+  for (const src of [base, input]) {
+    if (!isObj(src)) continue;
+    for (const [k, v] of Object.entries(src)) {
+      if (!PROP_NAME.test(k) || (Object.keys(out).length >= 40 && !Object.prototype.hasOwnProperty.call(out, k))) continue;
+      if (typeof v === 'boolean' || v === null) out[k] = v;
+      else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+      else if (typeof v === 'string') out[k] = str(v, 200);
+    }
+  }
+  return out;
+}
+
 export function defaultObject() {
+  // NB : ni `classId` ni `values` ici : absents = classe « Legacy » sans valeurs (le JSON d'un monde sans domaine ne change pas d'un octet).
   return {
     id: '', label: 'Objet', kind: 'primitive', shape: 'box', model: null,
     p: [0, 1.2, 0], r: [0, 0, 0], s: 0.3, category: 'static',
@@ -252,5 +278,10 @@ export function sanitizeObject(input, base = defaultObject()) {
     anim: sanitizeAnim(i.anim, base.anim),
   };
   if (kind !== 'model' && o.material.type === 'original') o.material.type = 'standard';   // « original » n'a de sens que pour un modèle
+  // classe et valeurs : seulement si présentes (le serveur vérifie que la classe existe et que les valeurs lui conviennent)
+  const classId = typeof i.classId === 'string' && CLASS_ID.test(i.classId) ? i.classId : base.classId;
+  if (classId && classId !== LEGACY_CLASS) o.classId = classId;
+  const values = sanitizeValues(i.values, base.values);
+  if (Object.keys(values).length) o.values = values;
   return o;
 }
