@@ -63,7 +63,7 @@ Entite            (abstraite)  found / level / tag            ← les paramètre
 - **`legacyPath`** (`exp.found`, `exp.level`, `exp.tag`) relie une propriété du modèle au champ correspondant de l'objet actuel. C'est le **pont** de la
   phase 0 : le modèle décrit des propriétés que le monde stocke encore à l'ancienne.
 - **`machines[]`**, **`organisation`** (rôles, procédures), **`agents[]`**, **`generators[]`** : décrits et **validés** (références, cycles, bornes), mais
-  **pas exécutés**. Les expressions (`guard`, `constraints`, `pre`, `post`, `goals`) sont des **textes bornés** : leur évaluateur est la phase 2.
+  **pas exécutés** — sauf les **machines `status: "active"`**, exécutées par le serveur depuis la phase 2 ([09](09-comportements-et-contraintes.md)). Les expressions (`guard`, `constraints`, `pre`, `post`, `goals`, arguments d'actions) sont **analysées à la validation** (une erreur de syntaxe est une erreur du modèle, avec sa position ; une référence inconnue est un avertissement) ; les gardes des machines actives sont évaluées par le moteur de comportements, les contraintes, conditions et buts ne le sont pas encore.
 - **Scène `.xrs.json`** : `instances[]` (`id`, `class`, `label`, `p`, `r`, `s`, `values`, `overrides`), `settings`, `assignments`, `meta.nextObj`.
   `values` = valeurs des propriétés de la classe ; `overrides` = écarts de représentation / d'interaction par rapport à la classe.
 
@@ -136,7 +136,7 @@ $env:DOMAIN = "domains/monde-initial.xrm.json"; npm start
 | **Valeurs** | `setParam` (joueur) et `a:set` (administrateur) vérifient : la propriété existe dans la classe **de l'objet**, l'acteur a un rôle de `writableBy`, la valeur convient (type, `range`, `values`). Sinon refus : `invalid` (avec la cause), `forbidden`, `unknown-property`. L'intervalle est celui de la classe **la plus proche** (une fille peut le resserrer) |
 | **Droits** (`writableBy`) | rôles du modèle : joueur → `Participant` ; joueur ayant le droit du pupitre → `Participant` **et** `Editeur` ; administrateur → `Admin` ; moniteur → `Moniteur`. **Liste vide = personne** (propriété en lecture seule, y compris pour l'administrateur : la valeur vient de la scène M0) |
 | **Acteurs** | un acteur est `{ kind: 'human' \| 'agent', id }` avec ses rôles. Un rôle `actorKind: 'human'` n'est jamais tenu par un agent : un agent à qui l'on a donné `Editeur` ne peut pas écrire une propriété réservée à `Editeur`. Le moteur d'agents lui-même est la phase 4 |
-| **Règle du propriétaire** | inchangée : un joueur ne règle que l'objet **qu'il tient** (`not-owner` sinon). Elle deviendra une garde de la machine de sélection en phase 2 |
+| **Règle du propriétaire** | inchangée : un joueur ne règle que l'objet **qu'il tient** (`not-owner` sinon). La **sélection** est une machine depuis la phase 2 (`SelectionMachine`) ; la règle du propriétaire de `setParam` reste dans `World.setParam` jusqu'à la phase 3 |
 | **Ajout d'objet** | pupitre : `addObject { classId, p }` ; administration : `a:add { classId, … }`. L'objet part des valeurs de la classe (représentation, interaction, valeurs), complétées par la demande. Classe abstraite, inconnue, ou décor (pupitre) : refus |
 | **Changer de classe** | `a:set { classId }` (inspecteur) : les valeurs sont ramenées dans la nouvelle classe (bornées, défauts pour les nouvelles propriétés, retrait des autres) ; la représentation est gardée |
 | **Lecture d'un fichier** | une valeur hors intervalle est ramenée dans la classe ; une classe inconnue devient `Legacy` (avertissement). Un `world.json` écrit avec un domaine se relit sans domaine (objets `Legacy`) |
@@ -188,4 +188,4 @@ Chaise__class=Lentille__selectable=0__temperature=31__etat=Alerte
 
 ## 12. Prochaine étape
 
-Phase 1b (faite) : un domaine peut s'écrire dans un modeleur UML et s'importer (`npm run xmi`, [08](08-profil-uml-et-import-xmi.md)) ; la sortie est vérifiable avec `npm run derive -- --verify` et chargeable par `DOMAIN=`. Phase 2 : `expr.js` (contraintes) et `behavior.js` (machines) — la sélection, aujourd'hui codée dans `World.select`, deviendra la machine `SelectionMachine` déjà décrite dans `monde-initial.xrm.json`.
+Phase 1b (faite) : un domaine peut s'écrire dans un modeleur UML et s'importer (`npm run xmi`, [08](08-profil-uml-et-import-xmi.md)) ; la sortie est vérifiable avec `npm run derive -- --verify` et chargeable par `DOMAIN=`. Phase 2 (faite) : `expr.js` (expressions) et `behavior.js` (machines) — la sélection est la machine `SelectionMachine` de `monde-initial.xrm.json`, exécutée par le serveur ([09](09-comportements-et-contraintes.md)). Prochaine : phase 3 (`activity.js` : rôles, procédures, journal par procédure).

@@ -66,7 +66,7 @@ des espaces ni des `_`** (`entityClass`, `EntityClass` et `entity_class` sont le
 | `«roleClass»` | `Class` **ou** `Interface` | `Role` (`organisation.roles[]`) | opérations → `allowedActions` |
 | `«agentClass»` | `Class` | `AgentClass` (`agents[]`) | n'est **pas** en plus une classe d'entité |
 | `«xrDomain»` | `Model` | `id`, `name`, `description` du domaine | facultatif |
-| *(contraintes OCL / VRX-OCL)* | `Constraint` (`ownedRule`) | `constraints[]` d'une classe, `goals[]` d'un agent | **texte**, non évalué (phase 2) |
+| *(contraintes OCL / VRX-OCL)* | `Constraint` (`ownedRule`) | `constraints[]` d'une classe, `goals[]` d'un agent | **texte** ; analysé par `validateDomain` depuis la phase 2 (erreur de syntaxe = domaine refusé ; les contraintes ne sont pas encore évaluées) |
 | *(diagramme d'activité à couloirs)* | `Activity` | `Procedure` | **non converti** (phase 3), signalé |
 
 ### 2.2 Valeurs étiquetées par stéréotype
@@ -147,10 +147,10 @@ setProperty target="self.etat" value="EnSortie"
 notify to="event.user" text="Tiroir ouvert"
 ```
 
-Un comportement **nommé** dont le corps n'est pas reconnu devient l'action `{ "kind": "opaque", "name": "<nom>" }` (avertissement : le script du même nom devra être enregistré côté serveur en phase 2).
+Un comportement **nommé** dont le corps n'est pas reconnu devient l'action `{ "kind": "opaque", "name": "<nom>" }` (avertissement : le script du même nom devra être enregistré côté serveur dans `server/actions.js` ; une machine `active` qui nomme une action non enregistrée arrête le chargement).
 La clé `kind` ne peut pas être répétée dans les arguments. Une ligne illisible est ignorée avec avertissement.
 
-La convention `event.name = '…'` pour les signaux est une **décision de la phase 1b** (le métamodèle n'a pas de champ « nom de signal » dans une transition) : elle sera à confirmer en phase 2, avec l'évaluateur.
+La convention `event.name = '…'` pour les signaux est une **décision de la phase 1b** (le métamodèle n'a pas de champ « nom de signal » dans une transition) ; **confirmée en phase 2** : `event.name` est un champ de l'événement `signal` que l'évaluateur connaît. Dans `setProperty target=… value=…`, un `value` texte ordinaire (`EnSortie`) est un **littéral** ; une expression s'écrit `{{…}}` ou commence par une racine suivie de `.` (voir [09](09-comportements-et-contraintes.md) § 1.7). La nouvelle action `refuse reason=… owner=…` s'écrit de la même façon.
 
 ## 4. Ce qui n'est pas converti (et comment c'est signalé)
 
@@ -168,7 +168,7 @@ La convention `event.name = '…'` pour les signaux est une **décision de la ph
 | générateurs (`generators[]`), `imports` | n'existent pas en UML | non produits |
 | garde ou contrainte de plus de 300 caractères | une expression **tronquée serait fausse** | transition / contrainte ignorée, avertissement |
 
-Les gardes, contraintes, buts et conditions restent des **textes** : aucune n'est évaluée avant la phase 2.
+Les gardes, contraintes, buts et conditions sont des **textes** ; depuis la phase 2 ils sont **analysés** par `validateDomain` (le langage est celui de [09](09-comportements-et-contraintes.md), qui accepte `->` et `<>` d'OCL) : un XMI dont une garde est invalide donne un domaine refusé, avec le chemin et la position. Les gardes des machines `active` sont évaluées par le serveur ; contraintes et buts ne le sont pas encore.
 
 ## 5. Le rapport de conversion
 

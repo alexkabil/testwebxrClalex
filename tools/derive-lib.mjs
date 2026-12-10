@@ -68,22 +68,29 @@ function modalRepresentation(reps) {
 /* ----------------------------------------------- ce que le code décide */
 const SHAPE_NAMES = { box: 'Cube', sphere: 'Sphere', icosa: 'Icosaedre', cylinder: 'Cylindre', torus: 'Tore', cone: 'Cone', octa: 'Octaedre' };
 
-/** La machine à états de la sélection : extraite à la main de World.select / deselect / removeUser (déclarative en phase 0, pas encore exécutée). */
+/**
+ * La machine à états de la sélection : extraite à la main de World.select / deselect / removeUser (phase 0), EXÉCUTÉE par le BehaviorEngine
+ * depuis la phase 2 (`status: "active"`). Le propriétaire (`holder`) est `o.sel` ; les refus (`refuse`) portent les raisons du protocole
+ * (`already-selected`, `busy`, `not-owner`, `not-selected`) ; `not-selectable` vient du profil d'interaction de la classe.
+ * Les transitions d'un même état sont essayées dans l'ordre : la première dont la garde est vraie s'exécute.
+ */
 export function selectionMachine() {
   return {
-    id: 'SelectionMachine', initial: 'Libre', status: 'declared',
-    description: 'Extraite de World.select / deselect / removeUser et de SceneObjects.refresh ; décrite, pas encore exécutée (phase 2).',
+    id: 'SelectionMachine', initial: 'Libre', status: 'active',
+    description: 'Prise de contrôle des objets (World.select / deselect / removeUser) : exécutée par le BehaviorEngine. Modes « takeover » (le dernier qui sélectionne prend l’objet) et « exclusive » (refus busy).',
     states: [
-      { name: 'Libre' },
-      { name: 'Tenu', onEnter: [{ kind: 'setPresentation', halo: 'holder.color', morph: 'holder.shape' }] },
+      { name: 'Libre', onEnter: [{ kind: 'setProperty', target: 'self.holder', value: null }, { kind: 'setPresentation', halo: null, emphasis: null }] },
+      { name: 'Tenu', onEnter: [{ kind: 'setPresentation', halo: '{{holder.color}}', emphasis: 'held' }] },
     ],
     transitions: [
       { from: 'Libre', to: 'Tenu', on: 'user.select', effect: [{ kind: 'setProperty', target: 'self.holder', value: 'event.user' }] },
+      { from: 'Tenu', to: 'Tenu', on: 'user.select', guard: 'self.holder = event.user', effect: [{ kind: 'refuse', reason: 'already-selected' }] },
       { from: 'Tenu', to: 'Tenu', on: 'user.select', guard: "world.selectionMode = 'takeover'",
-        effect: [{ kind: 'notify', to: 'self.holder', text: '{{event.user.name}} vous a pris {{self.label}}' }, { kind: 'setProperty', target: 'self.holder', value: 'event.user' }] },
-      { from: 'Tenu', to: 'Tenu', on: 'user.select', guard: "world.selectionMode = 'exclusive'",
-        effect: [{ kind: 'notify', to: 'event.user', text: 'refus : objet déjà tenu (busy)' }] },
+        effect: [{ kind: 'notify', to: 'self.holder', level: 'debug', text: '{{event.user.name}} vous a pris {{self.label}}' }, { kind: 'setProperty', target: 'self.holder', value: 'event.user' }] },
+      { from: 'Tenu', to: 'Tenu', on: 'user.select', guard: "world.selectionMode = 'exclusive'", effect: [{ kind: 'refuse', reason: 'busy', owner: 'self.holder' }] },
       { from: 'Tenu', to: 'Libre', on: 'user.deselect', guard: 'self.holder = event.user' },
+      { from: 'Tenu', to: 'Tenu', on: 'user.deselect', guard: 'self.holder != event.user', effect: [{ kind: 'refuse', reason: 'not-owner', owner: 'self.holder' }] },
+      { from: 'Libre', to: 'Libre', on: 'user.deselect', effect: [{ kind: 'refuse', reason: 'not-selected' }] },
       { from: 'Tenu', to: 'Libre', on: 'user.leave', guard: 'self.holder = event.user' },
       { from: 'Tenu', to: 'Libre', on: 'property.changed', guard: 'self.selectable = false' },
     ],

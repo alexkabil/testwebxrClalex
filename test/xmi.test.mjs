@@ -430,7 +430,7 @@ const xmi1 = domainToXmi(ni);
 const back = convertXmi(xmi1, rtOpts);
 check(back.ok && J(diffJson(expected, normalize(back.domain))) === '[]', 'monde-initial : domaine → XMI → domaine identique (hors procédures et générateurs)', J(diffJson(expected, normalize(back.domain ?? {}))).slice(0, 400));
 check(back.report.warnings.length === 0 && back.report.ignored.size === 0 && back.report.repairs.length === 0 && back.report.missingStereotypes.length === 0, 'aucun avertissement, élément ignoré ni stéréotype manquant au retour', J(back.report.warnings.slice(0, 3)));
-check(back.domain.classes.length === 9 && back.domain.machines[0].transitions.length === 6 && back.domain.organisation.roles.length === 4, 'monde-initial : 9 classes, machine de sélection (6 transitions), 4 rôles');
+check(back.domain.classes.length === 9 && back.domain.machines[0].transitions.length === 9 && back.domain.machines[0].status === 'active' && back.domain.organisation.roles.length === 4, 'monde-initial : 9 classes, machine de sélection active (9 transitions dont les refus), 4 rôles');
 check(domainToXmi(back.domain) === xmi1, 'idempotence : exporter le domaine relu redonne exactement le même XMI');
 check(parseXml(xmi1).elements > 100 && xmi1.startsWith('<?xml') && xmi1.includes(PROFILE_NS), 'le XMI exporté est du XML bien formé portant l’espace de noms du profil');
 const procsKept = convertXmi(domainToXmi(ni), { standardRoles: false });
@@ -441,7 +441,7 @@ const rich = {
   organisation: { roles: [{ id: 'Eleve', actorKind: 'human', allowedActions: ['observer', 'setProperty:note'], description: 'Un élève' }, { id: 'Prof', actorKind: 'any', allowedActions: [] }, { id: 'Robot', actorKind: 'agent', allowedActions: ['move'] }], procedures: [] },
   machines: [
     { id: 'Cycle', initial: 'A', status: 'active', description: 'Machine d’essai & test', states: [{ name: 'A', onEnter: [{ kind: 'notify', text: 'bonjour "monde" & co', to: 'self' }, { kind: 'setProperty', target: 'self.n', value: 3 }], onExit: [{ kind: 'setPresentation', halo: null, flag: true }] }, { name: 'B' }, { name: 'C' }],
-      transitions: [{ from: 'A', to: 'B', on: 'user.select', guard: 'self.n < 3 and self.m > 1 or event.x = \'a&b\'', effect: [{ kind: 'sendSignal', name: 'go' }] }, { from: 'B', to: 'C', on: 'time' }, { from: 'C', to: 'A', on: 'signal', guard: 'event.name = \'go\'', effect: [{ kind: 'opaque', name: 'Calibrer' }] }, { from: 'A', to: 'A', on: 'property.changed' }] },
+      transitions: [{ from: 'A', to: 'B', on: 'user.select', guard: 'self.n < 3 and self.x > 1 or event.name = \'a&b\'', effect: [{ kind: 'sendSignal', name: 'go' }] }, { from: 'B', to: 'C', on: 'time' }, { from: 'C', to: 'A', on: 'signal', guard: 'event.name = \'go\'', effect: [{ kind: 'opaque', name: 'Calibrer' }] }, { from: 'A', to: 'A', on: 'property.changed' }] },
     { id: 'Autre', initial: 'Seul', states: [{ name: 'Seul' }], transitions: [] },
   ],
   classes: [
@@ -454,7 +454,7 @@ const rich = {
       { name: 'couleur', type: 'color', default: '#12ab34', writableBy: ['Prof'] },
       { name: 'cible', type: 'ref', writableBy: ['Prof'] },
       { name: 'axe', type: 'string', topological: { axis: 'FrontAxis' }, writableBy: [] }],
-      constraints: ['self.n >= 0 and self.n <= 10', 'self.x < 2.5 & self.x > -1.5'], machine: 'Cycle' },
+      constraints: ['self.n >= 0 and self.n <= 10', "self.x < 2.5 and self.texte != 'a & b'"], machine: 'Cycle' },
     { id: 'Fille', name: 'Fille', extends: 'Base', interaction: { selectable: false, hoverable: true },
       representation: { kind: 'primitive', shape: 'icosa', s: 0.7, category: 'animated', material: { type: 'standard', color: '#ff0000', opacity: 0.5 }, anim: { spin: { on: true, speed: 12 }, phase: 1.5 } },
       relations: [{ kind: 'composition', target: 'Petite', cardinality: '1..*', role: 'parties' }, { kind: 'physicallyLinked', target: 'Base', cardinality: '0..1', role: 'posee' }, { kind: 'relatedTo', target: 'Fille', cardinality: '2', role: 'voisines' }, { kind: 'relatedTo', target: 'Petite', cardinality: '0..*' }] },

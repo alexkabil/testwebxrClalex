@@ -12,11 +12,14 @@
 //
 // Sécurité : un document n'est jamais « cru tel quel » : on lit seulement les clés connues et on construit de NOUVEAUX objets
 // (aucune copie d'objet reçu, donc pas de pollution de prototype) ; tailles, profondeurs et longueurs sont bornées.
-// Les expressions (gardes, contraintes, pré/post-conditions) ne sont que des TEXTES bornés en phase 0 : l'évaluateur arrive en phase 2.
+// Les expressions (gardes, contraintes, pré/post-conditions, buts, arguments d'actions) sont des textes bornés ANALYSÉS dès la validation
+// (phase 2, public/js/expr.js) : une erreur de syntaxe est une erreur de domaine (chemin JSON + position dans l'expression) ; une référence
+// à une propriété que la classe n'a pas est un avertissement. Elles sont ÉVALUÉES par server/behavior.js (jamais par ce module).
 import {
   SHAPES, CATEGORIES, MODEL_ID, LIMITS, defaultMaterial, defaultAnim, defaultExp, defaultSettings,
   sanitizeMaterial, sanitizeAnim, sanitizeSettings, sanitizeObject, EXP_TAGS, EXP_LEVEL_MAX, LEGACY_CLASS,
 } from './shared.js';
+import { parseExpr, compileArg } from './expr.js';
 
 export const FORMAT_DOMAIN = 'xr-vem-domain';
 export const FORMAT_SCENE = 'xr-vem-scene';
@@ -25,7 +28,32 @@ export const VERSION = 1;
 export const PROPERTY_TYPES = ['bool', 'int', 'float', 'string', 'enum', 'color', 'ref'];
 export const RELATION_KINDS = ['composition', 'physicallyLinked', 'relatedTo'];
 export const EVENT_KINDS = ['user.select', 'user.deselect', 'user.hover', 'user.point', 'user.param', 'user.enter', 'user.leave', 'signal', 'time', 'property.changed', 'state.entered'];
-export const ACTION_KINDS = ['setProperty', 'sendSignal', 'startMachine', 'playClip', 'setPresentation', 'spawn', 'despawn', 'move', 'notify', 'grant', 'revoke', 'startStep', 'completeStep', 'opaque'];
+export const ACTION_KINDS = ['setProperty', 'sendSignal', 'startMachine', 'playClip', 'setPresentation', 'spawn', 'despawn', 'move', 'notify', 'grant', 'revoke', 'startStep', 'completeStep', 'opaque', 'refuse'];
+/**
+ * Actions que le BehaviorEngine (phase 2) sait EXÉCUTER. Les autres sont décrites par le M2 (la liste ci-dessus) mais refusées au chargement
+ * d'une machine `status: "active"` : une machine active ne contient que des actions qui s'exécutent. `refuse` est ajoutée par la phase 2
+ * (rejet motivé d'un événement : `{ kind: 'refuse', reason: 'busy', owner: 'self.holder' }`).
+ */
+export const IMPLEMENTED_ACTIONS = ['setProperty', 'notify', 'setPresentation', 'sendSignal', 'startMachine', 'opaque', 'refuse'];
+/** Rôle de chaque argument d'action pour l'évaluateur (voir compileArg dans expr.js) : ref = expression, text = texte à {{expressions}}, value = littéral ou expression, literal = tel quel. */
+export const ARG_MODES = {
+  setProperty: { target: 'ref', value: 'value' },
+  notify: { to: 'ref', text: 'text', level: 'literal' },
+  setPresentation: { '*': 'value' },
+  sendSignal: { to: 'ref', name: 'literal', payload: 'value' },
+  startMachine: { machine: 'literal', target: 'ref' },
+  refuse: { reason: 'literal', owner: 'ref' },
+  opaque: { name: 'literal', '*': 'value' },
+};
+export const argMode = (kind, key) => ARG_MODES[kind]?.[key] ?? ARG_MODES[kind]?.['*'] ?? 'value';
+/** Évènements qui attendent une RÉPONSE du serveur (un refus est une réponse) : si aucune transition ne s'applique, l'événement est refusé. */
+export const REQUEST_EVENTS = ['user.select', 'user.deselect'];
+
+/** Champs que toute entité expose aux expressions (en plus des propriétés de sa classe), et ceux des acteurs, des événements, du monde. */
+export const ENTITY_FIELDS = ['id', 'label', 'classId', 'selectable', 'blocksRay', 'morph', 'p', 's', 'state', 'states', 'machine', 'holder', 'shape', 'category'];
+export const ACTOR_FIELDS = ['kind', 'id', 'name', 'color', 'roles', 'device'];
+export const EVENT_FIELDS = ['kind', 'user', 'actor', 'entity', 'name', 'sender', 'key', 'value', 'old', 'property', 'payload', 'elapsed', 'state', 'from', 'machine'];
+export const WORLD_FIELDS = ['selectionMode', 'floorRadius', 'colorMix', 'time', 'objects', 'users'];
 export const ACTOR_KINDS = ['human', 'agent'];
 export const GENERATOR_KINDS = ['ring', 'grid', 'scatter'];
 export const REPRESENTATION_KINDS = ['primitive', 'model'];
@@ -92,9 +120,31 @@ export function merge(a, b) {
 }
 
 class Report {
-  constructor() { this.errors = []; this.warnings = []; }
-  err(path, msg) { if (this.errors.length < 60) this.errors.push({ path, msg }); }
-  warn(path, msg) { if (this.warnings.length < 60) this.warnings.push({ path, msg }); }
+  constructor() { this.errors = []; this.warnings = []; this.exprs = []; }
+  /** `extra` : { pos } = position (0 = premier caractère) dans l'expression en cause. */
+  err(path, msg, extra) { if (this.errors.length < 60) this.errors.push({ path, msg, ...extra }); }
+  warn(path, msg, extra) { if (this.warnings.length < 60) this.warnings.push({ path, msg, ...extra }); }
+}
+
+/**
+ * Analyse une expression (déjà lue comme texte valide) : erreur de syntaxe → erreur de domaine avec la position ; sinon on garde ses
+ * références pour le contrôle sémantique (checkRefs). `meta` dit où l'expression vit : { scope: 'machine'|'class'|'step'|'agent', … }.
+ */
+function checkExpr(src, path, r, meta) {
+  const p = parseExpr(src);
+  if (!p.ok) { r.err(path, `expression invalide : ${p.error.msg} (position ${p.error.pos + 1})`, { pos: p.error.pos }); return false; }
+  r.exprs.push({ path, refs: p.refs, meta });
+  return true;
+}
+
+/** Argument d'action : analysé selon son rôle (ARG_MODES). Une erreur de syntaxe est une erreur de domaine (chemin + position). */
+function checkArg(kind, key, v, path, r, meta) {
+  const mode = argMode(kind, key);
+  if (mode === 'literal') return;
+  if (mode === 'ref' && typeof v !== 'string') { r.err(path, 'une expression (texte) est attendue, par ex. « self.holder » ou « event.user »'); return; }
+  const c = compileArg(v, mode);
+  if (!c.ok) { r.err(path, `expression invalide : ${c.error.msg} (position ${c.error.pos + 1})`, { pos: c.error.pos }); return; }
+  if (c.refs?.length) r.exprs.push({ path, refs: c.refs, meta });
 }
 
 function warnUnknown(o, allowed, path, r) {
@@ -133,8 +183,13 @@ function readIdList(v, max, path, r) {
   return readList(v, max, path, r, (x, p) => readId(x, p, r)).filter(Boolean);
 }
 
-function readExprList(v, path, r) {
-  return readList(v, M_LIMITS.constraints, path, r, (x, p) => readText(x, p, r, { max: M_LIMITS.expr, required: true, expr: true })).filter(Boolean);
+function readExprList(v, path, r, meta) {
+  return readList(v, M_LIMITS.constraints, path, r, (x, p) => {
+    const before = r.errors.length;
+    const t = readText(x, p, r, { max: M_LIMITS.expr, required: true, expr: true });
+    if (t && r.errors.length === before) checkExpr(t, p, r, meta);
+    return t;
+  }).filter(Boolean);
 }
 
 function noDuplicates(items, key, path, r) {
@@ -349,7 +404,7 @@ function readRepresentation(x, path, r) {
 }
 
 /* ------------------------------------------------------- actions et machines */
-function readAction(x, path, r) {
+function readAction(x, path, r, meta) {
   if (!isObj(x)) { r.err(path, 'doit être un objet'); return null; }
   if (!ACTION_KINDS.includes(x.kind)) { r.err(`${path}.kind`, `action inconnue (attendu : ${ACTION_KINDS.join(', ')})`); return null; }
   const a = { kind: x.kind };
@@ -357,9 +412,10 @@ function readAction(x, path, r) {
     if (k === 'kind') continue;
     if (!/^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(k)) { r.err(`${path}.${k}`, 'nom d\'argument invalide'); continue; }
     const v = x[k];
-    if (['string', 'number', 'boolean'].includes(typeof v) || v === null) a[k] = boundedJson(v, `${path}.${k}`, r);
+    if (['string', 'number', 'boolean'].includes(typeof v) || v === null) { a[k] = boundedJson(v, `${path}.${k}`, r); if (meta) checkArg(a.kind, k, v, `${path}.${k}`, r, meta); }
     else r.err(`${path}.${k}`, 'argument simple attendu (texte, nombre, booléen)');
   }
+  if (a.kind === 'refuse' && typeof a.reason !== 'string') r.err(`${path}.reason`, 'refuse : « reason » (texte, par ex. « busy ») obligatoire');
   return a;
 }
 
@@ -370,11 +426,12 @@ function readMachine(x, path, r) {
   m.status = x.status === undefined ? 'declared' : x.status;
   if (!['declared', 'active'].includes(m.status)) { r.err(`${path}.status`, 'attendu : declared ou active'); m.status = 'declared'; }
   if (x.description !== undefined) m.description = readText(x.description, `${path}.description`, r);
+  const meta = { scope: 'machine', machine: m.id };
   m.states = readList(x.states, M_LIMITS.states, `${path}.states`, r, (s, p) => {
     if (!isObj(s)) { r.err(p, 'doit être un objet'); return null; }
     const st = { name: readId(s.name, `${p}.name`, r) };
-    st.onEnter = readList(s.onEnter, M_LIMITS.actions, `${p}.onEnter`, r, (a, pa) => readAction(a, pa, r)).filter(Boolean);
-    st.onExit = readList(s.onExit, M_LIMITS.actions, `${p}.onExit`, r, (a, pa) => readAction(a, pa, r)).filter(Boolean);
+    st.onEnter = readList(s.onEnter, M_LIMITS.actions, `${p}.onEnter`, r, (a, pa) => readAction(a, pa, r, meta)).filter(Boolean);
+    st.onExit = readList(s.onExit, M_LIMITS.actions, `${p}.onExit`, r, (a, pa) => readAction(a, pa, r, meta)).filter(Boolean);
     return st;
   }).filter(Boolean);
   noDuplicates(m.states, 'name', `${path}.states`, r);
@@ -385,11 +442,34 @@ function readMachine(x, path, r) {
     const tr = { from: readId(t.from, `${p}.from`, r), to: readId(t.to, `${p}.to`, r), on: null };
     for (const k of ['from', 'to']) if (tr[k] && !names.has(tr[k])) r.err(`${p}.${k}`, `état inconnu : « ${tr[k]} »`);
     if (!EVENT_KINDS.includes(t.on)) r.err(`${p}.on`, `événement inconnu (attendu : ${EVENT_KINDS.join(', ')})`); else tr.on = t.on;
-    if (t.guard !== undefined) tr.guard = readText(t.guard, `${p}.guard`, r, { max: M_LIMITS.expr, expr: true });
-    tr.effect = readList(t.effect, M_LIMITS.actions, `${p}.effect`, r, (a, pa) => readAction(a, pa, r)).filter(Boolean);
+    if (t.guard !== undefined) {
+      const before = r.errors.length;
+      tr.guard = readText(t.guard, `${p}.guard`, r, { max: M_LIMITS.expr, expr: true });
+      if (tr.guard && r.errors.length === before) checkExpr(tr.guard, `${p}.guard`, r, meta);
+    }
+    tr.effect = readList(t.effect, M_LIMITS.actions, `${p}.effect`, r, (a, pa) => readAction(a, pa, r, meta)).filter(Boolean);
     return tr;
   }).filter(Boolean);
+  if (m.status === 'active') checkActiveMachine(m, path, r);
   return m;
+}
+
+/**
+ * Une machine ACTIVE est exécutée : elle ne contient que des actions exécutables (IMPLEMENTED_ACTIONS). `refuse` rejette un événement :
+ * elle est la seule action d'une transition qui reste dans son état (`to` = `from`), et n'a pas de sens dans onEnter / onExit.
+ */
+function checkActiveMachine(m, path, r) {
+  const bad = (a, p) => {
+    if (!IMPLEMENTED_ACTIONS.includes(a.kind)) r.err(p, `action « ${a.kind} » pas encore exécutable : la machine « ${m.id} » est active (status: "active") ; actions exécutables : ${IMPLEMENTED_ACTIONS.join(', ')}. Mettez status: "declared" pour la seule décrire`);
+  };
+  m.states.forEach((s, i) => {
+    s.onEnter.forEach((a, j) => { bad(a, `${path}.states[${i}].onEnter[${j}].kind`); if (a.kind === 'refuse') r.err(`${path}.states[${i}].onEnter[${j}].kind`, '« refuse » n’a de sens que dans l’effet d’une transition'); });
+    s.onExit.forEach((a, j) => { bad(a, `${path}.states[${i}].onExit[${j}].kind`); if (a.kind === 'refuse') r.err(`${path}.states[${i}].onExit[${j}].kind`, '« refuse » n’a de sens que dans l’effet d’une transition'); });
+  });
+  m.transitions.forEach((t, i) => {
+    t.effect.forEach((a, j) => bad(a, `${path}.transitions[${i}].effect[${j}].kind`));
+    if (t.effect.some((a) => a.kind === 'refuse') && (t.effect.length !== 1 || t.from !== t.to)) r.err(`${path}.transitions[${i}].effect`, '« refuse » doit être la seule action de la transition, qui reste dans son état (from = to)');
+  });
 }
 
 /* ------------------------------------------------------------- organisation */
@@ -410,15 +490,16 @@ function readOrganisation(x, path, r) {
   const roleIds = new Set(org.roles.map((ro) => ro.id));
   org.procedures = readList(x.procedures, M_LIMITS.procedures, `${path}.procedures`, r, (pr, p) => {
     if (!isObj(pr)) { r.err(p, 'doit être un objet'); return null; }
-    const proc = { id: readId(pr.id, `${p}.id`, r), preconditions: readExprList(pr.preconditions, `${p}.preconditions`, r), postconditions: readExprList(pr.postconditions, `${p}.postconditions`, r) };
+    const proc = { id: readId(pr.id, `${p}.id`, r), preconditions: readExprList(pr.preconditions, `${p}.preconditions`, r, { scope: 'procedure' }), postconditions: readExprList(pr.postconditions, `${p}.postconditions`, r, { scope: 'procedure' }) };
     if (pr.description !== undefined) proc.description = readText(pr.description, `${p}.description`, r);
     proc.steps = readList(pr.steps, M_LIMITS.steps, `${p}.steps`, r, (st, ps) => {
       if (!isObj(st)) { r.err(ps, 'doit être un objet'); return null; }
       const step = { id: readId(st.id, `${ps}.id`, r), role: readId(st.role, `${ps}.role`, r), action: readText(st.action, `${ps}.action`, r, { max: 60, required: true }) };
       if (step.role && !roleIds.has(step.role)) r.err(`${ps}.role`, `rôle inconnu : « ${step.role} »`);
       if (st.on !== undefined) step.on = readId(st.on, `${ps}.on`, r);
-      step.pre = readExprList(st.pre, `${ps}.pre`, r);
-      step.post = readExprList(st.post, `${ps}.post`, r);
+      const smeta = { scope: 'step', on: step.on };
+      step.pre = readExprList(st.pre, `${ps}.pre`, r, smeta);
+      step.post = readExprList(st.post, `${ps}.post`, r, smeta);
       step.next = readIdList(st.next, M_LIMITS.listed, `${ps}.next`, r);
       return step;
     }).filter(Boolean);
@@ -479,7 +560,7 @@ export function validateDomain(input) {
       k.machine = readId(c.machine, `${p}.machine`, r);
       if (k.machine && !machineIds.has(k.machine)) r.err(`${p}.machine`, `machine inconnue : « ${k.machine} »`);
     }
-    k.constraints = readExprList(c.constraints, `${p}.constraints`, r);
+    k.constraints = readExprList(c.constraints, `${p}.constraints`, r, { scope: 'class', classId: k.id });
     return k;
   }).filter(Boolean);
   noDuplicates(d.classes, 'id', 'classes', r);
@@ -513,7 +594,7 @@ export function validateDomain(input) {
         }
       }
     }
-    ag.goals = readExprList(a.goals, `${p}.goals`, r);
+    ag.goals = readExprList(a.goals, `${p}.goals`, r, { scope: 'agent', extends: ag.extends });
     if (a.behavior !== undefined && a.behavior !== null) { ag.behavior = readId(a.behavior, `${p}.behavior`, r); if (ag.behavior && !machineIds.has(ag.behavior)) r.err(`${p}.behavior`, `machine inconnue : « ${ag.behavior} »`); }
     ag.languages = readList(a.languages, 4, `${p}.languages`, r, (l, pl) => (l === 'fipa-acl' ? l : (r.err(pl, 'seul « fipa-acl » est prévu'), null))).filter(Boolean);
     return ag;
@@ -533,8 +614,76 @@ export function validateDomain(input) {
   }).filter(Boolean);
   noDuplicates(d.generators, 'id', 'generators', r);
 
+  checkReferences(d, r);
+
   const ok = r.errors.length === 0;
   return { ok, errors: r.errors, warnings: r.warnings, domain: ok ? d : null };
+}
+
+/* ------------------------------------------------ contrôle sémantique des expressions */
+/**
+ * Les expressions sont déjà analysées (syntaxe). Ici on vérifie ce qu'elles RÉFÉRENCENT, selon l'endroit où elles vivent :
+ *   - `self.x` : x est un champ d'entité, ou une propriété d'au moins une des classes concernées (celles qui portent la machine, la classe
+ *     de la contrainte, la classe `on` de l'étape) ; sinon AVERTISSEMENT (la coquille est probable, mais on ne bloque pas) ;
+ *   - `actor.x`, `holder.x`, `event.user.x`… : x est un champ d'acteur ; `event.x` : un champ d'événement ; `world.x` : un champ du monde.
+ * On ne vérifie rien quand les classes concernées sont inconnues (aucune classe ne porte la machine, étape sans `on`…).
+ */
+function checkReferences(d, r) {
+  const byId = new Map(d.classes.map((k) => [k.id, k]));
+  const resolved = new Map();
+  const propsOf = (id) => {
+    if (!byId.has(id)) return null;
+    if (!resolved.has(id)) resolved.set(id, new Set(resolveClass(d, id)?.properties.map((p) => p.name) ?? []));
+    return resolved.get(id);
+  };
+  const usersOf = (machine) => d.classes.filter((k) => resolveClass(d, k.id)?.machine === machine).map((k) => k.id);
+  const RESERVED = new Set(ENTITY_FIELDS);
+  d.classes.forEach((k, i) => k.properties.forEach((p, j) => { if (RESERVED.has(p.name)) r.warn(`classes[${i}].properties[${j}].name`, `« ${p.name} » masque le champ prédéfini des entités du même nom dans les expressions`); }));
+
+  // startMachine : la machine démarrée doit exister et être active
+  const machineById = new Map(d.machines.map((m) => [m.id, m]));
+  d.machines.forEach((m, i) => {
+    const each = (a, p) => {
+      if (a.kind !== 'startMachine') return;
+      const target = machineById.get(a.machine);
+      if (typeof a.machine !== 'string' || !target) r.err(`${p}.machine`, `startMachine : machine inconnue « ${a.machine ?? ''} »`);
+      else if (m.status === 'active' && target.status !== 'active') r.err(`${p}.machine`, `startMachine : la machine « ${a.machine} » n’est pas active (status: "active" requis, car « ${m.id} » est exécutée)`);
+    };
+    m.states.forEach((s, j) => { s.onEnter.forEach((a, k) => each(a, `machines[${i}].states[${j}].onEnter[${k}]`)); s.onExit.forEach((a, k) => each(a, `machines[${i}].states[${j}].onExit[${k}]`)); });
+    m.transitions.forEach((t, j) => t.effect.forEach((a, k) => each(a, `machines[${i}].transitions[${j}].effect[${k}]`)));
+  });
+
+  const warned = new Set();
+  const warn = (path, msg, pos) => { const key = `${path}|${msg}`; if (!warned.has(key)) { warned.add(key); r.warn(path, msg, { pos }); } };
+  for (const { path, refs, meta } of r.exprs) {
+    let classes = null;
+    if (meta.scope === 'machine') { const u = usersOf(meta.machine); classes = u.length ? u : null; }
+    else if (meta.scope === 'class') classes = [meta.classId];
+    else if (meta.scope === 'step') classes = meta.on ? [meta.on] : null;
+    else if (meta.scope === 'agent') classes = meta.extends ? [meta.extends] : null;
+    for (const { root, path: names, pos } of refs) {
+      const first = names[0];
+      if (first === undefined) continue;
+      const at = pos + 1;
+      const msgOf = (what, allowed) => `« ${root}.${names.join('.')} » : ${what} (position ${at}) ; connu : ${allowed.slice(0, 14).join(', ')}${allowed.length > 14 ? '…' : ''}`;
+      if (root === 'self') {
+        if (ENTITY_FIELDS.includes(first)) {
+          if (first === 'holder' && names[1] !== undefined && !ACTOR_FIELDS.includes(names[1])) warn(path, msgOf('champ inconnu pour un acteur', ACTOR_FIELDS), pos);
+          continue;
+        }
+        if (!classes) continue;
+        const known = classes.map(propsOf).filter(Boolean);
+        if (known.length && !known.some((set) => set.has(first))) warn(path, msgOf(`propriété inconnue pour ${classes.length > 1 ? 'les classes' : 'la classe'} ${classes.join(', ')}`, [...new Set(known.flatMap((x) => [...x]))].concat(ENTITY_FIELDS)), pos);
+      } else if (root === 'actor' || root === 'holder') {
+        if (!ACTOR_FIELDS.includes(first)) warn(path, msgOf('champ inconnu pour un acteur', ACTOR_FIELDS), pos);
+      } else if (root === 'event') {
+        if (!EVENT_FIELDS.includes(first)) warn(path, msgOf('champ inconnu pour un événement', EVENT_FIELDS), pos);
+        else if ((first === 'user' || first === 'actor' || first === 'sender') && names[1] !== undefined && !ACTOR_FIELDS.includes(names[1]) && !ENTITY_FIELDS.includes(names[1])) warn(path, msgOf('champ inconnu pour un acteur', ACTOR_FIELDS), pos);
+      } else if (root === 'world') {
+        if (!WORLD_FIELDS.includes(first)) warn(path, msgOf('champ inconnu pour le monde', WORLD_FIELDS), pos);
+      }
+    }
+  }
 }
 
 /* ------------------------------------------------------- héritage, instances */

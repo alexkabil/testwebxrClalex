@@ -98,6 +98,9 @@ export class World {
     this.settings = defaultSettings();
     this.editors = new Set();   // empreintes des jetons des joueurs autorisés à utiliser le pupitre 3D (droit donné par l'administrateur)
     this.notes = [];            // remarques de chargement (classe inconnue ramenée à Legacy…) : affichées par index.js
+    /** Crochets du moteur de comportements (phase 2). `objectChanged(o, before)` : l'objet vient d'être modifié ; retourne l'acteur qui l'a perdu
+     *  (null : personne), ou `undefined` si l'objet n'est pas piloté par une machine (le monde applique alors sa règle d'avant). */
+    this.hooks = { objectChanged: null };
     this.resetObjects();
     if (domain.scene) this.settings = sanitizeSettings(domain.scene.settings, defaultSettings());   // réglages initiaux : ceux de la scène M0
   }
@@ -229,13 +232,16 @@ export class World {
     if (!check.ok) return check;
     const clean = sanitizeObject(rest, o);
     if (clean.kind === 'model' && !clean.model) return { ok: false, reason: 'invalid-model' };
+    const before = { selectable: o.selectable };
     Object.assign(o, clean, { id: o.id });
     if (changeClass) { if (newClass === LEGACY_CLASS) delete o.classId; else o.classId = newClass; }
     this.reconcile(o);
-    // un objet qui devient non sélectionnable est libéré (le joueur qui le tenait le perd)
-    const released = !o.selectable && o.sel ? o.sel : null;
-    if (released) o.sel = null;
-    return { ok: true, obj: this.publicObject(o), released };
+    // un objet qui devient non sélectionnable est libéré (le joueur qui le tenait le perd) : par la machine de l'objet si elle en a une
+    // (événement property.changed), sinon par la règle d'avant
+    let released;
+    if (this.hooks.objectChanged) released = this.hooks.objectChanged(o, before);
+    if (released === undefined) { released = !o.selectable && o.sel ? o.sel : null; if (released) o.sel = null; }
+    return { ok: true, obj: this.publicObject(o), released: released ?? null };
   }
 
   removeObject(id) {

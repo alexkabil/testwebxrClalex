@@ -1,6 +1,6 @@
 # 06 — Un métamodèle d'environnement virtuel instanciable et adaptable (démarche MASCARET)
 
-> **Statut : les phases 0, 1 et 1b sont réalisées** (voir § 10, § 11 et § 12, [07 — guide de modélisation](07-guide-modelisation-de-domaine.md) et [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md)) ; les phases 2 à 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
+> **Statut : les phases 0, 1, 1b et 2 sont réalisées** (voir § 10 à § 13, [07 — guide de modélisation](07-guide-modelisation-de-domaine.md), [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md) et [09 — comportements et contraintes](09-comportements-et-contraintes.md)) ; les phases 3 à 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
 > l'application actuelle, et la liste des interfaces et fichiers à modifier. Il est rangé dans la sauvegarde `xr-multi-backup-2026-12-09`
 > comme demandé.
 >
@@ -165,7 +165,8 @@ classDiagram
 
 **Actions élémentaires** (`Action.kind`) — ce que le serveur sait déjà faire, rendu déclaratif :
 `setProperty`, `sendSignal`, `startMachine`, `playClip`, `setPresentation` (couleur, forme, halo), `spawn`, `despawn`, `move`, `notify` (toast / journal),
-`grant` / `revoke` (rôle), `startStep` / `completeStep`, `opaque` (nom d'un script serveur **enregistré à l'avance**, jamais de code reçu du réseau).
+`grant` / `revoke` (rôle), `startStep` / `completeStep`, `opaque` (nom d'un script serveur **enregistré à l'avance**, jamais de code reçu du réseau) et — ajoutée en phase 2 — `refuse` (rejet motivé d'un événement).
+**Exécutables depuis la phase 2** : `setProperty`, `notify`, `setPresentation`, `sendSignal`, `startMachine`, `opaque`, `refuse` ; les autres sont décrites par le M2 mais refusées dans une machine active (§ 13).
 
 **Contraintes** (`Expression`) — voir § 3.4.
 
@@ -205,6 +206,7 @@ jamais `eval` ni `Function`.
 - Fonctions **blanches** : `size`, `exists`, `forAll`, `distance`, `near`, `inside`, `between`, `above`, `leftOf`, `isState`, `role`, `count`.
 - Limites : longueur, profondeur, nombre d'évaluations par événement — comme les limites de boucles du GLSL.
 - Le même module sert **serveur et clients** (comme `shared.js`) : l'admin voit l'erreur de syntaxe en direct.
+- *Réalisé en phase 2 (§ 13)* : le langage final diffère de cette esquisse — pas de `forAll` ni de `between` / `leftOf` (aucun consommateur ; pas de lambda), mais `abs`, `min`, `max`, `implies`, `->` et `[ ]` ; `role(actor)` renvoie le premier rôle, `role(actor, 'R')` teste un rôle. Liste exacte : [09](09-comportements-et-contraintes.md) § 1.3.
 
 ### 3.5 M1 puis M0 : un exemple complet
 
@@ -383,18 +385,18 @@ sequenceDiagram
 | Fichier | Rôle |
 |---|---|
 | `public/js/metamodel.js` | **M2** : constantes, `defaultClass()`, `sanitizeClass()`, `sanitizeDomain()`, `sanitizeScene()` — *partagé serveur / navigateur*, dans l'esprit de `shared.js` |
-| `public/js/expr.js` | langage de contraintes : analyseur, AST, évaluateur à budget, bibliothèque de prédicats spatiaux (§ 3.4) |
+| `public/js/expr.js` ✅ | langage de contraintes : analyseur, AST, évaluateur à budget, bibliothèque de prédicats spatiaux (§ 3.4) — phase 2, § 13 |
 | `server/domain.js` | chargement et indexation des M1 : héritage résolu, références vérifiées, instanciation de classes → objets |
-| `server/behavior.js` | **BehaviorEngine** : machines à états par entité, file d'événements, exécuteur d'actions |
+| `server/behavior.js` ✅ | **BehaviorEngine** : machines à états par entité, file d'événements, exécuteur d'actions — phase 2, § 13 |
 | `server/activity.js` | **ActivityEngine** : procédures, étapes, rôles, pré/post-conditions, journal d'exécution |
 | `server/agents.js` | **AgentRuntime** : agents côté serveur (§ 6.5) |
 | `server/generators.js` | générateurs d'environnement (`ring`, `grid`, `scatter`, `fromTemplate`) |
-| `server/actions.js` | registre des **comportements opaques** (liste blanche de fonctions nommées) |
+| `server/actions.js` ✅ | registre des **comportements opaques** (liste blanche de fonctions nommées) — phase 2 |
 | `data/domains/*.xrm.json`, `data/scenes/*.xrs.json` | M1 et M0 (non versionnés par défaut, comme `data/`) |
 | `tools/derive-domain.mjs` | rétro-modélisation (§ 4, étapes 3–4) |
 | `tools/xmi-to-xrm.mjs` + `xmi-lib.mjs` + `xml-safe.mjs` ✅ | import d'un XMI UML → `.xrm.json` (phase 1b, § 12) |
 | `public/js/modeleditor.js` + panneau dans `admin.html` | éditeur de M1 dans l'interface d'administration |
-| `test/metamodel.test.mjs`, `behavior.test.mjs`, `activity.test.mjs`, `expr.test.mjs`, `agents.test.mjs` | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
+| `test/metamodel.test.mjs` ✅, `expr.test.mjs` ✅, `behavior.test.mjs` ✅, `equivalence.test.mjs` ✅, `activity.test.mjs`, `agents.test.mjs` | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
 | `docs/07-…` | guide de modélisation de domaine |
 
 ### 6.2 Fichiers existants à modifier
@@ -515,7 +517,7 @@ Si vous me fournissez l'article de 2004, je mettrai à jour les paquetages `acti
 | **0** ✅ | `metamodel.js`, `tools/derive-domain.mjs`, M1 brouillon du monde actuel, boucle de vérification | le monde actuel **décrit** par un modèle ; zéro changement de comportement | M |
 | **1** ✅ | classes + héritage, instanciation, `classId` dans les objets, inspecteur / tooltip générés depuis les propriétés ; **`AgentClass` et `ActorRef` (humain \| agent) dans le M2 et dans les interfaces dès maintenant** | « une classe = une interface » ; import 3D lié aux classes ; le modèle ne suppose jamais « acteur = humain » | M |
 | **1b** ✅ | **profil UML (stéréotypes) + `tools/xmi-to-xrm.mjs`** : import d'un XMI Papyrus / Modelio / MASCARET → `.xrm.json`, avec rapport de ce qui n'a pas pu être converti | un M1 écrit dans un modeleur UML devient un domaine chargeable | M |
-| **2** | `expr.js` (contraintes) + `behavior.js` (machines) ; migration de la sélection | comportements éditables sans code ; la prise de contrôle devient un modèle | L |
+| **2** ✅ | `expr.js` (contraintes) + `behavior.js` (machines) ; migration de la sélection | comportements éditables sans code ; la prise de contrôle devient un modèle | L |
 | **3** | `activity.js` : rôles, procédures, pré/post, HUD « tâche en cours », **journal et analyse par procédure** (priorité : expérimentation) | protocoles expérimentaux déclaratifs et mesurés (qui a trouvé quoi, en combien de temps, avec quels détours) | L |
 | **4** | `agents.js` : agents serveur, perception, communication (le socle d'interface existe depuis la phase 1) | participants virtuels guidés par le modèle, mêmes événements que les humains | L |
 | **5** | `generators.js` ; éditeur graphique de modèle dans l'admin (**reporté** : le M1 est édité par fichiers et validé par schéma) | environnements générés ; édition confortable plus tard | M |
@@ -647,3 +649,52 @@ Spécification complète (stéréotypes, étiquettes, ce qui est converti ou non
 - L'exporteur est **minimal** (pas de diagramme) et n'exporte ni procédures ni générateurs ; une cardinalité `*` seule revient en `0..*`.
 - Pas de limite de **temps** d'analyse : le coût est linéaire (mesuré : 100 000 éléments en moins de 3 s) mais pas plafonné en secondes.
 - Non vérifié : la lecture d'un fichier modifié pendant l'import ; les très gros modèles réels (le plafond est 200 classes, comme pour tout domaine).
+
+---
+
+## 13. Phase 2 : ce qui a été réalisé, et les écarts avec ce document
+
+**La prise de contrôle des objets est un modèle.** Avec `DOMAIN=domains/monde-initial.xrm.json`, la machine `SelectionMachine` (maintenant `status: "active"`) décide à la place de `World.select` / `deselect` /
+`removeUser`, et `index.js` traduit son résultat vers les **mêmes messages** (`sel` avec `prev`, `deny` avec `reason` / `owner`) : le client est inchangé. **Sans `DOMAIN`, ou avec une machine seulement `declared` : comportement
+strictement identique** (vérifié par `test/equivalence.test.mjs`). Spécification complète : **[09 — comportements et contraintes](09-comportements-et-contraintes.md)**.
+
+### Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Langage d'expressions | `public/js/expr.js` (**nouveau**, pur, sans import) | analyseur → arbre → évaluateur à budget ; racines `self actor event world holder` et 12 fonctions en liste blanche (`size exists count isState role distance near above inside abs min max`) ; accès au prototype refusés ; erreurs avec position ; modèles de texte `{{…}}` ; arguments d'actions |
+| Validation | `public/js/metamodel.js` | `validateDomain` **analyse** gardes, contraintes, pré / post, buts et arguments d'actions (erreur = chemin JSON + position) ; **avertissements** pour les références inconnues ; actions non exécutables **refusées** dans une machine active ; `IMPLEMENTED_ACTIONS`, `ARG_MODES`, `REQUEST_EVENTS` |
+| Moteur | `server/behavior.js` (**nouveau**) | `BehaviorEngine` : une instance de machine par entité, événements `user.select` / `user.deselect` / `user.leave` / `user.param` / `property.changed` / `state.entered` / `signal` / `time`, file FIFO, actions déclaratives et opaques, cascades **bornées**, dispatch **tout ou rien** |
+| Actions opaques | `server/actions.js` (**nouveau**) | registre nommé (`noop`, `increment`, `toggle`) ; une action retourne des *demandes* validées par le moteur |
+| Serveur | `server/index.js`, `server/world.js` | délégation de `select` / `deselect` / départ / `selectable = false` ; messages `estate`, `notify`, `welcome.states` ; enregistrement `state` / `prop` ; minuterie `time` seulement si une machine en a besoin ; crochet `World.hooks.objectChanged` |
+| Modèle d'exemple | `tools/derive-lib.mjs` → `domains/monde-initial.xrm.json` | `SelectionMachine` active, 9 transitions (les refus sont des transitions `refuse`) |
+| Client | `public/js/main.js` | prise en compte **facultative** de `estate` / `notify` / `welcome.states` (journal, état mémorisé) ; rien n'en dépend |
+| Tests | `expr.test.mjs` (170), `behavior.test.mjs` (101), `equivalence.test.mjs` (25) | voir `npm test` (10 suites) |
+
+### Décisions prises en cours de route (à valider)
+
+1. **`refuse` : une action de plus au M2.** Le protocole historique renvoie des raisons (`busy` + propriétaire, `not-owner`, `already-selected`, `not-selected`) ; la machine du § 3.5 n'avait que `notify`. Une transition dont l'effet est `refuse` rejette l'événement et annule tout. Contrainte validée : seule action de la transition, qui reste dans son état.
+2. **`not-selectable` et `unknown-object` ne sont pas dans la machine** : le premier vient du *profil d'interaction* de l'entité (`selectable`, § 3.1), le second de l'absence de l'entité. La machine ne parle que de propriété et d'état.
+3. **`holder` est `o.sel`.** Le propriétaire reste stocké comme avant (le client, `setParam`, le monitoring et l'enregistrement le lisent) ; `self.holder` en est une vue (un acteur, ou `null`). Un acteur est donc stocké par son **identifiant** : les identifiants d'humains et d'agents doivent être distincts.
+4. **`value` d'un `setProperty` : littéral par défaut.** `"EnSortie"`, `"#ff0000"` sont des littéraux ; une expression s'écrit `"{{…}}"` ou commence par une racine suivie de `.` (`event.user`). C'est la règle qui laisse l'import XMI (`value="EnSortie"`) valide et qui évite d'exiger des guillemets doubles dans le JSON (§ 1.7 de [09](09-comportements-et-contraintes.md)).
+5. **Équivalence = messages du protocole existant.** Les messages `estate` / `notify` / `welcome.states` et les événements d'enregistrement `state` / `prop` sont **ajoutés** (et filtrés par le test) ; tout le reste est identique, à l'ordre des clés JSON près (l'objet d'une classe est construit dans un autre ordre que celui d'avant : sans signification).
+6. **L'état initial n'exécute pas `onEnter`**, et une transition vers le même état sort et rentre (sémantique externe d'UML) — ce qui permet à `Tenu → Tenu` de recalculer le halo quand le propriétaire change.
+7. **Un événement « requête » sans transition applicable est refusé** (`not-allowed`) ; un événement « notification » (`signal`, `time`, `property.changed`…) sans transition est ignoré.
+8. **Garde en erreur = garde fausse** (avec un diagnostic), alors qu'une **action** en erreur **annule le dispatch** : une erreur de lecture ne doit pas empêcher d'autres transitions, une erreur d'écriture ne doit pas laisser un état à moitié modifié.
+9. **`not a = b` signifie `not (a = b)`** et le chaînage de comparaisons est interdit : choix de lisibilité (écart avec OCL, où `not` est plus serré).
+10. **`->` et `<>`** (OCL) sont acceptés parce que les XMI de modeleurs les produisent (fixtures de la phase 1b) ; `==`, `&&`, `||`, `!` sont refusés avec un conseil.
+11. **Les propriétés d'une classe ne peuvent pas masquer les champs prédéfinis** (`state`, `id`, `holder`…) : avertissement, et le champ prédéfini l'emporte.
+12. **Tests de la phase 1b modifiés** (deux, dans `test/xmi.test.mjs`) : le domaine « riche » utilisait une contrainte `self.x < 2.5 & self.x > -1.5` (esperluette, pas du langage) et une garde sur `self.m` / `event.x` (références inconnues) ; il décrit maintenant `self.x < 2.5 and self.texte != 'a & b'` (l'esperluette reste testée, dans un texte) et des références valides ; le nombre de transitions de `monde-initial` passe de 6 à 9.
+
+### Ce qui n'est PAS fait (et pourquoi)
+
+- **Actions 3D** (`playClip`, `spawn`, `despawn`, `move`), rôles (`grant`, `revoke`) et étapes (`startStep`, `completeStep`) : décrites par le M2, **refusées** dans une machine active (les étapes arrivent avec la phase 3 ; pour les autres, aucun besoin identifié à ce jour).
+- **Procédures, rôles exécutés, `ActivityEngine`** : phase 3. Les préconditions / postconditions de procédure sont **analysées** (syntaxe, références) mais pas évaluées.
+- **Contraintes de classe** (`constraints`) : analysées, **pas évaluées** (aucun consommateur en phase 2 : elles serviront à l'éditeur, au moteur d'activités et aux générateurs).
+- **Buts d'agents** : analysés ; le moteur d'agents est la phase 4.
+- **Règle du propriétaire de `setParam`** : toujours dans `World.setParam` (elle lit `o.sel`, donc cohérente). Elle deviendra une garde avec la phase 3.
+- **Survol et pointage** (`user.hover`, `user.point`) : pas dans le moteur.
+- **Persistance de l'état des machines** : aucune (décision n° 5 du § 9). Rechargement à chaud du modèle : toujours non.
+- **Édition de machines dans l'administration** : non (le M1 s'écrit par fichiers).
+- **Casque (VR)** : non vérifié. Navigateur de bureau : le client charge `expr.js` et se connecte à un serveur `DOMAIN=` sans erreur de console ; la prise de contrôle n'a pas été jouée à la main dans l'interface (couverte par l'équivalence de protocole).
+- **Mesure de charge** : `select` / `deselect` ≈ 0,01 ms sur 200 objets ; non mesuré avec beaucoup de machines temporelles.

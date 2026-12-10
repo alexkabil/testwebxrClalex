@@ -68,6 +68,8 @@ controls.userColor = (uid) => users.users.get(uid)?.color;
 
 const me = { id: null, name: '', color: '#888888', mode: 'desktop', palette: [], canEdit: false, roles: ['Participant'] };
 let settings = null;   // réglages de la scène (dernier état reçu du serveur)
+/** État des machines à états des objets { id: { machine, state, presentation? } } : informatif, mis à jour par « welcome » et « estate ». */
+const entityStates = new Map();
 let domain = { id: null, active: false, classes: {}, instantiable: [] };   // le modèle de domaine (classes, propriétés, droits) : reçu dans « welcome »
 const classOf = (def) => domain.classes[classIdOf(def)] ?? domain.classes[LEGACY_CLASS] ?? { properties: [] };
 
@@ -252,6 +254,8 @@ net
   .on('welcome', (m) => {
     Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'] });
     if (m.domain) domain = m.domain;
+    entityStates.clear();
+    for (const [id, st] of Object.entries(m.states ?? {})) entityStates.set(id, st);   // phase 2 : état des machines (informatif)
     users.clear();
     users.users.clear();
     controls.setIdentity(m.id, m.color);
@@ -304,6 +308,9 @@ net
     }
     lastPointedBy = key;
   })
+  // phase 2 (facultatif) : messages INFORMATIFS du moteur de comportements. Le client fonctionne sans eux (rien n'en dépend) : « sel » et « deny » restent la référence.
+  .on('estate', (m) => { entityStates.set(m.id, m); })
+  .on('notify', (m) => { if (m.text) log(m.level === 'warn' ? 'warn' : m.level === 'debug' ? 'debug' : 'info', 'interaction', m.text, { send: false }); })
   .on('sel', (m) => {
     const before = objects.items.get(m.id)?.sel ?? null;
     objects.setSelected(m.id, m.by);

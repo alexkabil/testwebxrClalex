@@ -12,6 +12,7 @@ import { Store } from './store.js';
 import { createAdmin } from './admin.js';
 import { Recorder, createRecApi } from './recorder.js';
 import { Domain, DomainError, loadDomainFiles, sceneFileFor, resolveDomainPath } from './domain.js';
+import { BehaviorEngine } from './behavior.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -48,6 +49,26 @@ const world = new World({ domain });
 const store = new Store(DATA_DIR);
 const savedWorld = store.loadWorld();
 if (savedWorld) world.loadJSON(savedWorld);   // la scène éditée survit au redémarrage
+
+// Comportements (phase 2) : les machines à états ACTIVES du domaine sont exécutées par le BehaviorEngine. Sans domaine, ou sans machine active,
+// `behavior` reste null et le serveur applique les règles d'avant (World.select / deselect / removeUser…). Une machine invalide arrête le serveur.
+let behavior = null;
+if (domain.active) {
+  try {
+    const engine = new BehaviorEngine({ world, domain });
+    if (engine.active) behavior = engine;
+  } catch (err) {
+    if (!(err instanceof DomainError)) throw err;
+    console.error(`
+${err.message}
+
+Serveur non démarré : corrigez les machines à états du modèle (option DOMAIN=${process.env.DOMAIN}).`);
+    process.exit(1);
+  }
+}
+/** Profondeur des requêtes que index.js traduit lui-même vers le protocole historique (sel / deny) : un changement de propriétaire hors requête est diffusé tel quel. */
+let inRequest = 0;
+const asRequest = (fn) => { inRequest++; try { return fn(); } finally { inRequest--; } };
 const startedAt = Date.now();
 
 /* ------------------------------------------------------------------ logs */
@@ -74,6 +95,56 @@ const recApi = createRecApi({
     users: [...world.users.values()].map((u) => ({ uid: u.id, name: u.name, color: u.color, device: u.device, mode: u.mode, pose: u.pose ? headInfo(u.pose.h) : null })),
   }),
 });
+
+/* --------------------------------------------------------- comportements : messages et enregistrement */
+/**
+ * Changements validés d'un dispatch du BehaviorEngine → messages INFORMATIFS (`estate`, `notify`, `objUpdate`) et enregistrements (`state`, `prop`).
+ * Le propriétaire (`holder`) d'une requête select / deselect / départ est traduit par les handlers vers les messages historiques (`sel`, `deny`) ;
+ * un changement de propriétaire provoqué ailleurs (minuterie, signal) est diffusé ici comme un `sel`.
+ */
+function onBehaviorChanges(changes) {
+  const estates = new Map();
+  let dirty = false;
+  for (const c of changes) {
+    if (c.type === 'state') {
+      const st = behavior.stateOf(c.entity);
+      estates.set(c.entity, { t: 'estate', id: c.entity, machine: c.machine, state: c.to, ...(st?.presentation && Object.keys(st.presentation).length ? { presentation: st.presentation } : {}) });
+      rec.record({ e: 'state', obj: c.entity, machine: c.machine, from: c.from, to: c.to, ...(c.by ? { by: c.by } : {}) });
+    } else if (c.type === 'presentation') {
+      if (!estates.has(c.entity)) { const st = behavior.stateOf(c.entity); if (st) estates.set(c.entity, { t: 'estate', id: c.entity, machine: st.machine, state: st.state, presentation: c.presentation }); }
+    } else if (c.type === 'notify') {
+      for (const id of c.to) { const u = world.users.get(id); if (u) send(u.conn, { t: 'notify', level: c.level, text: c.text, entity: c.entity }); }
+      if (c.level === 'warn') slog('warn', 'behavior', c.text);
+    } else if (c.type === 'property') {
+      if (c.property === 'holder') {
+        if (!inRequest) {
+          broadcast({ t: 'sel', id: c.entity, by: c.to, ...(c.to && c.from ? { prev: c.from } : {}) });
+          rec.record(c.to ? { e: 'select', uid: c.to, obj: c.entity, ...(c.from ? { from: c.from } : {}) } : { e: 'deselect', uid: c.from, obj: c.entity, cause: 'model' });
+        }
+      } else {
+        const o = world.objects.get(c.entity);
+        if (o) toPlayers({ t: 'objUpdate', obj: world.publicObject(o) });
+        rec.record({ e: 'prop', obj: c.entity, key: c.property, value: c.to });
+        dirty = true;
+      }
+    }
+  }
+  for (const m of estates.values()) toPlayers(m);
+  if (dirty) store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
+}
+if (behavior) {
+  behavior.onChange(onBehaviorChanges);
+  behavior.onDiagnostic((d) => slog('warn', 'behavior', `${d.where} : ${d.msg}`));
+  world.hooks.objectChanged = (o, before) => asRequest(() => behavior.onObjectUpdated(o, before));
+}
+
+/** Requête du protocole (select / deselect) → événement du modèle → résultat de même forme que World.select : { ok, prev? } | { ok:false, reason, owner? }. */
+function modelRequest(kind, user, id) {
+  const res = asRequest(() => behavior.dispatch({ kind, entity: id, actor: world.actorOf(user.id) }));
+  if (!res.ok) return { ok: false, reason: res.reason, ...(res.owner ? { owner: res.owner } : {}) };
+  const h = res.changes.find((c) => c.type === 'property' && c.property === 'holder' && c.entity === id);
+  return { ok: true, prev: h?.from ?? null };
+}
 
 const COLORS = { debug: '\x1b[90m', info: '\x1b[36m', warn: '\x1b[33m', error: '\x1b[31m' };
 
@@ -194,6 +265,7 @@ function handleClientMessage(conn, msg) {
       serverTime: Date.now(),   // pour synchroniser les animations entre tous les clients
       epoch: startedAt,
       settings: world.settings,
+      ...(behavior ? { states: behavior.snapshotStates() } : {}),   // état des machines (informatif ; le client peut l'ignorer)
       domain: world.domain.describe(),        // les classes (propriétés, droits) : l'info-bulle et le pupitre en sont générés
       roles: world.rolesOf(u),                // mes rôles dans le modèle (Participant, Editeur)
       palette: PALETTE,                       // couleurs proposées dans le menu (la liste appartient au serveur)
@@ -219,7 +291,7 @@ function handleClientMessage(conn, msg) {
     }
     case 'select': {
       const o = world.objects.get(msg.id);
-      const r = world.select(user.id, msg.id);
+      const r = behavior?.handles(msg.id, 'user.select') ? modelRequest('user.select', user, msg.id) : world.select(user.id, msg.id);
       if (r.ok) {
         // `prev` : l'ancien propriétaire (mode « takeover », le dernier qui sélectionne prend l'objet) : son client est prévenu
         broadcast({ t: 'sel', id: msg.id, by: user.id, prev: r.prev });
@@ -237,7 +309,7 @@ function handleClientMessage(conn, msg) {
     }
     case 'deselect': {
       const o = world.objects.get(msg.id);
-      const r = world.deselect(user.id, msg.id);
+      const r = behavior?.handles(msg.id, 'user.deselect') ? modelRequest('user.deselect', user, msg.id) : world.deselect(user.id, msg.id);
       if (r.ok) {
         broadcast({ t: 'sel', id: msg.id, by: null });
         rec.record({ e: 'deselect', uid: user.id, obj: msg.id });
@@ -312,6 +384,11 @@ function handleClientMessage(conn, msg) {
         rec.record({ e: 'param', uid: user.id, obj: r.obj.id, key: r.key, value: r.value });
         slog('info', 'interaction', `${user.name} règle ${r.obj.label} : ${r.key} = ${r.value}`, user, { pub: true });
         store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
+        if (behavior) {   // les machines de l'objet peuvent réagir (user.param, property.changed) ; la règle du propriétaire reste celle de World.setParam
+          const actor = world.actorOf(user.id);
+          behavior.dispatch({ kind: 'user.param', entity: r.obj.id, actor, key: r.key, value: r.value });
+          behavior.dispatch({ kind: 'property.changed', entity: r.obj.id, actor, property: r.key, value: r.value });
+        }
       } else if (r.reason !== 'unchanged') {
         send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: null });
         slog('warn', 'interaction', `Réglage d'objet refusé (${r.reason}${r.detail ? ` — ${r.detail}` : ''})`, user, { to: user });
@@ -386,7 +463,11 @@ function handleClose(conn) {
   const user = conn.user;
   if (!user) return;
   const pointedAt = user.pointing && world.users.get(user.pointing) ? user.pointing : null;
-  const released = world.removeUser(user.id);
+  // départ : les machines libèrent d'abord ce que le joueur tient (événement user.leave) ; les objets qu'aucune machine ne pilote le sont par World
+  const byModel = behavior ? modelLeave(user) : [];
+  const rest = world.removeUser(user.id);
+  const gone = new Set([...byModel, ...rest]);
+  const released = byModel.length ? [...world.objects.keys()].filter((id) => gone.has(id)) : rest;   // même ordre qu'avant : celui des objets
   rec.record({ e: 'leave', uid: user.id, released });
   if (pointedAt) send(world.users.get(pointedAt).conn, { t: 'pointed', by: world.pointersOf(pointedAt) });
   for (const u of world.users.values()) if (u.pointing === user.id) u.pointing = null;   // ceux qui le pointaient ne pointent plus personne
@@ -394,6 +475,13 @@ function handleClose(conn) {
   if (user.hover?.length) broadcast({ t: 'hover', uid: user.id, ids: [] });
   broadcast({ t: 'leave', id: user.id });
   slog('info', 'net', `${user.name} déconnecté${released.length ? ` (${released.length} objet(s) libéré(s))` : ''}`, user, { pub: true });
+}
+
+/** Départ d'un joueur : l'événement user.leave va à toutes les machines ; retourne les objets que le joueur tenait et que le modèle a libérés. */
+function modelLeave(user) {
+  const res = asRequest(() => behavior.dispatch({ kind: 'user.leave', actor: world.actorOf(user.id) }));
+  if (!res.ok) return [];
+  return res.changes.filter((c) => c.type === 'property' && c.property === 'holder' && c.from === user.id && c.to === null).map((c) => c.entity);
 }
 
 /* ------------------------------------------------------------ HTTP statique */
@@ -563,6 +651,8 @@ setInterval(() => {
   for (const d of dirty) d.poseDirty = false;
 }, 1000 / POSE_HZ);
 
+if (behavior?.usesTime) setInterval(() => behavior.tick(), 250);   // événement « time » : seulement si une machine active en a besoin
+
 setInterval(() => {
   stats.inPerSec = stats.in; stats.outPerSec = stats.out; stats.in = 0; stats.out = 0;
 }, 1000);
@@ -602,6 +692,7 @@ httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
   if (domain.active) {
     slog('info', 'server', `Domaine « ${domain.id} » chargé (${domain.instantiable().length} classes instanciables) : ${domain.source.model}`);
     for (const w of domain.warnings) slog('warn', 'server', `Modèle : ${w.file} — ${w.path} : ${w.msg}`);
+    slog('info', 'server', behavior ? `Comportements : machine(s) active(s) ${[...behavior.machines.keys()].join(', ')} — la sélection est exécutée par le modèle` : 'Comportements : aucune machine active — règles de sélection intégrées');
     if (savedWorld && savedWorld.domain !== domain.id) slog('warn', 'server', `world.json n’a pas été écrit pour ce domaine (${savedWorld.domain ?? 'aucun'}) : ses objets sans classe connue sont de classe Legacy ; supprimez-le pour repartir de la scène du domaine`);
   }
   for (const note of world.notes.slice(0, 10)) slog('warn', 'server', note);

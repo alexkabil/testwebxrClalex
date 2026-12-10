@@ -127,7 +127,7 @@ Le serveur n'accepte que du **glTF binaire (.glb)**, format autonome et vérifia
 - Autres formats (.obj, .gltf, .dae, .blend…) : les exporter en .glb depuis le logiciel d'origine. L'export/import **JSON de scène** (objets + modèles + tous leurs paramètres) reste le moyen de sauvegarder / transférer une scène complète.
 - Exemple de fichier : `test/fixtures/scene-exemple.fbx` (trois cubes avec paramètres dans leurs noms).
 
-## Modèle de domaine (MASCARET) — phases 0, 1 et 1b
+## Modèle de domaine (MASCARET) — phases 0, 1, 1b et 2
 
 Le monde est décrit par un **modèle de domaine** (M1, `.xrm.json` : classes, propriétés typées, rôles) et une **scène** (M0, `.xrs.json` : les instances). Un outil
 (`npm run derive`) en déduit un du monde actuel et prouve qu'ils le reconstruisent **exactement**. Depuis la phase 1, le **serveur peut le charger** :
@@ -155,8 +155,22 @@ npm run xmi -- --export domains/monde-initial.xrm.json --out dossier   # export 
 
 Le convertisseur est **tolérant** (ce qu'il ne comprend pas est ignoré et listé dans le rapport : éléments ignorés, stéréotypes manquants, avertissements) et **sûr** : l'XMI est un fichier non fiable,
 lu par un analyseur XML maison **borné** (aucune DTD, aucune entité externe ni définie par le document, profondeur et taille limitées, erreurs avec ligne et colonne). Le domaine produit passe toujours
-`validateDomain`. Les gardes et contraintes importées restent des textes (évaluateur : phase 2). **Limite** : testé sur des fixtures écrites à la main « dans le style » de Papyrus et de Modelio, pas sur de
+`validateDomain` (qui **analyse** désormais les expressions : une garde mal écrite est une erreur du modèle). **Limite** : testé sur des fixtures écrites à la main « dans le style » de Papyrus et de Modelio, pas sur de
 vrais exports ; le modeleur n'est pas encore choisi. Spécification du profil, ce qui est converti ou non, sécurité : [docs/08](docs/08-profil-uml-et-import-xmi.md).
+
+### Comportements : machines à états et expressions — phase 2
+
+Les **gardes, contraintes et conditions** s'écrivent dans un petit langage d'expressions **sans `eval`** (`public/js/expr.js` : analysé en arbre, évalué à budget borné, accès au prototype refusés) :
+`self.level >= 0 and self.level <= 5`, `world.selectionMode = 'takeover'`, `role(actor, 'Participant') and distance(self, actor) < 3`. Une erreur de syntaxe est une erreur du modèle, **avec sa position**.
+
+Les **machines à états** du domaine (`status: "active"`) sont **exécutées par le serveur** (`server/behavior.js`) : états, transitions gardées, événements (`user.select`, `signal`, `time`, `property.changed`…),
+actions déclaratives (`setProperty`, `notify`, `setPresentation`, `sendSignal`, `startMachine`, `refuse`) ou **actions opaques nommées** (`server/actions.js` : jamais de code reçu). Les cascades sont bornées
+et un dispatch qui échoue est **entièrement annulé**. Un acteur est un humain **ou** un agent partout.
+
+La **prise de contrôle des objets** (sélection, modes `takeover` / `exclusive`, départ d'un joueur, objet devenu non sélectionnable) est la première règle migrée : avec
+`DOMAIN=domains/monde-initial.xrm.json`, c'est la machine `SelectionMachine` qui décide, et le serveur la traduit vers les **mêmes messages** (`sel`, `deny`) : le client est inchangé. Le serveur y ajoute des
+messages **informatifs** `estate { id, machine, state }` et `notify`, et des événements `state` dans l'enregistrement. **Sans `DOMAIN` (ou avec une machine seulement `declared`) : comportement strictement
+identique** — c'est ce que vérifie `test/equivalence.test.mjs`. Détails : [docs/09](docs/09-comportements-et-contraintes.md).
 
 Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et statut : [docs/06](docs/06-metamodele-mascaret.md).
 
@@ -166,8 +180,8 @@ Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et stat
 npm test
 ```
 
-Sept suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
-de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie).
+Dix suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
+de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie), **expressions** (analyseur, évaluateur à budget, expressions hostiles, validation dans le modèle), **comportements** (moteur de machines à états : gardes, cascades bornées, annulation, actions opaques, agents) et **équivalence** (le même scénario de protocole rejoué sans `DOMAIN` et avec la machine de sélection active : messages et enregistrement identiques).
 
 ## Architecture
 
@@ -176,6 +190,8 @@ server/
   index.js   HTTP (8080, local) + HTTPS (8443) + WebSocket /ws, monitoring, journal serveur
   world.js   objets, utilisateurs, palette de couleurs, règles de sélection, validation des propriétés par classe (autorité serveur)
   domain.js  chargement et validation du domaine (M1 + M0), classes résolues, autorisations (writableBy)
+  behavior.js  BehaviorEngine : exécute les machines à états actives du domaine (événements, gardes, actions, cascades bornées, annulation)
+  actions.js   registre des actions OPAQUES (fonctions nommées, enregistrées à l'avance : jamais de code reçu)
   cert.js    certificat auto-signé avec les IP locales en SAN
   admin.js   messages d'administration, import de modèles, export/import de scène
   store.js   persistance (data/world.json) et bibliothèque de modèles (data/models/)
@@ -194,6 +210,7 @@ public/
   js/colormix.js, audio.js, fade.js, pointalert.js  mélange de couleurs, sons, fondu, teinte « on me pointe »
   js/tooltip.js                info-bulle d'objet (info, ou réglage des propriétés de la classe : générée)
   js/metamodel.js              métamodèle XR-VEM : validation, héritage, instanciation, rôles (partagé serveur / navigateur / outils)
+  js/expr.js                   langage d'expressions sûr (gardes, contraintes) : analyseur + évaluateur à budget, sans eval (partagé)
   monitor.html, js/monitor.js  interface de monitoring
   admin.html, js/admin.js      interface d'administration 2D (plan, inspecteur, aperçu 3D)
   js/shared.js                 schéma des objets + validation (partagé serveur / navigateur)
@@ -201,7 +218,7 @@ public/
 ```
 
 Protocole JSON (WebSocket `/ws`) : client → `hello`, `pose` (15 Hz), `select`, `deselect`, `log`, `mode`,
-`rename`, `hover`, `point` (joueur pointé), `setParam` (une propriété de la classe de l'objet tenu), `setColor`, `addObject` (une forme, ou `classId` avec un domaine) / `removeObject` (éditeurs), `ping`/`stats` ; serveur → `welcome` (avec `domain` : les classes, et `roles`), `join`, `leave`, `user`, `poses`, `sel` (avec `prev` en cas de prise), `hover`, `pointed`, `perm`, `colorRejected`, `deny`, `event`, `pong`.
+`rename`, `hover`, `point` (joueur pointé), `setParam` (une propriété de la classe de l'objet tenu), `setColor`, `addObject` (une forme, ou `classId` avec un domaine) / `removeObject` (éditeurs), `ping`/`stats` ; serveur → `welcome` (avec `domain` : les classes, et `roles`), `join`, `leave`, `user`, `poses`, `sel` (avec `prev` en cas de prise), `estate` et `notify` (informatifs, avec une machine active), `hover`, `pointed`, `perm`, `colorRejected`, `deny`, `event`, `pong`.
 Un client natif (Unity, Godot, OpenXR C++) peut parler le même protocole.
 
 ## À propos d'OpenXR
