@@ -1,0 +1,476 @@
+// Banc d’essai de domaine (lot 3) — l’exécution : part statique (domaincheck.js) + part DYNAMIQUE jouée dans un serveur ÉPHÉMÈRE, isolé du monde vivant.
+// Voir docs/17-banc-d-essai-metaadmin.md.
+//
+// Le serveur éphémère est un PROCESSUS FILS qui lance le même `server/index.js` que le vrai serveur, avec :
+//   - une commande et des arguments FIXES (jamais un chemin venu du réseau : le domaine est désigné par un IDENTIFIANT de la bibliothèque, résolu
+//     DANS la liste des dossiers configurés, puis COPIÉ par un lecteur borné et confiné dans un dossier temporaire) ;
+//   - un port aléatoire, en boucle locale seulement (BIND_HOST=127.0.0.1) ; un DATA_DIR temporaire (le monde vivant n’est jamais lu ni écrit) ;
+//   - un environnement réduit à une liste blanche (aucun jeton, aucune option d’ouverture au réseau) ;
+//   - XR_SANDBOX=1 : l’administration du serveur éphémère n’est pas soumise aux droits du domaine candidat (le banc doit pouvoir le piloter ; les
+//     droits sont jugés par la couche « Rôles », pas en bloquant le banc) ;
+//   - la mémoire bornée (--max-old-space-size) ; durée bornée (délai global) ; UN SEUL banc à la fois ;
+//   - un arrêt GARANTI : le fils est tué et le dossier temporaire supprimé à la fin, en cas d’échec, d’annulation ou de délai dépassé.
+// Les participants sont SIMULÉS : clients scriptés (humains) et agents du moteur d’agents, graine fixe. L’horloge n’est pas accélérée (le serveur
+// n’a pas d’horloge injectable) ; les agents du banc se téléportent pour aller vite.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
+import { checkStatic, buildReport, LAYER_IDS, DYNAMIC_LAYERS, Layer } from './domaincheck.js';
+import { sceneFileFor } from './domain.js';
+import { boundedReader } from './domainlib.js';
+import { candidateValues } from './agents.js';
+import { hash32 } from '../public/js/prng.js';
+import { declarationFields, recordedDevice } from '../public/js/system.js';
+import { getPropValue, ROLE } from '../public/js/metamodel.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SERVER_ENTRY = path.join(ROOT, 'server', 'index.js');
+
+export const BENCH_LIMITS = {
+  totalMs: 150_000,        // délai global du banc (statique + dynamique)
+  startMs: 30_000,         // démarrage du serveur éphémère
+  procMs: 30_000,          // une procédure
+  agentMs: 8_000,          // fenêtre d’observation des agents
+  maxHeapMb: 256,          // mémoire du serveur éphémère
+};
+const SANDBOX_PREFIX = 'xr-bench-';
+const ENV_KEEP = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'LANG', 'COMSPEC', 'PATHEXT'];
+
+const sleepRaw = (ms) => new Promise((r) => setTimeout(r, ms));
+const J = JSON.stringify;
+const plural = (n, one, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
+
+export class BenchAbort extends Error {
+  constructor(reason) { super(reason === 'timeout' ? 'délai global dépassé' : 'banc annulé'); this.reason = reason; }
+}
+
+/* ============================================================================================ serveur éphémère */
+const liveChildren = new Set();
+process.once('exit', () => { for (const c of liveChildren) { try { c.kill(); } catch { /* déjà mort */ } } });
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+  });
+}
+
+/**
+ * Démarre le serveur éphémère sur une COPIE du domaine candidat. Toujours terminé par `stop()` (fils tué, dossier supprimé).
+ * @param {{model:object, scene:object}} docs  documents déjà lus et validés par le banc (jamais un chemin)
+ */
+async function startSandbox(docs, { startMs, signal }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), SANDBOX_PREFIX));
+  const sb = { dir, pid: null, port: null, child: null, output: [], stopped: false, removed: false };
+  sb.stop = async () => {
+    if (sb.stopped) return;
+    sb.stopped = true;
+    const c = sb.child;
+    if (c) {
+      liveChildren.delete(c);
+      if (c.exitCode === null && c.signalCode === null) {
+        const done = new Promise((r) => c.once('exit', r));
+        try { c.kill(); } catch { /* déjà mort */ }
+        await Promise.race([done, sleepRaw(3000)]);
+        if (c.exitCode === null && c.signalCode === null) { try { c.kill('SIGKILL'); } catch { /* déjà mort */ } await Promise.race([done, sleepRaw(2000)]); }
+      }
+    }
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 }); } catch { /* vérifié ci-dessous */ }
+    sb.removed = !fs.existsSync(dir);
+  };
+  try {
+    fs.mkdirSync(path.join(dir, 'domains')); fs.mkdirSync(path.join(dir, 'data'));
+    const modelFile = path.join(dir, 'domains', 'bench.xrm.json');
+    fs.writeFileSync(modelFile, J(docs.model)); fs.writeFileSync(sceneFileFor(modelFile), J(docs.scene));
+    const http = await freePort(); let https = await freePort();
+    while (https === http) https = await freePort();
+    const env = {};
+    for (const k of ENV_KEEP) if (process.env[k] !== undefined) env[k] = process.env[k];
+    Object.assign(env, { HTTP_PORT: String(http), HTTPS_PORT: String(https), BIND_HOST: '127.0.0.1', DATA_DIR: path.join(dir, 'data'), DOMAIN: modelFile, DOMAINS_DIR: path.join(dir, 'domains'), XR_SANDBOX: '1' });
+    // commande et arguments FIXES ; rien de ce que le réseau envoie n’entre dans la ligne de commande
+    const child = spawn(process.execPath, [`--max-old-space-size=${BENCH_LIMITS.maxHeapMb}`, SERVER_ENTRY], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    sb.child = child; sb.pid = child.pid; sb.port = http;
+    liveChildren.add(child);
+    const keep = (d) => { for (const l of String(d).split('\n')) if (l.trim()) { sb.output.push(l); if (sb.output.length > 120) sb.output.shift(); } };
+    child.stdout.on('data', keep); child.stderr.on('data', keep);
+    const t0 = Date.now();
+    for (;;) {
+      if (signal?.aborted) throw new BenchAbort(signal.reason ?? 'cancel');
+      if (child.exitCode !== null) throw new Error(`le serveur éphémère s’est arrêté (code ${child.exitCode}) : ${sb.output.slice(-6).join(' | ')}`);
+      try { const r = await fetch(`http://127.0.0.1:${http}/api/state`, { signal: AbortSignal.timeout(1500) }); if (r.ok) break; } catch { /* pas encore prêt */ }
+      if (Date.now() - t0 > startMs) throw new Error(`le serveur éphémère ne démarre pas en ${Math.round(startMs / 1000)} s : ${sb.output.slice(-6).join(' | ')}`);
+      await sleepRaw(200);
+    }
+    return sb;
+  } catch (e) { await sb.stop(); throw e; }
+}
+
+/* ===================================================================================================== clients */
+class SimClient {
+  constructor(port, { role = 'player', name = 'Banc', token = null, declare = null } = {}) {
+    this.name = name; this.msgs = []; this.role = role; this.closed = false; this.welcome = null; this.id = null;
+    this.ws = new WebSocket(role === 'player' ? `ws://127.0.0.1:${port}/ws` : `ws://127.0.0.1:${port}/ws?role=${role}`);
+    this.ready = new Promise((resolve, reject) => {
+      const to = setTimeout(() => reject(new Error(`${name} : connexion impossible`)), 8000);
+      this.ws.on('open', () => {
+        if (role === 'player') this.ws.send(J({ t: 'hello', name, device: 'desktop', token: token ?? `bench-${name}`, ua: 'banc-essai', ...(declare ?? {}) }));
+        else { clearTimeout(to); resolve(); }
+      });
+      this.ws.on('message', (d) => { let m; try { m = JSON.parse(d); } catch { return; } this.msgs.push(m); if (m.t === 'welcome') { this.welcome = m; this.id = m.id; clearTimeout(to); resolve(); } });
+      this.ws.on('error', (e) => { clearTimeout(to); reject(e); });
+      this.ws.on('close', () => { this.closed = true; });
+    });
+  }
+  send(o) { if (this.ws.readyState === 1) this.ws.send(J(o)); }
+  mark() { return this.msgs.length; }
+  since(i, t) { return this.msgs.slice(i).filter((m) => (t ? m.t === t : true)); }
+  async barrier(ms = 3000) {
+    const ts = Math.floor(Math.random() * 1e9);
+    this.send({ t: 'ping', ts });
+    const end = Date.now() + ms;
+    while (Date.now() < end) { if (this.msgs.some((m) => m.t === 'pong' && m.ts === ts)) return true; await sleepRaw(5); }
+    return false;
+  }
+  async close() { if (this.ws.readyState <= 1) { this.ws.close(); await Promise.race([new Promise((r) => this.ws.once('close', r)), sleepRaw(500)]); } }
+}
+
+/* ======================================================================================================== aides */
+const stateOf = async (port) => (await fetch(`http://127.0.0.1:${port}/api/state`, { signal: AbortSignal.timeout(4000) })).json();
+
+function makeWait(signal) {
+  const check = () => { if (signal?.aborted) throw new BenchAbort(signal.reason ?? 'cancel'); };
+  const sleep = async (ms) => { const end = Date.now() + ms; while (Date.now() < end) { check(); await sleepRaw(Math.min(100, end - Date.now())); } check(); };
+  const waitFor = async (fn, ms, step = 150) => { const end = Date.now() + ms; for (;;) { check(); const v = await fn(); if (v) return v; if (Date.now() > end) return null; await sleepRaw(step); } };
+  return { check, sleep, waitFor };
+}
+
+/** Le domaine du serveur éphémère : une copie du modèle, avec — si on en a besoin — une classe d’agent « participant simulé » du banc. */
+function sandboxModel(modelDoc, { inject }) {
+  const model = JSON.parse(J(modelDoc));
+  if (!inject) return { model, injected: null };
+  const taken = new Set((model.agents ?? []).map((a) => a.id));
+  let id = 'BancEssai';
+  for (let n = 2; taken.has(id); n++) id = `BancEssai${n}`;
+  model.agents = [...(model.agents ?? []), { id, mode: 'procedure', locomotion: 'teleport', speed: 6, perception: { radius: 300, fov: 360 }, description: 'Participant simulé du banc d’essai (copie temporaire, jamais enregistrée).' }];
+  return { model, injected: id };
+}
+
+/* ================================================================================================= couches dynamiques */
+/** Procédures : exécutées pour de bon par des participants simulés (agents du banc, graine fixe). */
+async function dynProcedures({ port, L, ctx, helpers, admin, injected, limits }) {
+  const procs = ctx.model.organisation.procedures;
+  const { waitFor, sleep } = helpers;
+  const results = [];
+  const roleDefs = ctx.model.organisation.roles;
+  for (const p of procs) {
+    const where = `procédure ${p.id}`;
+    const stepRoles = [...new Set(p.steps.map((s) => s.role))];
+    const spawn = [];
+    const humanOnly = [];
+    for (const r of stepRoles) {
+      if (r === ROLE.PARTICIPANT) continue;
+      const def = roleDefs.find((d) => d.id === r);
+      if (def?.actorKind === 'human') humanOnly.push(r); else spawn.push(r);
+    }
+    if (humanOnly.length) L.warn('procedure-human-only', where, `étape(s) réservée(s) à des humains (rôle ${humanOnly.join(', ')}, actorKind: "human") : un participant simulé ne peut pas les faire, la procédure ne peut pas être jouée jusqu’au bout par le banc`, 'jouez-la vous-même (« Jouer en tant que… ») avec ce rôle');
+    const plan = [{ role: null, name: 'Banc-1' }, ...spawn.map((r, i) => ({ role: r, name: `Banc-${r}`.slice(0, 20), i }))];
+    const ids = [];
+    for (const [i, a] of plan.entries()) {
+      const i0 = admin.mark();
+      admin.send({ t: 'a:agent', op: 'add', class: injected, name: a.name, seed: hash32(`bench:${p.id}:${i}`) % 2147483647, ...(a.role ? { role: a.role } : {}) });
+      const ok = await waitFor(() => admin.since(i0).find((m) => m.t === 'admin:agents' || m.t === 'admin:error'), 3000);
+      if (!ok || ok.t === 'admin:error') { L.warn('procedure-agent-refused', where, `participant simulé « ${a.name} » refusé : ${ok?.msg ?? 'pas de réponse'}`); continue; }
+      const ag = (ok.agents ?? []).find((x) => x.name === a.name);
+      if (ag) ids.push(ag.id);
+    }
+    if (!ids.length) { results.push({ procedure: p.id, started: 0 }); continue; }
+    const t0 = Date.now();
+    admin.send({ t: 'a:procedure', op: 'start', id: p.id });
+    const limit = Math.min(limits.procMs, (p.timeLimitSec ?? 20) * 1000 + 3000);
+    let finished = [], running = [];
+    const done = await waitFor(async () => {
+      const s = await stateOf(port);
+      const mine = (s.activity?.recent ?? []).filter((r) => r.procedure === p.id);
+      running = (s.activity?.runs ?? []).filter((r) => r.procedure === p.id);
+      finished = mine;
+      return (mine.length > 0 || Date.now() - t0 > 2500) && running.length === 0;
+    }, limit, 250);
+    const ms = Date.now() - t0;
+    const total = p.steps.length;
+    if (!done && running.length) {
+      for (const r of running) {
+        const blocked = r.active.filter((x) => !x.ready || x.blocked);
+        L.error('procedure-stuck', where, `exécution ${r.id} (${r.actors.map((a) => a.name).join(', ')}) toujours en cours après ${Math.round(ms / 1000)} s : ${r.steps}/${total} étape(s) faite(s)${r.detours ? `, ${plural(r.detours, 'détour')}` : ''}${blocked.length ? ` ; bloquée à ${blocked.map((x) => `« ${x.step} » (rôle ${x.role}${x.missing?.length ? ` : ${x.missing.join(' ; ')}` : ''})`).join(', ')}` : ''}`, 'vérifiez les préconditions de l’étape, les droits du rôle et la présence d’objets de la bonne classe');
+      }
+    } else if (!finished.length && !running.length) {
+      L.warn('procedure-not-started', where, 'aucune exécution n’a démarré (précondition de la procédure fausse, ou aucun acteur ne tient le rôle de l’étape d’entrée)', 'vérifiez preconditions et le rôle de l’étape d’entrée');
+    }
+    for (const f of finished) {
+      const ok = f.status === 'success';
+      const who = (f.actors ?? []).map((a) => a.name ?? a.id).join(', ');
+      if (ok) L.info('procedure-ok', where, `réussie par ${who} en ${(f.durationMs / 1000).toFixed(1)} s : ${f.steps}/${total} étape(s), ${plural(f.detours, 'détour')}`);
+      else L.error('procedure-failed', where, `terminée en « ${f.status} » pour ${who} après ${(f.durationMs / 1000).toFixed(1)} s : ${f.steps}/${total} étape(s), ${plural(f.detours, 'détour')}`, 'ouvrez le monitoring pour voir l’étape bloquée');
+    }
+    results.push({ procedure: p.id, started: ids.length, durationMs: ms, finished: finished.map((f) => ({ status: f.status, durationMs: f.durationMs, steps: f.steps, detours: f.detours })), stuck: running.length });
+    admin.send({ t: 'a:procedure', op: 'stop', id: p.id });
+    for (const id of ids) admin.send({ t: 'a:agent', op: 'remove', id });
+    admin.send({ t: 'a:reset' });
+    await sleep(300);
+  }
+  L.data.dynamic = { procedures: results, note: 'participants simulés : agents du banc (graine fixe) ; horloge réelle, téléportation' };
+}
+
+/** Agents : chaque classe est lancée dans le bac à sable et observée quelques secondes. */
+async function dynAgents({ port, L, ctx, helpers, admin, limits }) {
+  const { sleep } = helpers;
+  const classes = ctx.model.agents;
+  const start = await stateOf(port);
+  const live = new Map((start.agents?.agents ?? []).map((a) => [a.class, a.id]));
+  const spawned = [];
+  for (const [i, c] of classes.entries()) {
+    if (live.has(c.id)) continue;
+    const i0 = admin.mark();
+    admin.send({ t: 'a:agent', op: 'add', class: c.id, name: `Banc ${c.id}`.slice(0, 20), seed: hash32(`bench:agent:${c.id}`) % 2147483647 });
+    await helpers.waitFor(() => admin.since(i0).find((m) => m.t === 'admin:agents' || m.t === 'admin:error'), 3000);
+    void i;
+  }
+  for (const p of ctx.model.organisation.procedures) admin.send({ t: 'a:procedure', op: 'start', id: p.id });   // les agents « procedure » n’ont de travail que si une procédure tourne
+  const samples = [];
+  const t0 = Date.now();
+  while (Date.now() - t0 < limits.agentMs) { await sleep(500); const s = await stateOf(port); samples.push({ at: Date.now() - t0, agents: s.agents?.agents ?? [], stats: s.agents?.stats ?? {} }); }
+  const first = samples[Math.floor(samples.length / 2) - 1] ?? samples[0], last = samples.at(-1);
+  const per = [];
+  for (const c of classes) {
+    const mine = last.agents.filter((a) => a.class === c.id);
+    if (!mine.length) { L.warn('agent-not-running', `agent ${c.id}`, 'aucun agent de cette classe n’a pu entrer dans le bac à sable', 'voyez les avertissements du serveur éphémère'); continue; }
+    for (const a of mine) {
+      const before = first?.agents.find((x) => x.id === a.id);
+      const idle = a.mode === 'idle';
+      const row = { id: a.id, name: a.name, class: c.id, mode: a.mode, decisions: a.stats.decisions, acts: a.stats.acts, denied: a.stats.denied, state: a.state, machine: a.machine };
+      per.push(row);
+      const where = `agent ${c.id} (« ${a.name} », mode ${a.mode})`;
+      if (idle && !c.behavior) L.info('agent-idle-ok', where, 'immobile par construction (mode idle, aucune machine)');
+      else if (a.stats.acts === 0 && !(idle && a.machine)) L.warn('agent-inert', where, `inerte : ${a.stats.decisions} décision(s), 0 action en ${Math.round(limits.agentMs / 1000)} s`, 'vérifiez son mode, ses buts, les procédures et les rôles qu’il tient');
+      else if (a.stats.acts > 0 && a.stats.denied >= Math.max(3, a.stats.acts * 0.6)) L.warn('agent-denied', where, `${a.stats.denied} action(s) refusée(s) sur ${a.stats.acts} : l’agent insiste sur des actions que le serveur refuse`, 'vérifiez les droits de ses rôles (allowedActions, writableBy)');
+      else if (a.state === 'blocked') L.warn('agent-blocked', where, `bloqué : ${a.step ?? 'aucune étape faisable'} (${a.stats.acts} action(s) avant le blocage)`, 'une condition de l’étape n’est jamais satisfaite pour cet agent : rôle, objet de la bonne classe, précondition');
+      else if (!idle && before && a.stats.acts === before.stats.acts && a.state !== 'idle') L.warn('agent-stuck', where, `immobilisé : aucune action dans la seconde moitié de l’observation alors qu’il est « ${a.state} » (${a.stats.acts} au total)`, 'l’agent attend quelque chose qui ne vient pas');
+      else if (!idle && before && a.stats.acts === before.stats.acts) L.info('agent-done', where, `au repos après ${a.stats.acts} action(s) : plus rien à faire (procédure terminée ou but atteint)`);
+      else L.info('agent-active', where, `actif : ${a.stats.decisions} décision(s), ${a.stats.acts} action(s)${a.stats.denied ? `, ${a.stats.denied} refusée(s)` : ''}`);
+    }
+  }
+  const st = last.stats;
+  if (st.skipped > 0) L.warn('agents-budget', 'moteur d’agents', `budget de calcul dépassé : ${st.skipped} décision(s) reportée(s) (tick max ${st.maxTickMs} ms)`, 'réduisez le nombre d’agents ou la complexité de leurs buts');
+  else if (st.maxTickMs > 8) L.warn('agents-budget', 'moteur d’agents', `tick le plus long : ${st.maxTickMs} ms (budget 8 ms par tick)`);
+  L.data.dynamic = { observedMs: limits.agentMs, agents: per, engine: st };
+  for (const p of ctx.model.organisation.procedures) admin.send({ t: 'a:procedure', op: 'stop', id: p.id });
+  for (const a of last.agents) if (!live.has(a.class) || live.get(a.class) !== a.id) admin.send({ t: 'a:agent', op: 'remove', id: a.id });
+  admin.send({ t: 'a:reset' });
+}
+
+/** Comportements, côté serveur : le protocole réel (sélection, désélection, départ) sur un objet de chaque classe à machine. */
+async function dynBehaviors({ port, L, ctx, helpers, admin }) {
+  const { waitFor } = helpers;
+  const s0 = await stateOf(port);
+  const byClass = new Map();
+  for (const o of s0.objects) if (o.classId && o.selectable !== false && !byClass.has(o.classId)) byClass.set(o.classId, o.id);
+  const withMachine = [...byClass].filter(([cid]) => ctx.domain.classOf(cid).machine);
+  let A = new SimClient(port, { name: 'BancA' });
+  const B = new SimClient(port, { name: 'BancB' });
+  await Promise.all([A.ready, B.ready]);
+  const rows = [];
+  try {
+    for (const [cid, oid] of withMachine.slice(0, 6)) {
+      const where = `serveur éphémère — classe ${cid}, objet ${oid}`;
+      let i = A.mark();
+      A.send({ t: 'select', id: oid }); await A.barrier();
+      const got = A.since(i);
+      const deny = got.find((m) => m.t === 'deny');
+      if (deny) { L.error('server-select-denied', where, `la sélection d’un objet libre est refusée par le serveur (${deny.reason})`, 'vérifiez les gardes de la machine et les droits du rôle'); rows.push({ class: cid, select: `deny:${deny.reason}` }); continue; }
+      if (!got.some((m) => m.t === 'sel' && m.by === A.id)) L.error('server-select-silent', where, 'la sélection n’a produit ni propriétaire (sel) ni refus (deny) : le serveur ne répond pas');
+      i = B.mark(); B.send({ t: 'select', id: oid }); await B.barrier();
+      i = A.mark(); A.send({ t: 'deselect', id: oid }); await A.barrier();
+      A.send({ t: 'select', id: oid }); await A.barrier();
+      await A.close();   // le joueur part en tenant l’objet : le serveur doit le libérer
+      const freed = await waitFor(async () => { const s = await stateOf(port); const o = s.objects.find((x) => x.id === oid); return o && o.sel === null; }, 3000, 100);
+      if (!freed) L.error('server-leave-keeps', where, 'après le départ du joueur qui le tenait, l’objet reste tenu par un absent', 'une transition « user.leave » doit libérer l’objet');
+      rows.push({ class: cid, object: oid, select: 'ok', leaveFrees: !!freed });
+      A = new SimClient(port, { name: 'BancA' }); await A.ready;
+    }
+  } finally { await A.close().catch(() => {}); await B.close().catch(() => {}); }
+  void admin;
+  // ce que le serveur éphémère a journalisé d’anormal pendant le banc
+  const s1 = await stateOf(port);
+  const logs = (s1.logs ?? []).filter((e) => (e.level === 'error' || e.level === 'warn') && ['behavior', 'activity', 'agent', 'server'].includes(e.cat));
+  const seen = new Set();
+  for (const e of logs) { if (seen.has(e.msg)) continue; seen.add(e.msg); (e.level === 'error' ? L.error : L.warn).call(L, 'server-log', `journal du serveur éphémère [${e.cat}]`, e.msg.slice(0, 300), 'avertissement émis par le moteur pendant le banc'); }
+  L.data.dynamic = { server: rows, note: `protocole réel joué sur ${plural(rows.length, 'objet')} (une classe à machine chacun)` };
+}
+
+/** Appareils : des clients qui déclarent chacun une classe d’appareil et un mode ; la même batterie d’actions ; AUCUNE différence ne doit apparaître. */
+const DEVICE_COMBOS = [['computer', 'desktop'], ['smartphone', 'desktop'], ['tablet', 'desktop'], ['xr-headset', 'vr'], ['xr-headset', 'ar'], ['other', 'desktop']];
+async function dynDevices({ port, L, helpers, admin }) {
+  const { sleep } = helpers;
+  const s0 = await stateOf(port);
+  const target = s0.objects.find((o) => o.selectable !== false);
+  const sigs = [];
+  if (!target) { L.info('device-no-object', 'appareils', 'aucun objet sélectionnable : la batterie d’actions n’est pas jouée'); return; }
+  for (const [kind, mode] of DEVICE_COMBOS) {
+    const c = new SimClient(port, { name: `Banc ${kind}`.slice(0, 20), declare: declarationFields(kind, 'desktop') });
+    await c.ready;
+    try {
+      if (mode !== 'desktop') { c.send({ t: 'mode', mode, ...declarationFields(kind, mode) }); await c.barrier(); }
+      const obj = c.welcome.objects.find((o) => o.id === target.id) ?? target;
+      const cls = c.welcome.domain?.classes?.[obj.classId ?? 'Legacy'];
+      const prop = cls?.properties?.find((p) => p.writableBy?.some((r) => (c.welcome.roles ?? []).includes(r)));
+      const value = prop ? candidateValues(prop).find((v) => JSON.stringify(v) !== JSON.stringify(getPropValue(obj, prop))) : undefined;
+      const outcome = async (label, msg) => {
+        const i = c.mark(); c.send(msg); await c.barrier();
+        const got = c.since(i);
+        return [label, got.filter((m) => m.t === 'deny').map((m) => `deny:${m.reason}`), got.filter((m) => m.t === 'sel' && m.by === c.id).length ? 'sel-moi' : '', got.some((m) => m.t === 'objUpdate') ? 'objUpdate' : '', got.filter((m) => m.t === 'estate').map((m) => `estate:${m.state}`)].flat().filter(Boolean).join(' ');
+      };
+      const steps = [await outcome('select', { t: 'select', id: target.id })];
+      if (prop && value !== undefined) steps.push(await outcome('setParam', { t: 'setParam', id: target.id, key: prop.name, value }));
+      steps.push(await outcome('hover', { t: 'hover', ids: [target.id] }), await outcome('deselect', { t: 'deselect', id: target.id }));
+      const st = await stateOf(port);
+      const me = st.users.find((u) => u.id === c.id);
+      sigs.push({ kind, mode, actions: c.welcome.actions ?? 'tout', roles: c.welcome.roles, canEdit: c.welcome.canEdit, steps, recorded: recordedDevice(me) });
+    } finally { await c.close(); }
+    admin.send({ t: 'a:reset' });
+    await sleep(150);
+  }
+  const ref = sigs[0];
+  const sameAs = (s) => J({ a: s.actions, r: s.roles, e: s.canEdit, s: s.steps }) === J({ a: ref.actions, r: ref.roles, e: ref.canEdit, s: ref.steps });
+  let diff = 0;
+  for (const s of sigs.slice(1)) {
+    if (sameAs(s)) continue;
+    diff++;
+    L.error('device-dependent', `appareil ${s.kind}/${s.mode}`, `droits ou comportement DIFFÉRENTS de ceux de ${ref.kind}/${ref.mode} : ${J({ actions: s.actions, steps: s.steps })} contre ${J({ actions: ref.actions, steps: ref.steps })}`, 'rien ne doit dépendre de l’appareil déclaré : il est déclaré par le client, donc falsifiable (règle de sécurité du lot A)');
+  }
+  for (const s of sigs) if (s.recorded !== `${s.kind}/${s.mode}`) L.warn('device-not-recorded', `appareil ${s.kind}/${s.mode}`, `le serveur a enregistré « ${s.recorded ?? 'aucun appareil'} » au lieu de « ${s.kind}/${s.mode} »`, 'la déclaration d’appareil devrait être consignée (lot A)');
+  if (!diff) L.info('device-independent', 'appareils', `${plural(sigs.length, 'combinaison')} d’appareil / mode (${sigs.map((s) => `${s.kind}/${s.mode}`).join(', ')}) : mêmes droits (${J(ref.actions === 'tout' ? 'tout' : ref.actions.length + ' actions')}), mêmes résultats (${ref.steps.join(' ; ')}) — aucune dépendance à l’appareil`);
+  L.data.dynamic = { combos: sigs };
+}
+
+/* ============================================================================================ orchestration du banc */
+/**
+ * Joue le banc d’essai sur des documents. @param {{model:object, scene:object, source?:object, readErrors?:object[]}} docs
+ * @param {{layers?:string[], onProgress?:(p:object)=>void, signal?:AbortSignal, limits?:object, dynamic?:boolean}} [opts]
+ * @returns {Promise<object>} le rapport (voir domaincheck.js : buildReport)
+ */
+export async function runBench(docs, { layers = LAYER_IDS, onProgress = () => {}, signal = null, limits = {}, dynamic = true } = {}) {
+  const lim = { ...BENCH_LIMITS, ...limits };
+  const t0 = Date.now();
+  const progress = (phase, message, extra = {}) => { try { onProgress({ phase, message, at: Date.now() - t0, ...extra }); } catch { /* un abonné défaillant ne casse pas le banc */ } };
+  const wanted = LAYER_IDS.filter((id) => layers.includes(id));
+  progress('static', 'vérification statique (structure, instanciation, rôles, comportements, procédures, agents, interfaces)');
+  const { layers: results, ctx } = checkStatic(docs, { layers: wanted });
+  const byId = new Map(results.map((l) => [l.id, l]));
+  const notes = [];
+  let sandboxInfo = null;
+  const needDyn = dynamic && ctx.domain && wanted.some((id) => DYNAMIC_LAYERS.includes(id) || id === 'comportements');
+  if (dynamic && !ctx.domain && wanted.some((id) => DYNAMIC_LAYERS.includes(id))) {
+    for (const id of DYNAMIC_LAYERS) if (wanted.includes(id) && !byId.get(id).skipped) byId.get(id).info('dynamic-skipped', 'serveur éphémère', 'part dynamique non jouée : le domaine ne s’instancie pas');
+  }
+  if (needDyn) {
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort(signal.reason ?? 'cancel');
+    if (signal) { if (signal.aborted) ctl.abort(signal.reason ?? 'cancel'); else signal.addEventListener('abort', onAbort, { once: true }); }
+    const timer = setTimeout(() => ctl.abort('timeout'), Math.max(1000, lim.totalMs - (Date.now() - t0)));
+    const helpers = makeWait(ctl.signal);
+    const wantsProc = wanted.includes('procedures') && ctx.model.organisation.procedures.length > 0;
+    const { model, injected } = sandboxModel(docs.model, { inject: wantsProc });
+    let sb = null, admin = null;
+    let current = ['comportements', ...DYNAMIC_LAYERS].find((id) => wanted.includes(id));
+    try {
+      progress('sandbox', 'démarrage du serveur éphémère (processus fils, port aléatoire en boucle locale, données temporaires)');
+      sb = await startSandbox({ model, scene: docs.scene }, { startMs: lim.startMs, signal: ctl.signal });
+      sandboxInfo = { pid: sb.pid, port: sb.port, dir: sb.dir, loopbackOnly: true, injectedAgentClass: injected };
+      admin = new SimClient(sb.port, { role: 'admin', name: 'banc-admin' });
+      await admin.ready;
+      const base = { port: sb.port, ctx, helpers, admin, injected, limits: lim };
+      const run = async (id, label, fn, layerId = id) => {
+        if (!wanted.includes(layerId)) return;
+        current = layerId; progress('layer', label, { layer: layerId });
+        const L = byId.get(layerId);
+        if (L.skipped) return;
+        try { await fn({ ...base, L }); } catch (e) { if (e instanceof BenchAbort) throw e; L.error('dynamic-crashed', 'serveur éphémère', `la part dynamique a échoué : ${e.message}`, 'voir le journal du serveur éphémère'); }
+      };
+      await run('comportements', 'comportements : protocole réel sur le serveur éphémère', dynBehaviors);
+      if (wantsProc && injected) await run('procedures', 'procédures : exécution par des participants simulés', dynProcedures);
+      await run('agents', 'agents : observation de chaque classe', dynAgents);
+      await run('appareils', 'appareils : même batterie d’actions pour chaque classe d’appareil et mode', dynDevices);
+      if (wantsProc && !injected) byId.get('procedures').warn('dynamic-skipped', 'procédures', 'procédures non jouées : classe de participant simulé impossible à ajouter');
+    } catch (e) {
+      const L = byId.get(current);
+      if (e instanceof BenchAbort) {
+        const msg = e.reason === 'timeout' ? `délai global dépassé (${Math.round(lim.totalMs / 1000)} s) : banc interrompu` : 'banc annulé';
+        L.error(e.reason === 'timeout' ? 'bench-timeout' : 'bench-cancelled', 'banc d’essai', msg, e.reason === 'timeout' ? 'réduisez les couches (--layers) ou simplifiez les procédures' : '');
+        for (const id of ['comportements', ...DYNAMIC_LAYERS]) { const x = byId.get(id); if (wanted.includes(id) && x !== L && !x.skipped && !x.data.dynamic) x.info('dynamic-skipped', 'serveur éphémère', `part dynamique non jouée : ${msg}`); }
+      } else {
+        L.error('sandbox-failed', 'serveur éphémère', `impossible de jouer la part dynamique : ${e.message}`, 'le banc statique reste valable ; relancez avec --layers pour le limiter aux couches statiques');
+      }
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+      if (admin) await admin.close().catch(() => {});
+      if (sb) { await sb.stop(); sandboxInfo = { ...sandboxInfo, stopped: sb.child ? sb.child.exitCode !== null || sb.child.signalCode !== null : true, removed: sb.removed }; }
+    }
+  } else if (!dynamic && wanted.some((id) => DYNAMIC_LAYERS.includes(id))) notes.push('part dynamique (serveur éphémère) non jouée à la demande : seule l’analyse statique et la simulation du moteur de comportements ont eu lieu');
+  progress('done', 'terminé');
+  return buildReport({ layers: results, domain: ctx.model ? { id: ctx.model.id, name: ctx.model.name } : { id: docs.model?.id ?? null, name: docs.model?.name ?? null }, source: docs.source ?? null, startedAt: t0, durationMs: Date.now() - t0, sandbox: sandboxInfo, notes });
+}
+
+/* ========================================================================================== service (serveur) */
+/**
+ * Le service du serveur : UN seul banc à la fois ; le domaine est désigné par un IDENTIFIANT de la bibliothèque (jamais un chemin).
+ * @param {{library: import('./domainlib.js').DomainLibrary, limits?: object, run?: Function}} ctx
+ */
+export function createBenchService({ library, limits = {}, run = runBench }) {
+  let current = null;   // { id, layers, startedAt, controller, progress: [], promise }
+  let last = null;
+
+  const readDocs = (entry) => {
+    const read = library.readerFor(entry);
+    const docs = { model: null, scene: null, source: { model: library.shown(entry, entry.modelFile), scene: library.shown(entry, entry.sceneFile) }, readErrors: [] };
+    for (const [key, file, kind] of [['model', entry.modelFile, 'modèle (M1)'], ['scene', entry.sceneFile, 'scène (M0)']]) {
+      try { docs[key] = JSON.parse(read(file).replace(/^﻿/, '')); }
+      catch (e) { docs.readErrors.push({ where: library.shown(entry, file), msg: `${kind} ${e.code === 'ENOENT' ? 'introuvable' : `illisible (${e.message})`}` }); }
+    }
+    return docs;
+  };
+
+  return {
+    get busy() { return !!current; },
+    status() { return { busy: !!current, ...(current ? { id: current.id, layers: current.layers, startedAt: current.startedAt, progress: current.progress.slice(-30) } : {}), ...(last ? { last: { id: last.domain?.id ?? null, status: last.status, at: last.startedAt } } : {}) }; },
+    lastReport() { return last; },
+    cancel() { if (!current) return false; current.controller.abort('cancel'); return true; },
+    /** @returns {{ok:true, promise:Promise<object>}|{ok:false, reason:string, message:string}} */
+    start({ id, layers }, onProgress = () => {}) {
+      if (current) return { ok: false, reason: 'bench-busy', message: `un banc d’essai est déjà en cours (« ${current.id} ») : un seul à la fois` };
+      const entry = library.resolve(id);   // dans la LISTE des dossiers configurés : « .. », un chemin ou un identifiant inconnu n’y figurent pas
+      if (!entry) return { ok: false, reason: 'unknown-domain', message: `domaine inconnu : « ${String(id).slice(0, 60)} » (il n’est pas dans la bibliothèque)` };
+      const want = Array.isArray(layers) && layers.length ? LAYER_IDS.filter((l) => layers.includes(l)) : LAYER_IDS;
+      if (!want.length) return { ok: false, reason: 'invalid-request', message: `couches inconnues (attendu : ${LAYER_IDS.join(', ')})` };
+      const controller = new AbortController();
+      const me = { id: entry.id, layers: want, startedAt: Date.now(), controller, progress: [] };
+      current = me;
+      const emit = (p) => { me.progress.push(p); if (me.progress.length > 80) me.progress.shift(); onProgress(p); };
+      const promise = (async () => {
+        try {
+          const docs = readDocs(entry);
+          const report = await run(docs, { layers: want, signal: controller.signal, limits, onProgress: emit });
+          last = report;
+          return report;
+        } finally { current = null; }
+      })();
+      return { ok: true, promise, id: entry.id, layers: want };
+    },
+  };
+}
+
+export { Layer };

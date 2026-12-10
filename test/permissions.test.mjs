@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   validateDomain, effectiveRoles, allowedActionsOf, actionsOf, mayDo, canDo, roleMatrix, standardRoles, ROLE,
-  PLAYER_ACTIONS, ADMIN_ACTIONS, MONITOR_ACTIONS, CONTROLLED_ACTIONS, UNCONTROLLED_MESSAGES, NEVER_REFUSED,
+  PLAYER_ACTIONS, ADMIN_ACTIONS, MONITOR_ACTIONS, META_ACTIONS, CONTROLLED_ACTIONS, UNCONTROLLED_MESSAGES, NEVER_REFUSED,
 } from '../public/js/metamodel.js';
 import { Domain, loadDomainDocs } from '../server/domain.js';
 import { World, ADMIN_ACTOR, MONITOR_ACTOR, HTTP_MONITOR_ACTOR } from '../server/world.js';
@@ -45,10 +45,10 @@ const sceneWithout = () => ({ ...sceneOf(), assignments: [] });
 
 try {
   section('1. Vocabulaire fermé');
-  const all = [...PLAYER_ACTIONS, ...ADMIN_ACTIONS, ...MONITOR_ACTIONS];
-  check(J(all) === J(CONTROLLED_ACTIONS) && new Set(all).size === all.length, 'CONTROLLED_ACTIONS = joueurs + administration + monitoring, sans doublon', J(all));
+  const all = [...PLAYER_ACTIONS, ...ADMIN_ACTIONS, ...MONITOR_ACTIONS, ...META_ACTIONS];   // lot 3 : META_ACTIONS (a:bench, a:testsession) s'ajoutent au vocabulaire
+  check(J(all) === J(CONTROLLED_ACTIONS) && new Set(all).size === all.length, 'CONTROLLED_ACTIONS = joueurs + administration + monitoring + niveau modèle, sans doublon', J(all));
   check(['select', 'deselect', 'hover', 'point', 'setParam', 'setColor', 'rename', 'addObject', 'removeObject', 'agent', 'a:set', 'a:add', 'a:remove', 'a:settings', 'a:grant', 'a:procedure', 'a:agent', 'a:generate', 'a:domain', 'observe', 'record'].every((a) => CONTROLLED_ACTIONS.includes(a)), 'toutes les actions demandées existent');
-  check(PLAYER_ACTIONS.every((a) => !a.startsWith('a:')) && ADMIN_ACTIONS.every((a) => a.startsWith('a:')), 'convention : les actions d’administration sont préfixées « a: »');
+  check(PLAYER_ACTIONS.every((a) => !a.startsWith('a:')) && [...ADMIN_ACTIONS, ...META_ACTIONS].every((a) => a.startsWith('a:')), 'convention : les actions d’administration sont préfixées « a: »');
   check(UNCONTROLLED_MESSAGES.every((m) => !CONTROLLED_ACTIONS.includes(m)) && ['hello', 'pose', 'log', 'ping', 'stats', 'mode'].every((m) => UNCONTROLLED_MESSAGES.includes(m)), 'les messages d’infrastructure (hello, pose, log, ping, stats, mode) ne sont pas dans le vocabulaire');
   const tpl = organisationTemplate().roles;
   check(tpl.every((r) => r.allowedActions.every((a) => CONTROLLED_ACTIONS.includes(a))), 'les listes de organisationTemplate() n’ont que des actions du vocabulaire', J(tpl.map((r) => r.allowedActions.filter((a) => !CONTROLLED_ACTIONS.includes(a)))));

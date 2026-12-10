@@ -177,11 +177,12 @@ export function parseStepAction(action) {
 
 /* ------------------------------------------------------------------- rôles */
 /** Les rôles du modèle correspondant aux interfaces actuelles (player / éditeur / admin / monitor). */
-export const ROLE = { PARTICIPANT: 'Participant', EDITOR: 'Editeur', ADMIN: 'Admin', MONITOR: 'Moniteur' };
+export const ROLE = { PARTICIPANT: 'Participant', EDITOR: 'Editeur', ADMIN: 'Admin', MONITOR: 'Moniteur', METAADMIN: 'MetaAdmin' };
 
 /** Rôles tenus par une session : « player » = Participant (+ Editeur si l'administrateur lui a donné le droit du pupitre). */
 export function rolesForSession({ iface = 'player', editor = false } = {}) {
   if (iface === 'admin') return [ROLE.ADMIN];
+  if (iface === 'meta') return [ROLE.METAADMIN];   // lot 3 : le niveau « modèle » de l'administration (banc d'essai, sessions de test, domaines)
   if (iface === 'monitor') return [ROLE.MONITOR];
   return editor ? [ROLE.PARTICIPANT, ROLE.EDITOR] : [ROLE.PARTICIPANT];
 }
@@ -209,7 +210,9 @@ export const PLAYER_ACTIONS = ['select', 'deselect', 'hover', 'point', 'setParam
 export const ADMIN_ACTIONS = ['a:add', 'a:set', 'a:remove', 'a:duplicate', 'a:settings', 'a:grant', 'a:reset', 'a:model', 'a:scene', 'a:procedure', 'a:agent', 'a:generate', 'a:domain'];
 /** Monitoring : `observe` = ouvrir la vue de monitoring (WebSocket « monitor »), `record` = démarrer / arrêter / supprimer un enregistrement. */
 export const MONITOR_ACTIONS = ['observe', 'record'];
-export const CONTROLLED_ACTIONS = [...PLAYER_ACTIONS, ...ADMIN_ACTIONS, ...MONITOR_ACTIONS];
+/** Niveau « modèle » (lot 3, rôle MetaAdmin) : `a:bench` = lancer le banc d'essai d'un domaine, `a:testsession` = créer un billet de session de test (« jouer en tant que »). */
+export const META_ACTIONS = ['a:bench', 'a:testsession'];
+export const CONTROLLED_ACTIONS = [...PLAYER_ACTIONS, ...ADMIN_ACTIONS, ...MONITOR_ACTIONS, ...META_ACTIONS];
 /** Messages d'INFRASTRUCTURE : jamais contrôlés (sans eux, plus de connexion, de position ni de journal). `mode` = changement de mode d'affichage (bureau / VR / AR). */
 export const UNCONTROLLED_MESSAGES = ['hello', 'pose', 'log', 'ping', 'stats', 'mode'];
 /**
@@ -278,7 +281,7 @@ export function roleMatrix(domain) {
     for (const a of CONTROLLED_ACTIONS) can[a] = !restricted || list.includes(a) || !!NEVER_REFUSED[a]?.includes(r.id);
     return { id: r.id, actorKind: r.actorKind ?? 'any', restricted, allowed: restricted ? CONTROLLED_ACTIONS.filter((a) => can[a]) : 'all', unknown: list.filter((a) => !CONTROLLED_ACTIONS.includes(a)), can };
   });
-  return { actions: [...CONTROLLED_ACTIONS], groups: { player: [...PLAYER_ACTIONS], admin: [...ADMIN_ACTIONS], monitor: [...MONITOR_ACTIONS] }, roles, neverRefused: Object.fromEntries(Object.entries(NEVER_REFUSED).map(([a, w]) => [a, [...w]])) };
+  return { actions: [...CONTROLLED_ACTIONS], groups: { player: [...PLAYER_ACTIONS], admin: [...ADMIN_ACTIONS], monitor: [...MONITOR_ACTIONS], meta: [...META_ACTIONS] }, roles, neverRefused: Object.fromEntries(Object.entries(NEVER_REFUSED).map(([a, w]) => [a, [...w]])) };
 }
 
 /* ----------------------------------------------------------------- outils */

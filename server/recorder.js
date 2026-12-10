@@ -50,7 +50,7 @@ export class Recorder {
     if (snapshot.procedures?.length) this.write({ type: 'procedures', ts: this.cur.startedAt, procedures: snapshot.procedures });   // le modèle des procédures (phase 3) : l'analyse en a besoin
     for (const u of snapshot.users ?? []) {                    // les joueurs DÉJÀ connectés font partie de la session
       const sys = u.system ? { kind: u.system.kind, caps: u.system.caps } : {};   // lot A : appareil déclaré (absent pour un client ancien ou un agent)
-      this.record({ e: 'join', uid: u.uid, name: u.name, color: u.color, device: u.device, ...sys, existing: true });
+      this.record({ e: 'join', uid: u.uid, name: u.name, color: u.color, device: u.device, ...sys, ...(u.test ? { test: true } : {}), existing: true });
       if (u.mode && u.mode !== 'desktop') this.record({ e: 'mode', uid: u.uid, mode: u.mode, ...sys });
       if (u.pose) this.record({ e: 'pose', uid: u.uid, p: u.pose.p, yaw: u.pose.yaw }, true);
     }
@@ -163,8 +163,9 @@ export class Recorder {
   exists(id) { return REC_ID.test(id) && fs.existsSync(this.file(id)); }
 
   /** L'analyse d'un enregistrement : relue depuis le fichier, ou calculée (et mise en cache) si elle manque. */
-  analysisOf(id, force = false) {
+  analysisOf(id, force = false, opts = null) {
     if (!this.exists(id) || this.cur?.id === id) return null;
+    if (opts?.excludeTest) return analyze(parseRecording(fs.readFileSync(this.file(id), 'utf8')), { excludeTest: true });   // lot 3 : sans les sessions de test (jamais mis en cache)
     const f = this.file(id, 'analysis.json');
     if (!force && fs.existsSync(f)) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* recalculée ci-dessous */ } }
     const a = analyze(parseRecording(fs.readFileSync(this.file(id), 'utf8')));
@@ -218,7 +219,7 @@ export function createRecApi({ rec, snapshot, slog }) {
         }
         if (req.method !== 'GET') return false;
         if (what === 'raw') return download(res, fs.readFileSync(rec.file(id)), 'application/x-ndjson; charset=utf-8', `${id}.jsonl`), true;
-        const a = rec.analysisOf(id);
+        const a = rec.analysisOf(id, false, url.searchParams.get('excludeTest') === '1' ? { excludeTest: true } : null);
         if (!a) return json(res, 409, { ok: false, error: 'enregistrement en cours : arrêtez-le pour obtenir l’analyse' }), true;
         if (what === 'analysis.csv') return download(res, usersCsv(a), 'text/csv; charset=utf-8', `${id}-joueurs.csv`), true;
         if (what === 'selections.csv') return download(res, selectionsCsv(a), 'text/csv; charset=utf-8', `${id}-selections.csv`), true;

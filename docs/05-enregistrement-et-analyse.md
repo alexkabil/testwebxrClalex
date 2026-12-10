@@ -132,6 +132,8 @@ L'identifiant est `rec-AAAAMMJJ-HHMMSS-<nom>` (nom nettoyé : sans accents ni sy
 | `GET /api/rec/<id>/analysis` · `/analysis.csv` · `/selections.csv` · `/raw` | analyse JSON, CSV des joueurs, CSV des sélections, fichier brut |
 | `DELETE /api/rec/<id>` | supprime (en-tête obligatoire) |
 
+**Sessions de test (lot 3)** : un joueur entré avec un billet « jouer en tant que » a son événement `join` marqué `test: true` (avec les rôles forcés). L'analyse le reprend (`users[].test`, `meta.testUsers`, colonne CSV `test` ajoutée **à la fin**, seulement s'il y a une session de test) ; `GET /api/rec/<id>/analysis?excludeTest=1` (et les CSV) **exclut** ces sessions. Sans session de test, rien ne change. Voir [17](17-banc-d-essai-metaadmin.md) § 5.
+
 Les CSV commencent par un BOM UTF-8 (Excel lit correctement les accents) et sont séparés par des virgules.
 
 ---

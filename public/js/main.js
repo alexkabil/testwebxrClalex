@@ -296,7 +296,10 @@ function renderTask() {
 
 net
   .on('welcome', (m) => {
-    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null });
+    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null, test: m.test ?? null });
+    delete net.hello.ticket;   // à usage unique : une reconnexion n'est JAMAIS une session de test (elle serait une session ordinaire)
+    if (m.test) { testWas = true; showTestBadge(m.test); if (renderer.xr.isPresenting) hud.toast('warn', 'SESSION DE TEST'); }
+    else if (testWas) showTestBadge(null, 'SESSION DE TEST TERMINÉE — vous jouez maintenant avec vos droits ordinaires');
     if (m.domain) domain = m.domain;
     entityStates.clear();
     tasks.clear(); renderTask();
@@ -321,6 +324,7 @@ net
   })
   // lot 1 : le serveur a changé de domaine À CHAUD. On reste connecté : seul ce qui dépend du domaine est reconstruit (classes pour l'info-bulle et le
   // pupitre 3D, objets, états des machines, rôles, « Tâche en cours »). Les joueurs présents (users) ne changent pas : le serveur envoie join / leave pour les agents.
+  .on('testEnded', () => { showTestBadge(null, 'SESSION DE TEST TERMINÉE — le domaine a changé'); })
   .on('domainChanged', (m) => {
     Object.assign(me, { canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null });
     if (m.domain) domain = m.domain;
@@ -418,7 +422,26 @@ net
 // lot A : appareil DÉCLARÉ (estimation, jamais vérifiée par le serveur ; voir system.js). `device` reste envoyé tel quel pour les serveurs anciens.
 let sysBase = detectSystem(readEnv(window));
 const sysFor = (mode) => (mode === 'desktop' ? sysBase : systemForMode(sysBase.kind, mode));   // la page 2D garde la détection fine ; VR / AR : valeurs par mode
-net.connect({ token, name: nameInput.value.trim(), device: 'desktop', ua: navigator.userAgent, system: sysBase });
+// lot 3 : billet de session de test (« jouer en tant que ») : `/?ticket=<billet>`. Il est retiré de l'adresse (à usage unique) et joint au premier hello seulement.
+const ticket = (() => {
+  try {
+    const t = new URLSearchParams(location.search).get('ticket');
+    if (!t) return null;
+    history.replaceState(null, '', location.pathname + location.hash);
+    return /^[a-f0-9]{32}$/.test(t) ? t : null;
+  } catch { return null; }
+})();
+let testWas = false;   // cette page a-t-elle été (ou est-elle encore) une session de test ?
+function showTestBadge(test, ended = null) {
+  const el = $('test-badge');
+  if (!el) return;
+  if (ended) { el.textContent = ended; el.classList.add('ended'); el.classList.remove('hidden'); return; }
+  el.classList.remove('ended');
+  if (!test) { el.classList.add('hidden'); return; }
+  el.textContent = `SESSION DE TEST · rôle${test.roles.length > 1 ? 's' : ''} : ${test.roles.join(', ')}${test.kind ? ` · appareil : ${test.kind} / ${test.mode}` : ''}`;
+  el.classList.remove('hidden');
+}
+net.connect({ token, name: nameInput.value.trim(), device: 'desktop', ua: navigator.userAgent, system: sysBase, ...(ticket ? { ticket } : {}) });
 
 /* ------------------------------------------------------------------ XR */
 const supports = { vr: false, ar: false };

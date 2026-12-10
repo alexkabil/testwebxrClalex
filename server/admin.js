@@ -2,7 +2,8 @@
 // Ce module ne connaît NI les sockets NI le serveur HTTP : index.js lui injecte ce dont il a besoin (`ctx`).
 import { validateGlsl } from '../public/js/shared.js';
 import { validateGlb, MAX_MODEL_BYTES } from './store.js';
-import { MAX_OBJECTS, ADMIN_ACTOR } from './world.js';
+import { MAX_OBJECTS, ADMIN_ACTOR, META_ADMIN_ACTOR } from './world.js';
+import { validateTestRequest } from './testsession.js';
 import { instanceToObject } from '../public/js/metamodel.js';
 import { runGenerator, seedFor } from './generators.js';
 import { statusOfResult } from './domainhost.js';
@@ -50,7 +51,7 @@ export function createAdmin(ctx) {
    * Droit d'agir (lot 2) : l'administration est l'acteur ADMIN_ACTOR (rôle « Admin ») ; `a:domain` n'est jamais refusé (anti-verrouillage, voir metamodel.js).
    * Refus : `deny` (reason « forbidden » + action), message d'erreur lisible pour l'interface, avertissement dans le journal et événement dans l'enregistrement.
    */
-  const may = (action) => world.mayDo(ADMIN_ACTOR, action);
+  const may = (action) => ctx.sandbox === true || world.mayDo(ADMIN_ACTOR, action);   // sandbox : serveur éphémère du banc d'essai (lot 3), piloté sans les droits du domaine candidat
   const forbid = (action) => {
     slog('warn', 'admin', `Action « ${action} » refusée (forbidden) : le rôle Admin du domaine ne la permet pas`);
     onDeny({ uid: ADMIN_ACTOR.id, obj: null, reason: 'forbidden', action });
@@ -73,7 +74,59 @@ export function createAdmin(ctx) {
     ];
   }
 
+  /* ------------------------------------------------------------- niveau « modèle » (lot 3, rôle MetaAdmin) */
+  /**
+   * `a:bench` (banc d'essai) et `a:testsession` (billets « jouer en tant que ») : réservés à une connexion d'administration ouverte au niveau « modèle »
+   * (`?role=admin&level=meta` : mêmes contrôles d'accès que l'administration : machine locale ou jeton, origine, en-tête) ET permis par `allowedActions`
+   * du rôle MetaAdmin du domaine (rôle absent du modèle : pas de restriction). Un administrateur ordinaire ne les atteint pas.
+   */
+  function handleMeta(conn, msg) {
+    const action = msg.t;
+    const refuse = (why) => {
+      slog('warn', 'admin', `Action « ${action} » refusée (forbidden) : ${why}`);
+      onDeny({ uid: META_ADMIN_ACTOR.id, obj: null, reason: 'forbidden', action });
+      send(conn, { t: 'deny', id: null, reason: 'forbidden', action, owner: null });
+      send(conn, { t: 'admin:error', msg: `action « ${action} » refusée : ${why}` });
+    };
+    if (!conn.isMeta) return refuse('réservée au rôle MetaAdmin (ouvrez l’administration avec ?level=meta)');
+    if (ctx.sandbox !== true && !world.mayDo(META_ADMIN_ACTOR, action)) return refuse('le rôle MetaAdmin du domaine ne la permet pas (allowedActions)');
+    if (action === 'a:bench') {
+      const bench = ctx.bench?.();
+      if (!bench) return err(conn, 'banc d’essai indisponible');
+      const reply = (m) => send(conn, { t: 'admin:bench', ...m });
+      if (msg.op === 'run') {
+        const r = bench.start({ id: msg.id, layers: msg.layers }, (p) => toAdmins({ t: 'admin:bench', op: 'progress', ...p }));
+        if (!r.ok) { slog('warn', 'admin', `Banc d’essai refusé : ${r.message}`); return reply({ op: 'refused', reason: r.reason, message: r.message }); }
+        slog('info', 'admin', `Banc d’essai lancé : « ${r.id} » (couches : ${r.layers.join(', ')})`);
+        toAdmins({ t: 'admin:bench', op: 'started', id: r.id, layers: r.layers, startedAt: Date.now() });
+        r.promise.then((report) => {
+          slog(report.status === 'échec' ? 'warn' : 'info', 'admin', `Banc d’essai terminé : « ${r.id} » — ${report.status} (${(report.durationMs / 1000).toFixed(1)} s)`);
+          toAdmins({ t: 'admin:bench', op: 'report', report });
+        }).catch((e) => { slog('error', 'admin', `Banc d’essai : ${e.stack || e}`); toAdmins({ t: 'admin:bench', op: 'error', message: String(e.message ?? e).slice(0, 300) }); });
+      } else if (msg.op === 'cancel') {
+        const ok = bench.cancel();
+        reply({ op: 'cancelling', ok });
+      } else if (msg.op === 'status') reply({ op: 'status', ...bench.status() });
+      else if (msg.op === 'last') reply({ op: 'last', report: bench.lastReport() });
+      else err(conn, 'a:bench : op « run », « cancel », « status » ou « last » attendu');
+      return;
+    }
+    // a:testsession : { op: 'create', roles, system?, ttlSec? } | { op: 'revoke' }
+    const tickets = ctx.tickets?.();
+    if (!tickets) return err(conn, 'sessions de test indisponibles');
+    const reply = (m) => send(conn, { t: 'admin:testsession', ...m });
+    if (msg.op === 'create') {
+      const v = validateTestRequest(msg, world.domain);
+      if (!v.ok) { slog('warn', 'admin', `Billet de session de test refusé : ${v.message}`); return reply({ op: 'refused', reason: v.reason, message: v.message }); }
+      const t = tickets.create(v);
+      slog('info', 'admin', `Billet de session de test créé : rôle(s) ${v.roles.join(', ')}${v.device ? `, appareil ${v.device.kind} / ${v.device.mode}` : ''}, valable ${v.ttlSec} s, à usage unique`);
+      reply({ op: 'created', ticket: t.ticket, url: `/?ticket=${t.ticket}`, expiresAt: t.expiresAt, ttlSec: v.ttlSec, roles: v.roles, device: v.device, domain: world.domain.id });
+    } else if (msg.op === 'revoke') reply({ op: 'revoked', count: tickets.revokeAll() });
+    else err(conn, 'a:testsession : op « create » ou « revoke » attendu');
+  }
+
   function handleMessage(conn, msg) {
+    if (msg.t === 'a:bench' || msg.t === 'a:testsession') return handleMeta(conn, msg);
     const activity = ctx.activity, agents = ctx.agents;
     const action = ADMIN_ACTION_OF[msg.t];
     if (action && !may(action)) {

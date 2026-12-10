@@ -113,7 +113,7 @@ export class ActivityEngine {
     const kind = u ? (u.actorKind ?? 'human') : ref.kind;
     const base = u ? this.world.rolesOf(u) : Array.isArray(ref.roles) ? ref.roles : (known?.roles ?? []);
     const actor = { kind, id: ref.id, roles: [...base] };
-    for (const a of this.assignments) if (!actor.roles.includes(a.role) && this.whoMatches(a.who, actor)) actor.roles.push(a.role);
+    if (!u?.forcedRoles) for (const a of this.assignments) if (!actor.roles.includes(a.role) && this.whoMatches(a.who, actor)) actor.roles.push(a.role);   // lot 3 : rôles forcés d'une session de test = exactement ceux demandés
     actor.roles = this.domain.rolesOf(actor);
     if (u) actor.name = u.name; else if (ref.name || known?.name) actor.name = ref.name ?? known.name;
     if (!u) this.views.rememberActor?.(actor);   // un acteur absent du monde (agent) : les vues d'entités (self.holder…) doivent le reconnaître comme tel

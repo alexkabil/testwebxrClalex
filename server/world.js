@@ -93,6 +93,8 @@ export const MONITOR_ACTOR = Object.freeze({ ...actorRef('human', 'monitor'), ro
  * L'appelant des routes HTTP du monitoring (`/api/rec`, `/api/proc`) : la page de monitoring OU l'administration, indiscernables (même machine, mêmes
  * garde-fous). Ses droits sont donc l'UNION des rôles « Moniteur » et « Admin » (lot 2).
  */
+/** Le niveau « modèle » de l'administration (lot 3, rôle MetaAdmin) : banc d'essai, billets de session de test. Un rôle que le modèle ne définit pas n'est pas restreint (comme les autres). */
+export const META_ADMIN_ACTOR = Object.freeze({ ...actorRef('human', 'metaadmin'), roles: Object.freeze(rolesForSession({ iface: 'meta' })) });
 export const HTTP_MONITOR_ACTOR = Object.freeze({ ...actorRef('human', 'monitor'), roles: Object.freeze([...rolesForSession({ iface: 'monitor' }), ...rolesForSession({ iface: 'admin' })]) });
 
 export class World {
@@ -417,7 +419,10 @@ export class World {
   }
 
   /* --------------------------------------------------------- droit éditeur */
-  isEditor(u) { return !!u?.hash && this.editors.has(u.hash); }
+  isEditor(u) {
+    if (u?.forcedRoles) return u.forcedRoles.includes(ROLE.EDITOR);   // lot 3 : session de test, les rôles forcés REMPLACENT ceux de la session (le droit donné par a:grant ne compte pas)
+    return !!u?.hash && this.editors.has(u.hash);
+  }
 
   /** @returns {{ok:boolean, changed?:boolean}} */
   setEditor(userId, on) {
@@ -473,6 +478,7 @@ export class World {
   /** L'acteur avec TOUS ses rôles : ceux de sa session (actorOf, ou ceux de la référence) PLUS les affectations de la scène du domaine. */
   withAssignments(actor) {
     const roles = [...(actor.roles ?? [])];
+    if (this.users.get(actor.id)?.forcedRoles) return { ...actor, roles };   // lot 3 : session de test, rôles forcés = exactement ceux demandés (pas d'affectation de scène en plus)
     for (const a of this.domain.scene?.assignments ?? []) if (!roles.includes(a.role) && this.whoMatches(String(a.who), actor)) roles.push(a.role);
     return { ...actor, roles };
   }
@@ -485,6 +491,7 @@ export class World {
 
   /** Rôles d'un joueur connecté, tels que le modèle les nomme (voir metamodel.js : rolesForSession). */
   rolesOf(u) {
+    if (u?.forcedRoles) return [...u.forcedRoles];   // lot 3 : billet de session de test, les rôles forcés REMPLACENT ceux de la session
     const roles = rolesForSession({ iface: 'player', editor: this.isEditor(u) });
     if (u?.actorKind === 'agent') for (const r of u.extraRoles ?? []) if (!roles.includes(r)) roles.push(r);   // rôle supplémentaire d'un agent (scène : agents[].role)
     return roles;

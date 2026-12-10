@@ -67,8 +67,10 @@ function api(path, opts = {}) {
   return fetch(path, { ...opts, headers });
 }
 
+/** Niveau « modèle » (rôle MetaAdmin, lot 3) : demandé par ?level=meta dans l'adresse de la page ; mêmes contrôles d'accès (machine locale ou jeton, origine). */
+const WANT_META = new URLSearchParams(location.search).get('level') === 'meta';
 function connect() {
-  const q = TOKEN ? `&token=${encodeURIComponent(TOKEN)}` : '';
+  const q = (TOKEN ? `&token=${encodeURIComponent(TOKEN)}` : '') + (WANT_META ? '&level=meta' : '');
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=admin${q}`);
   ws.onopen = () => { state.connected = true; setConn(); };
   ws.onclose = () => { state.connected = false; setConn(); setTimeout(connect, 1500); };
@@ -143,6 +145,9 @@ function onMessage(m) {
     case 'admin:agents': state.agents = m; renderAgents(); break;
     case 'admin:generate': onGenerate(m); break;
     case 'admin:domain': onDomain(m); break;
+    case 'admin:level': state.meta = !!m.meta; renderLevel(); break;
+    case 'admin:bench': onBench(m); break;
+    case 'admin:testsession': onTestSession(m); break;
     case 'admin:saved': setSaved(`✓ Sauvegardé ${hms(m.at)}`, 'ok'); break;
     case 'admin:error': toast(m.msg, 'err', 7000); break;
     case 'state':
@@ -692,7 +697,8 @@ function onDomain(m) {
     clearHistory(); select(null); state.genPreview = null;
     toast(`Domaine en service : ${m.current.active ? m.current.name || m.current.id : 'aucun (monde d’origine)'} — ${m.info.objects} objets`, 'ok', 5000);
     if (dom.data) dom.data.current = m.current;
-    if ($('#ddlg')) send({ t: 'a:domain', op: 'list' });
+    if ($('#ddlg') || $('#bdlg')) send({ t: 'a:domain', op: 'list' });
+    if ($('#bdlg')) renderBench();
     return;
   }
   // réponse à MA demande de changement (load / reload / none)
@@ -704,6 +710,124 @@ function onDomain(m) {
     toast(`Changement de domaine refusé : ${m.message}`, 'err', 8000);
   }
   renderDomains();
+  if ($('#bdlg')) { bench.msg = { kind: m.ok ? 'ok' : 'err', text: m.ok ? `Domaine « ${m.to.id ?? 'aucun'} » en service (${m.objects} objets). Sauvegarde ${m.backup}.` : `Chargement refusé — rien n’a été modifié : ${m.message}` }; renderBench(); }
+}
+
+/* ------------------------------------------------------------------------ banc d'essai (lot 3, niveau MetaAdmin) */
+// Le banc d'essai vérifie un domaine de la bibliothèque COUCHE PAR COUCHE, dans un serveur éphémère isolé du monde vivant (il ne le modifie jamais). Du rapport on peut :
+// l'exporter (JSON, texte), le « charger pour de bon » (rechargement à chaud avec sauvegarde, lot 1) ou « jouer en tant que » un rôle / un appareil (billet de session de test).
+const BENCH_LAYERS = [['structure', 'Structure'], ['instanciation', 'Instanciation'], ['roles', 'Rôles et droits'], ['comportements', 'Comportements'], ['procedures', 'Procédures'], ['agents', 'Agents'], ['interfaces', 'Interfaces'], ['appareils', 'Appareils']];
+const bench = { id: null, layers: BENCH_LAYERS.map((l) => l[0]), running: false, progress: [], report: null, msg: null, ticket: null, as: { roles: [], kind: '', mode: 'desktop' } };
+const STATUS_MARK = { ok: '✔', avertissement: '⚠', échec: '✗', 'non exécutée': '–' };
+function renderLevel() {
+  const el = $('#level'), meta = !!state.meta;
+  if (!el) return;
+  el.textContent = meta ? 'MetaAdmin' : 'Admin';
+  el.className = `pill ${meta ? 'ok' : ''}`;
+  el.style.cursor = 'pointer';
+  el.onclick = () => { const u = new URL(location.href); if (meta) u.searchParams.delete('level'); else u.searchParams.set('level', 'meta'); location.href = u.toString(); };
+  $('#bench-badge').textContent = meta ? 'MetaAdmin' : 'Admin';
+  if ($('#bdlg')) renderBench();
+}
+/** Le rapport en texte brut (même présentation que `npm run bench`). */
+function reportToText(r) {
+  const out = [`BANC D’ESSAI — domaine « ${r.domain?.id ?? '?'} »${r.domain?.name ? ` (${r.domain.name})` : ''}`, `Résultat global : ${STATUS_MARK[r.status]} ${r.status.toUpperCase()} — ${new Date(r.startedAt).toISOString()}, ${(r.durationMs / 1000).toFixed(1)} s`, ''];
+  for (const l of r.layers) {
+    out.push(`${STATUS_MARK[l.status]} ${l.title} — ${l.status}${l.summary ? ` : ${l.summary}` : ''}`);
+    for (const f of l.findings) { out.push(`    ${{ error: 'ERREUR ', warn: 'avert. ', info: 'info   ' }[f.level]}${f.where ? `[${f.where}] ` : ''}${f.message}`); if (f.advice) out.push(`             → ${f.advice}`); }
+  }
+  for (const n of r.notes ?? []) out.push('', `Note : ${n}`);
+  return out.join('\n');
+}
+function download(name, text, type) {
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function openBench() {
+  if ($('#bdlg')) return;
+  const dlg = h('div', { id: 'bdlg', class: 'dlg' }, h('div', { class: 'box bench', style: 'width:min(980px,96vw);max-height:92vh;overflow:auto' }));
+  dlg.addEventListener('pointerdown', (e) => { if (e.target === dlg) $('#bdlg')?.remove(); });
+  dlg.addEventListener('click', onBenchClick);
+  dlg.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.id === 'bench-domain') bench.id = t.value;
+    else if (t.dataset.blayer) bench.layers = BENCH_LAYERS.map((l) => l[0]).filter((id) => id === t.dataset.blayer ? t.checked : bench.layers.includes(id));
+    else if (t.dataset.arole) { bench.as.roles = [...dlg.querySelectorAll('[data-arole]')].filter((x) => x.checked).map((x) => x.dataset.arole); renderBench(); }
+    else if (t.id === 'as-kind') { bench.as.kind = t.value; renderBench(); }
+    else if (t.id === 'as-mode') { bench.as.mode = t.value; renderBench(); }
+  });
+  document.body.appendChild(dlg);
+  if (!dom.data) send({ t: 'a:domain', op: 'list' });
+  send({ t: 'a:bench', op: 'status' });
+  if (!bench.report) send({ t: 'a:bench', op: 'last' });   // le dernier rapport du serveur (la page a pu être rechargée)
+  renderBench();
+}
+function renderBench() {
+  const box = $('#bdlg .box');
+  if (!box) return;
+  const lib = dom.data?.library ?? [];
+  if (!bench.id) bench.id = dom.data?.current?.libraryId ?? lib.find((e) => e.ok)?.id ?? lib[0]?.id ?? null;
+  const rep = bench.report;
+  const inService = rep && state.domain.id && rep.domain?.id === state.domain.id;
+  const roles = (state.domain.roles ?? []).filter((r) => r.actorKind !== 'agent');
+  const layersHtml = rep ? rep.layers.map((l) => `<details class="layer" ${l.status === 'échec' || l.status === 'avertissement' ? 'open' : ''}><summary><span class="st ${l.status === 'non exécutée' ? 'na' : l.status}">${STATUS_MARK[l.status]} ${esc(l.status)}</span><b>${esc(l.title)}</b><span style="color:var(--dim);font-weight:400">${esc(l.summary)}</span></summary>
+      ${l.findings.length ? l.findings.map((f) => `<div class="finding ${f.level}"><span class="lv">${{ error: 'ERREUR', warn: 'avertissement', info: 'info' }[f.level]}</span>${f.where ? `<code>${esc(f.where)}</code> ` : ''}${esc(f.message)}${f.advice ? `<div class="adv">→ ${esc(f.advice)}</div>` : ''}</div>`).join('') : '<div class="finding info">aucun constat</div>'}</details>`).join('') : '';
+  box.innerHTML = `<div style="font-weight:700;font-size:15px">Banc d’essai de domaine</div>
+    ${state.meta ? '' : '<div class="msg err">Réservé au rôle MetaAdmin : l’administration est ouverte au niveau « Admin ». Cliquez sur « Admin » (en haut) pour passer au niveau modèle, ou ouvrez cette page avec <code>?level=meta</code>. Mêmes contrôles d’accès (machine locale ou jeton).</div>'}
+    <div class="msg info">Chaque couche est vérifiée sur une COPIE du domaine ; les parties dynamiques (procédures, agents, appareils) sont jouées dans un serveur éphémère (processus fils, port aléatoire en boucle locale, données temporaires) : le monde en cours n’est jamais touché.</div>
+    <div class="bar" style="padding:6px 0;border:0;flex-wrap:wrap">
+      <label style="color:var(--dim)">Domaine <select id="bench-domain" ${bench.running ? 'disabled' : ''}>${lib.map((e) => `<option value="${esc(e.id)}" ${e.id === bench.id ? 'selected' : ''}>${esc(e.id)}${e.ok ? '' : ' (invalide)'}</option>`).join('') || '<option>(bibliothèque vide)</option>'}</select></label>
+      <span class="layers-pick">${BENCH_LAYERS.map(([id, label]) => `<label><input type="checkbox" data-blayer="${id}" ${bench.layers.includes(id) ? 'checked' : ''} ${bench.running ? 'disabled' : ''}> ${esc(label)}</label>`).join('')}</span>
+      <span style="flex:1"></span>
+      <button id="bench-run" data-bact="run" class="primary" ${state.meta && !bench.running && bench.id ? '' : 'disabled'}>Lancer le banc d’essai</button>
+      <button data-bact="cancel" class="danger" ${bench.running ? '' : 'disabled'}>Annuler</button></div>
+    ${bench.msg ? `<div class="msg ${bench.msg.kind}" style="white-space:pre-wrap">${esc(bench.msg.text)}</div>` : ''}
+    ${bench.running || bench.progress.length ? `<div class="prog">${bench.running ? '⏳ ' : ''}${esc(bench.progress.slice(-6).map((p) => `[${(p.at / 1000).toFixed(1)} s] ${p.message}`).join('\n'))}</div>` : ''}
+    ${rep ? `<div class="msg ${rep.status === 'ok' ? 'ok' : rep.status === 'échec' ? 'err' : 'info'}" style="margin-top:8px"><b>${STATUS_MARK[rep.status]} Résultat global : ${esc(rep.status)}</b> — domaine « ${esc(rep.domain?.id ?? '?')} », ${(rep.durationMs / 1000).toFixed(1)} s${rep.sandbox ? ` · serveur éphémère : port ${rep.sandbox.port}, arrêté ${rep.sandbox.stopped ? '✔' : '✗'}, dossier temporaire supprimé ${rep.sandbox.removed ? '✔' : '✗'}` : ''}${(rep.notes ?? []).map((n) => `<br>${esc(n)}`).join('')}</div>
+      <div id="bench-layers">${layersHtml}</div>
+      <div class="bar" style="padding:8px 0;border:0;flex-wrap:wrap"><button data-bact="json">Exporter (JSON)</button><button data-bact="text">Exporter (texte)</button><span style="flex:1"></span>
+        <button data-bact="load" class="danger" ${state.meta && rep.layers.every((l) => l.status !== 'échec') ? '' : 'disabled'} title="${rep.layers.some((l) => l.status === 'échec') ? 'Une couche est en échec : le domaine ne devrait pas être chargé' : 'Rechargement à chaud avec sauvegarde de l’ancien monde (lot 1) ; les joueurs restent connectés'}">Charger pour de bon…</button></div>
+      <div class="grp"><div class="hd">Jouer en tant que…</div>
+        <div class="msg info">Ouvre le client joueur dans un nouvel onglet avec un billet à usage unique (5 minutes) : les rôles choisis REMPLACENT ceux de la session (pas de cumul avec les droits d’administration) et l’appareil / mode choisi est DÉCLARÉ. La session est marquée « test » (badge visible, marqueur dans l’enregistrement). Le domaine en service doit être celui du rapport${inService ? '' : ' — ce n’est pas le cas : chargez-le d’abord'}.</div>
+        <div class="layers-pick">${roles.map((r) => `<label><input type="checkbox" data-arole="${esc(r.id)}" ${bench.as.roles.includes(r.id) ? 'checked' : ''}> ${esc(r.id)}</label>`).join('') || '<i style="color:var(--dim)">aucun rôle dans le domaine en service</i>'}</div>
+        <div class="bar" style="padding:0;border:0"><label style="color:var(--dim)">Appareil <select id="as-kind"><option value="">(le vrai appareil)</option>${['computer', 'smartphone', 'tablet', 'xr-headset', 'other'].map((k) => `<option ${bench.as.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+          <label style="color:var(--dim)">Mode <select id="as-mode">${['desktop', 'vr', 'ar'].map((k) => `<option ${bench.as.mode === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+          <span style="flex:1"></span><button data-bact="play" class="primary" ${state.meta && inService && bench.as.roles.length ? '' : 'disabled'}>Jouer en tant que…</button></div>
+        ${bench.ticket ? `<div class="msg ok">Billet créé (valable ${bench.ticket.ttlSec} s, à usage unique) pour le(s) rôle(s) ${esc(bench.ticket.roles.join(', '))}. <a href="${esc(bench.ticket.url)}" target="_blank" rel="noopener" style="color:var(--accent)">Ouvrir la session de test ↗</a></div>` : ''}</div>` : ''}
+    <div class="btns" style="display:flex;justify-content:flex-end"><button class="primary" data-bact="close">Fermer</button></div>`;
+}
+async function onBenchClick(e) {
+  const b = e.target.closest('[data-bact]');
+  if (!b || b.disabled) return;
+  const act = b.dataset.bact;
+  if (act === 'close') return $('#bdlg')?.remove();
+  if (act === 'run') { bench.msg = null; bench.progress = []; bench.running = true; send({ t: 'a:bench', op: 'run', id: bench.id, layers: bench.layers }); renderBench(); return; }
+  if (act === 'cancel') { send({ t: 'a:bench', op: 'cancel' }); return; }
+  if (act === 'json') return download(`banc-essai-${bench.report.domain?.id ?? 'domaine'}.json`, JSON.stringify(bench.report, null, 2), 'application/json');
+  if (act === 'text') return download(`banc-essai-${bench.report.domain?.id ?? 'domaine'}.txt`, reportToText(bench.report), 'text/plain');
+  if (act === 'load') {
+    const id = bench.report.domain?.id, entry = (dom.data?.library ?? []).find((x) => x.domainId === id) ?? (dom.data?.library ?? []).find((x) => x.id === bench.id);
+    const text = `Charger « ${entry?.id ?? id} » pour de bon ?\n\nLe monde actuel (${state.objects.size} objets) sera REMPLACÉ par l’état initial du domaine ; une sauvegarde est faite avant ; procédures terminées, agents retirés, sélections libérées ; les joueurs restent connectés.${bench.report.status === 'avertissement' ? '\n\nLe banc d’essai a des avertissements (voir le rapport).' : ''}`;
+    if (!(await modal(text, [['Annuler', false], ['Charger pour de bon', true, 'danger']]))) return;
+    dom.busy = true; send({ t: 'a:domain', op: 'load', id: entry?.id ?? bench.id, state: 'scene', force: false });
+    bench.msg = { kind: 'info', text: 'Chargement en cours…' }; renderBench(); return;
+  }
+  if (act === 'play') {
+    bench.ticket = null;
+    send({ t: 'a:testsession', op: 'create', roles: bench.as.roles, ...(bench.as.kind ? { device: { kind: bench.as.kind, mode: bench.as.mode } } : {}) });
+  }
+}
+function onBench(m) {
+  if (m.op === 'progress') { bench.progress.push({ at: m.at, message: m.message }); if ($('#bdlg')) renderBench(); return; }
+  if (m.op === 'started') { bench.running = true; bench.progress = []; if ($('#bdlg')) renderBench(); return; }
+  if (m.op === 'report') { bench.running = false; bench.report = m.report; bench.msg = null; if ($('#bdlg')) renderBench(); toast(`Banc d’essai : ${m.report.status}`, m.report.status === 'échec' ? 'err' : 'ok', 4000); return; }
+  if (m.op === 'refused' || m.op === 'error') { bench.running = false; bench.msg = { kind: 'err', text: m.message }; if ($('#bdlg')) renderBench(); return; }
+  if (m.op === 'status') { bench.running = !!m.busy; if (m.busy) bench.progress = m.progress ?? []; if ($('#bdlg')) renderBench(); return; }
+  if (m.op === 'last') { if (m.report) bench.report = m.report; if ($('#bdlg')) renderBench(); }
+}
+function onTestSession(m) {
+  if (m.op === 'created') { bench.ticket = m; renderBench(); window.open(m.url, '_blank', 'noopener'); return; }
+  if (m.op === 'refused') { bench.ticket = null; bench.msg = { kind: 'err', text: `Billet refusé : ${m.message}` }; renderBench(); }
 }
 
 /* ------------------------------------------------------------------------ générateurs (phase 5) */
@@ -1429,6 +1553,8 @@ bindUi();
   $('#btn-undo').onclick = undo; $('#btn-redo').onclick = redo; syncHistoryButtons();
   bindGenerators();
   $('#btn-domains').onclick = openDomains;
+  $('#btn-bench').onclick = openBench;
+  renderLevel();
   $('#btn-settings').onclick = openSettings;
   $('#list').ondblclick = (e) => { const it = e.target.closest('.item'); if (it) centerOn(it.dataset.id); };
   $('#players').onclick = (e) => {

@@ -269,6 +269,8 @@ L'administration utilise la WebSocket `/ws?role=admin` (lecture de l'état comme
 | `a:agent` | `op: add | start | remove | pause | resume`, `class`, `name?`, `seed?`, `role?`, `id` | agents virtuels (phase 4, avec un domaine qui déclare des classes d'agent) : ajoute, démarre un agent déclaré par la scène, retire, met en pause ; réponse `admin:agents` ([11 — agents](11-agents.md) § 10) |
 | `a:generate` | `op: preview | apply | undo | redo`, `generator`, `seed?`, `mode?: merge | replace`, `params?`, `n` | générateurs d'environnement (phase 5, avec un domaine qui en déclare) : aperçu sans effet, application (ajouter / remplacer), annuler / rétablir ; réponse `admin:generate` ([12 — générateurs](12-generateurs.md) § 8) |
 | `a:domain` | `op: list | validate | load | reload | none | backups`, `id?`, `state?: scene | keep`, `force?` | **domaines** (lot 1) : liste la bibliothèque (validée, sans charger), valide, charge, recharge ou retire le domaine **à chaud** ; réponse `admin:domain` ([14 — rechargement et bibliothèque de domaines](14-rechargement-et-bibliotheque-de-domaines.md)) |
+| `a:bench` | `op: run | cancel | status | last`, `id?`, `layers?` | **banc d'essai** (lot 3, niveau MetaAdmin seulement : `/ws?role=admin&level=meta`) : vérifie un domaine de la bibliothèque couche par couche, dans un serveur éphémère isolé ; voir [17](17-banc-d-essai-metaadmin.md) |
+| `a:testsession` | `op: create | revoke`, `roles`, `device?`, `ttlSec?` | **billet de session de test** (lot 3, niveau MetaAdmin) : « jouer en tant que » des rôles forcés et un appareil / mode déclarés ; à usage unique, 5 minutes |
 | `a:reset` | — | revient aux 24 objets d'origine |
 | `a:modelDelete` | `id` | supprime un modèle de la bibliothèque (s'il n'est pas utilisé) |
 

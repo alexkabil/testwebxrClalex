@@ -8,7 +8,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { ensureCert, lanAddresses } from './cert.js';
 import { World, PALETTE, SHAPES, ADMIN_ACTOR, MONITOR_ACTOR, HTTP_MONITOR_ACTOR } from './world.js';
-import { rolesForSession, validateAclMessage, PLAYER_ACTIONS } from '../public/js/metamodel.js';
+import { rolesForSession, validateAclMessage, PLAYER_ACTIONS, ROLE } from '../public/js/metamodel.js';
 import { Store } from './store.js';
 import { createAdmin } from './admin.js';
 import { Recorder, createRecApi } from './recorder.js';
@@ -16,7 +16,9 @@ import { readBody } from './admin.js';
 import { Domain, DomainError, loadDomainFiles, sceneFileFor, resolveDomainPath } from './domain.js';
 import { createEngines, createDomainHost, writeBackup } from './domainhost.js';
 import { DomainLibrary } from './domainlib.js';
-import { normalizeSystem, normalizeMode } from '../public/js/system.js';
+import { createBenchService } from './bench.js';
+import { createTicketStore } from './testsession.js';
+import { normalizeSystem, normalizeMode, forceDevice, forcedDeviceView, describeForcedDevice, withoutDeclaration } from '../public/js/system.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -29,6 +31,10 @@ const ALLOW_REMOTE_MONITOR = process.env.ALLOW_REMOTE_MONITOR === '1';
 const ALLOW_REMOTE_ADMIN = process.env.ALLOW_REMOTE_ADMIN === '1';
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
+// Adresse d'écoute : toutes les interfaces (casques sur le réseau local) par défaut ; le serveur ÉPHÉMÈRE du banc d'essai (lot 3) l'impose en boucle locale.
+const BIND_HOST = process.env.BIND_HOST || '0.0.0.0';
+// Serveur éphémère du banc d'essai (lot 3) : l'administration n'y est pas soumise aux droits du domaine candidat (le banc doit pouvoir le piloter). Jamais défini par un opérateur ordinaire.
+const SANDBOX = process.env.XR_SANDBOX === '1';
 const POSE_HZ = 15;
 const MAX_LOGS = 1500;
 
@@ -50,6 +56,8 @@ Serveur non démarré : corrigez le modèle (option DOMAIN=${process.env.DOMAIN}
 }
 
 const world = new World({ domain });
+/** Billets de session de test (lot 3) : en mémoire, à usage unique, à durée courte (server/testsession.js). */
+const tickets = createTicketStore();
 const store = new Store(DATA_DIR);
 const savedWorld = store.loadWorld();
 // DOMAIN_RESET=1 (avec DOMAIN) : repartir de l'ÉTAT INITIAL du domaine (scène M0 + générateurs) au lieu de relire world.json. L'ancien world.json n'est jamais
@@ -92,7 +100,7 @@ const recApi = createRecApi({
   rec, slog,
   snapshot: () => ({   // ce que l'enregistrement doit savoir au démarrage : la scène, les joueurs déjà connectés (et, phase 3, les procédures)
     objects: world.liteObjects(),
-    users: [...world.users.values()].map((u) => ({ uid: u.id, name: u.name, color: u.color, device: u.device, mode: u.mode, ...(u.system ? { system: { kind: u.system.kind, caps: u.system.caps } } : {}), pose: u.pose ? headInfo(u.pose.h) : null })),
+    users: [...world.users.values()].map((u) => ({ uid: u.id, name: u.name, color: u.color, device: u.device, mode: u.mode, ...(u.system ? { system: { kind: u.system.kind, caps: u.system.caps } } : {}), ...(u.test ? { test: true } : {}), pose: u.pose ? headInfo(u.pose.h) : null })),
     ...(activity ? activity.recordingSnapshot() : {}),
   }),
 });
@@ -283,6 +291,9 @@ const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ''
 const finiteArr = (a, n, lim = 1000) =>
   Array.isArray(a) && a.length === n && a.every((x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= lim);
 
+/** La marque d'une session de test dans l'enregistrement (rien pour un joueur ordinaire). */
+const testMarker = (u) => (u.test ? { test: true, roles: u.forcedRoles } : {});
+
 /** Seau à jetons par joueur et par type d'action : `burst` actions d'un coup, puis `perSec` par seconde. */
 function takeToken(user, key, burst, perSec) {
   const now = Date.now();
@@ -317,6 +328,7 @@ function snapshot() {
     ...world.publicUser(u),
     ip: u.conn.ip, rtt: u.rtt, fps: u.fps, xr: u.xr, mode: u.mode, ua: u.ua,
     ...(u.system ? { system: { kind: u.system.kind, mode: u.system.mode, caps: u.system.caps, declared: true } } : {}),   // lot A : appareil DÉCLARÉ (monitoring seulement ; jamais diffusé aux joueurs)
+    ...(u.test ? { test: { roles: u.forcedRoles, ...forcedDeviceView(u) } } : {}),   // lot 3 : session de test (billet « jouer en tant que »)
     head: u.pose?.h ?? null, hands: u.pose?.c ?? [],
     sel: [...world.objects.values()].filter((o) => o.sel === u.id).map((o) => o.id),
     connectedAt: u.connectedAt, msgIn: u.conn.msgIn, msgOut: u.conn.msgOut, errors: u.errors,
@@ -360,6 +372,18 @@ function handleClientMessage(conn, msg) {
     // lot A : l’appareil DÉCLARÉ (jamais cru pour un droit : il ne sert qu’à l’analyse et, plus tard, à adapter l’interface). Client ancien : rien n’est envoyé, rien ne change.
     const declared = normalizeSystem(msg.system);
     if (declared) u.system = { kind: declared.kind, mode: 'desktop', caps: declared.caps, declared: true };
+    // lot 3 : billet de session de test (« jouer en tant que »). Un billet absent, périmé, déjà utilisé ou forgé est ignoré SANS rien dire : le joueur entre comme
+    // un joueur ordinaire, sans aucun privilège. Un billet valide FORCE les rôles (qui remplacent ceux de la session) et, s'il en porte un, l'appareil / mode déclaré.
+    if (typeof msg.ticket === 'string') {
+      const t = tickets.consume(msg.ticket);
+      const rolesOk = t && t.roles.every((r) => (world.domain.active ? world.domain.roleDefs.some((d) => d.id === r && d.actorKind !== 'agent') : [ROLE.PARTICIPANT, ROLE.EDITOR].includes(r)));
+      if (rolesOk) {
+        u.forcedRoles = [...t.roles];
+        if (t.device) forceDevice(u, t.device);   // ÉCRITURE de la déclaration forcée (jamais une lecture pour décider)
+        u.test = { at: Date.now() };
+        slog('info', 'server', `${u.name} joue en SESSION DE TEST : rôle(s) ${u.forcedRoles.join(', ')}${describeForcedDevice(u)}`, u);
+      } else if (t) slog('warn', 'server', 'Un billet de session de test a été ignoré : ses rôles ne sont pas ceux du domaine en service');
+    }
     send(conn, {
       t: 'welcome', id: u.id, color: u.color, name: u.name,
       users: [...world.users.values()].filter((x) => x.id !== u.id).map((x) => world.publicUser(x)),
@@ -370,6 +394,7 @@ function handleClientMessage(conn, msg) {
       ...(behavior ? { states: behavior.snapshotStates() } : {}),   // état des machines (informatif ; le client peut l'ignorer)
       domain: world.domain.describe(),        // les classes (propriétés, droits) : l'info-bulle et le pupitre en sont générés
       roles: world.rolesOf(u),                // mes rôles dans le modèle (Participant, Editeur)
+      ...(u.test ? { test: { roles: u.forcedRoles, ...forcedDeviceView(u) } } : {}),   // lot 3 : session de test (le client affiche un badge)
       ...actionsField(u),                     // lot 2 : mes actions effectives (Role.allowedActions) — clé ABSENTE = toutes, [] = aucune ; confort d'interface, le serveur reste l'autorité
       palette: PALETTE,                       // couleurs proposées dans le menu (la liste appartient au serveur)
       canEdit: world.isEditor(u),             // droit « éditeur » : pupitre 3D d'ajout / retrait d'objets
@@ -377,7 +402,7 @@ function handleClientMessage(conn, msg) {
       poseHz: POSE_HZ,
     });
     broadcast({ t: 'join', user: world.publicUser(u) }, u.id);
-    rec.record({ e: 'join', uid: u.id, name: u.name, color: u.color, device: u.device, ...(u.system ? { kind: u.system.kind, caps: u.system.caps } : {}) });
+    rec.record({ e: 'join', uid: u.id, name: u.name, color: u.color, device: u.device, ...(u.system ? { kind: u.system.kind, caps: u.system.caps } : {}), ...testMarker(u) });
     slog('info', 'net', `${u.name} connecté (${u.device}, ${conn.ip}) — couleur ${u.color}`, u, { pub: true });
     if (activity) track(() => activity.actorJoined(world.actorOf(u.id)));   // procédures à démarrage automatique
     return;
@@ -386,6 +411,7 @@ function handleClientMessage(conn, msg) {
 
   // lot 2 : `Role.allowedActions`. Même chemin pour les joueurs ET les agents. Sans domaine : tout est permis (aucun coût). Les messages d'infrastructure
   // (hello, pose, log, ping, stats, mode) ne sont jamais contrôlés ; addObject / removeObject le sont plus bas, APRÈS le droit « éditeur » (ordre des refus d'avant conservé).
+  if (msg.t === 'mode' && user.forcedSystem) msg = withoutDeclaration(msg);   // lot 3 : un appareil FORCÉ par un billet de test ne se redéclare pas (le mode d'affichage, lui, suit le vrai client)
   if (world.domain.active && PLAYER_ACTIONS.includes(msg.t) && msg.t !== 'addObject' && msg.t !== 'removeObject') {
     if (!authorize(world.actorOf(user.id), msg.t, { user, conn, id: typeof msg.id === 'string' ? clean(msg.id, 40) || null : null })) return;
   }
@@ -654,6 +680,9 @@ const admin = createAdmin({
   get activity() { return activity; },   // les moteurs changent avec le domaine (lot 1) : l'administration les lit à chaque message
   get agents() { return agents; },
   domainHost: () => domainHost,
+  sandbox: SANDBOX,
+  bench: () => bench,       // lot 3 : banc d'essai (créé plus bas, avec la bibliothèque de domaines)
+  tickets: () => tickets,   // lot 3 : billets de session de test
   onScene: (ev) => rec.record({ e: 'scene', ...ev }),
   onDeny: (ev) => rec.record({ e: 'deny', ...ev }),
   toPlayers: (m) => toPlayers(m),
@@ -664,6 +693,8 @@ const admin = createAdmin({
 // Bibliothèque : DOMAINS_DIR (liste de dossiers séparés par « ; » sous Windows, « : » ailleurs ; défaut : domains/ du projet), plus DATA_DIR/derived s'il existe.
 const domainDirs = [...(process.env.DOMAINS_DIR ? process.env.DOMAINS_DIR.split(path.delimiter).filter(Boolean) : ['domains']).map((d) => path.resolve(ROOT, d)), path.join(DATA_DIR, 'derived')];
 const domainLibrary = new DomainLibrary({ dirs: [...new Set(domainDirs)] });
+/** Banc d'essai de domaine (lot 3) : un seul à la fois, dans un serveur éphémère ; le domaine est désigné par un identifiant de la bibliothèque. */
+const bench = createBenchService({ library: domainLibrary });
 
 /** Journal : les rôles dont le modèle RESTREINT les actions (allowedActions non vide) ; tout rôle absent de cette liste est sans restriction. */
 function logRights(dom) {
@@ -684,6 +715,8 @@ function announceDomainChange(info) {
     if (u.conn.virtual) continue;   // un agent n'a pas de client ; ceux du nouveau domaine entrent après cette annonce
     send(u.conn, { ...base, roles: world.rolesOf(u), canEdit: world.isEditor(u), ...actionsField(u) });
   }
+  // lot 3 : une session de test est liée au domaine pour lequel son billet a été créé ; elle prend fin avec lui (ses rôles forcés n'auraient plus de sens)
+  for (const u of [...world.users.values()]) if (u.test && !u.conn.virtual) { send(u.conn, { t: 'testEnded', reason: 'domain-changed' }); try { u.conn.ws.close(4001, 'test session ended'); } catch { /* déjà fermée */ } }
   for (const m of admin.initMessages()) toAdmins(m);
   toAdmins({ t: 'admin:domain', op: 'changed', current: domainHost.status(), info: { op: info.op, state: info.state, from: info.from?.id ?? null, to: info.to?.id ?? null, backup: info.backup, objects: info.objects, stopped: info.stopped } });
   logRights(world.domain);
@@ -818,6 +851,7 @@ function onUpgrade(req, socket, head) {
   if (url.pathname !== '/ws') return socket.destroy();
   const role = url.searchParams.get('role');
   const isAdmin = role === 'admin';
+  const isMeta = isAdmin && url.searchParams.get('level') === 'meta';   // lot 3 : l'administration au niveau « modèle » (rôle MetaAdmin) : mêmes contrôles d'accès que l'administration
   const isMonitor = role === 'monitor' || isAdmin;
   const refuse = () => { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); };
   if (isMonitor && !originOk(req)) return refuse();   // anti « WebSocket inter-sites »
@@ -827,7 +861,7 @@ function onUpgrade(req, socket, head) {
   if (role === 'monitor' && !authorize(MONITOR_ACTOR, 'observe')) return refuse();
   wss.handleUpgrade(req, socket, head, (ws) => {
     const conn = {
-      ws, isMonitor, isAdmin, user: null, alive: true, msgIn: 0, msgOut: 0,
+      ws, isMonitor, isAdmin, isMeta, user: null, alive: true, msgIn: 0, msgOut: 0,
       ip: (req.socket.remoteAddress || '').replace(/^::ffff:/, ''),
     };
     connByWs.set(ws, conn);
@@ -856,6 +890,7 @@ function onUpgrade(req, socket, head) {
       if (isAdmin) {
         admins.add(conn);
         for (const m of admin.initMessages()) send(conn, m);
+        send(conn, { t: 'admin:level', meta: isMeta });   // lot 3 : niveau « modèle » (MetaAdmin) ou administration ordinaire
       }
     }
   });
@@ -910,8 +945,8 @@ const { key, cert, reused } = await ensureCert(path.join(ROOT, 'certs'), lan.map
 const httpsServer = https.createServer({ key, cert }, requestHandler);
 httpsServer.on('upgrade', onUpgrade);
 
-httpServer.listen(HTTP_PORT, '0.0.0.0');
-httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
+httpServer.listen(HTTP_PORT, BIND_HOST);
+httpsServer.listen(HTTPS_PORT, BIND_HOST, () => {
   const b = '\x1b[1m', r = '\x1b[0m', g = '\x1b[32m';
   console.log(`\n${b}Serveur XR multi-utilisateurs${r}  (certificat ${reused ? 'réutilisé' : 'généré'})`);
   console.log('\n  Casques / clients (même wifi) :');

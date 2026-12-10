@@ -68,7 +68,7 @@ function renderState() {
     s.users.map((u) => {
       const rttCls = u.rtt == null ? '' : u.rtt > 120 ? 'err' : u.rtt > 50 ? 'warn' : 'ok';
       const fpsCls = u.fps == null ? '' : u.fps < 30 ? 'err' : u.fps < 55 ? 'warn' : 'ok';
-      return `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b>${u.agent ? ' <span class="kind agent">agent</span>' : ''}<br><small style="color:var(--dim)">${esc(u.id)} · ${dur(s.ts - u.connectedAt)}</small></td>
+      return `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b>${u.agent ? ' <span class="kind agent">agent</span>' : ''}${u.test ? ` <span class="kind" style="color:#fbbf24;border-color:#fbbf24" title="session de test : rôle(s) ${esc(u.test.roles.join(', '))}">TEST</span>` : ''}<br><small style="color:var(--dim)">${esc(u.id)} · ${dur(s.ts - u.connectedAt)}</small></td>
         <td>${u.agent ? 'AGENT' : esc(u.mode.toUpperCase())}</td><td title="${u.system ? `déclaré par le client : ${esc(u.system.caps.join(' '))}` : 'non déclaré'}">${u.system ? esc(KIND_FR[u.system.kind] ?? u.system.kind) : '–'}</td><td title="${esc(u.ua)}">${esc(u.ip)}</td>
         <td class="${rttCls}">${u.rtt ?? '–'} ms</td><td class="${fpsCls}">${u.fps ?? '–'}</td>
         <td>${u.msgIn}↓ ${u.msgOut}↑</td><td class="${u.errors ? 'err' : ''}">${u.errors}</td>

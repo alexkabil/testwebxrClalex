@@ -79,6 +79,11 @@
   #modal { position:fixed; inset:0; background:#000a; display:none; place-items:center; z-index:50; }
   .dtable { width:100%; border-collapse:collapse; font-size:12px; } .dtable th { text-align:left; color:var(--dim); font-weight:500; padding:3px 6px; position:sticky; top:0; background:var(--panel); }
   .dtable td { padding:5px 6px; border-top:1px solid var(--line); vertical-align:top; } .dtable td.act { white-space:nowrap; text-align:right; }
+  .bench .layer { border:1px solid var(--line); border-radius:8px; margin:5px 0; } .bench .layer > summary { cursor:pointer; padding:6px 10px; display:flex; gap:8px; align-items:center; }
+  .bench .layer .st { font-weight:700; min-width:6.5em; } .bench .st.ok { color:var(--ok); } .bench .st.avertissement { color:var(--warn); } .bench .st.échec { color:var(--err); } .bench .st.na { color:var(--dim); }
+  .bench .finding { padding:3px 10px 3px 28px; font-size:12px; border-top:1px solid #1a2238; white-space:pre-wrap; } .bench .finding .lv { display:inline-block; min-width:5.5em; font-weight:600; } .bench .finding.error .lv { color:var(--err); } .bench .finding.warn .lv { color:var(--warn); } .bench .finding.info .lv { color:var(--dim); }
+  .bench .finding .adv { color:var(--dim); } .bench .finding code { color:var(--accent); } .bench .prog { font-size:11px; color:var(--dim); max-height:84px; overflow:auto; white-space:pre-wrap; }
+  .bench .layers-pick label { margin-right:10px; white-space:nowrap; }
   .dtable .cur td { background:#102a1e; } .dtable .bad td.id { color:var(--err); }
   .dtable .errs { color:var(--err); font-size:11px; margin-top:3px; white-space:pre-wrap; } .dtable .warns { color:var(--warn); font-size:11px; margin-top:3px; white-space:pre-wrap; }
   .ok { color:var(--ok); } .err { color:var(--err); }
@@ -99,6 +104,7 @@
     <span id="conn" class="pill warn">connexion…</span>
     <span id="saved" class="pill">–</span>
     <span class="sp"></span>
+    <span id="level" class="pill" title="Niveau de l’administration : « Admin » édite la scène ; « MetaAdmin » (niveau modèle) lance le banc d’essai, charge des domaines et crée des sessions de test">Admin</span>
     <a href="/monitor" target="_blank" class="pill">Monitoring ↗</a>
     <a href="/" target="_blank" class="pill">Client ↗</a>
     <button id="btn-export" title="Télécharge la scène (objets + modèles) au format JSON">Exporter</button>
@@ -131,6 +137,8 @@
         <div class="bar"><select id="agent-class" title="Classe d’agent à ajouter (modèle de domaine)"></select><input id="agent-name" placeholder="Nom (facultatif)" maxlength="20" style="flex:1"><button id="btn-agent" class="primary" title="Fait entrer un agent virtuel dans le monde : il joue comme un joueur">+ Agent</button></div>
         <div class="models" id="agents"></div>
       </div>
+      <h2>Banc d’essai <span class="sp"></span><span id="bench-badge" class="badge">–</span></h2>
+      <div class="bar"><span style="flex:1;color:var(--dim);font-size:11px" id="bench-note">Vérifie un domaine couche par couche avant de le charger (niveau MetaAdmin)</span><button id="btn-bench" title="Banc d’essai de domaine : vérification couche par couche, exécution dans un serveur éphémère isolé du monde vivant, « jouer en tant que »">Banc d’essai…</button></div>
       <div id="gen-box" hidden>
         <h2>Générateurs <span class="sp"></span><span id="gcount" class="badge">0</span></h2>
         <div class="gen">

@@ -33,7 +33,7 @@ function formatMatrix(matrix) {
   const nameW = Math.max(...matrix.actions.map((a) => a.length), 6);
   lines.push(`${'action'.padEnd(nameW)}  ${matrix.roles.map((r) => r.id.padEnd(colW)).join('  ')}`);
   lines.push(`${''.padEnd(nameW)}  ${matrix.roles.map((r) => (r.restricted ? `${r.allowed.length} act.` : 'tout').padEnd(colW)).join('  ')}`);
-  for (const [family, label] of [['player', 'joueurs et agents'], ['admin', 'administration'], ['monitor', 'monitoring']]) {
+  for (const [family, label] of [['player', 'joueurs et agents'], ['admin', 'administration'], ['monitor', 'monitoring'], ['meta', 'niveau modèle (MetaAdmin)']]) {
     lines.push(`── ${label} ${'─'.repeat(Math.max(2, nameW + 2 + matrix.roles.length * (colW + 2) - label.length - 4))}`);
     for (const a of matrix.groups[family]) {
       const cells = matrix.roles.map((r) => (!r.restricted ? 'tout' : r.can[a] ? '✓' : '·').padEnd(colW));

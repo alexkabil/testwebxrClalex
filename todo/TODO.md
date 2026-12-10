@@ -3,7 +3,7 @@
 Ce dossier garde la trace des développements **volontairement non faits pour l'instant**, avec de quoi les reprendre sans repartir de zéro. Il complète
 [docs/13-resume-des-phases.md](../docs/13-resume-des-phases.md) (ce qui est fait) et [docs/06-metamodele-mascaret.md](../docs/06-metamodele-mascaret.md) (la conception).
 
-Dernière mise à jour : 2026-12-10 (lots A et 2 réalisés).
+Dernière mise à jour : 2026-12-10 (lots A, 2 et 3 réalisés).
 
 ## 1. Repoussés sur décision de l'utilisateur
 
@@ -23,10 +23,11 @@ Dernière mise à jour : 2026-12-10 (lots A et 2 réalisés).
 
 | Lot | Contenu | État |
 |---|---|---|
-| 1 | Rechargement à chaud des domaines et bibliothèque de domaines (`lot-1-rechargement`) | en cours |
+| 1 | Rechargement à chaud des domaines et bibliothèque de domaines (`lot-1-rechargement`) | **réalisé** ([docs/14](../docs/14-rechargement-et-bibliotheque-de-domaines.md)) ; restauration d'une sauvegarde non faite ; jamais vu dans un casque |
 | 2 | Application de `Role.allowedActions` (absent / vide = tout permis ; liste non vide = seulement ces actions), pour joueurs, agents, administration et monitoring — `lot-2-droits` | **réalisé** ([docs/16](../docs/16-droits-par-role.md), docs/06 § 20) ; jamais vu dans un casque ; domaines dérivés avant le lot : à régénérer |
 | A | **Stéréotype utilisateur-système, étape 1** : vocabulaire d'appareil (`computer`, `smartphone`, `tablet`, `xr-headset`, `other`), détection côté client, normalisation côté serveur, enregistrement et analyse par appareil et par mode (casques non distingués ; aucun comportement modifié) — [détail](stereotype-utilisateur-systeme.md) | **réalisé** sur `lot-a-appareil` (docs/15, docs/06 § 19) ; casque / iPhone / iPad réels jamais essayés |
-| 3 | **Banc d'essai de domaine** avec un rôle *métaadmin* : charger un environnement avec toutes ses couches (rôles, objets, comportements, procédures, agents, générateurs), le vérifier couche par couche et le jouer « en tant que » un rôle donné | prévu ; les lots 1, A et 2 sont faits (il s'appuiera sur `roleMatrix` et `mayDo`) |
+| 3 | **Banc d'essai de domaine** avec un rôle *MetaAdmin* : vérifier un environnement couche par couche (structure, instanciation et contraintes de classe, rôles et droits, comportements, procédures, agents, interfaces, appareils) dans un serveur éphémère isolé, puis le jouer « en tant que » un rôle ou un appareil (billet à usage unique) — `lot-3-banc-essai` | **réalisé** ([docs/17](../docs/17-banc-d-essai-metaadmin.md), docs/06 § 21) ; jamais vu dans un casque ni sur un vrai téléphone ; horloge non accélérée ; pas de client scripté « humain » dans les procédures |
+| Z | **Guide d'utilisation de la version finale** avec exemples concrets (démarrage et connexion casque / ordinateur, rôles, administration, charger un environnement complet, mener une expérience de bout en bout, enregistrer et analyser, agents, générateurs, droits, appareil, banc d'essai, import XMI, dépannage) ; chaque commande et exemple est rejoué pour de bon avant d'être écrit | prévu, dernier lot, après le lot 3 |
 
 ## 4. À décider (pas encore tranché)
 
@@ -36,7 +37,7 @@ Dernière mise à jour : 2026-12-10 (lots A et 2 réalisés).
 | **Éditeur graphique du M1** | le veut-on, et quand ? | Taille L (2 à 3 lots). Nécessite le lot 1. Pas de test automatisé d'interface. |
 | **Imports multi-domaines** | un domaine doit-il pouvoir en réutiliser un autre ? | M à L : espaces de noms, collisions d'identifiants, migration de `classId`. `imports` est accepté aujourd'hui mais non résolu. |
 | **Nouvelles actions 3D** (`move`, `spawn`, `despawn`, `playClip`) | nécessaires pour des comportements riches (le tiroir de l'article glisse) ? | Refusées aujourd'hui dans une machine active. |
-| **Contraintes de classe évaluées** (`constraints`) | à brancher sur le moteur ? | Analysées, jamais évaluées ; utiles au banc d'essai du lot 3. |
+| **Contraintes de classe évaluées** (`constraints`) | à brancher sur le moteur ? | Analysées ; le banc d'essai (lot 3) les évalue sur chaque instance, mais le moteur ne les impose toujours pas. |
 | **Droits dépendant de l'appareil** (`Role.deviceKinds`, `allowedActions` par classe d'appareil) | à décider avec l'étape 2 du stéréotype d'appareil | Le lot 2 ne tient compte que du rôle. |
 | **Enforcement des procédures** | refuser les actions hors procédure ? | Aujourd'hui le moteur observe sans jamais refuser. |
 | **`DOMAIN_RESET`** | option pour repartir de l'état initial du domaine | Partiellement traitée par le lot 1. |

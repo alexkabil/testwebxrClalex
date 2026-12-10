@@ -122,6 +122,10 @@ L'interface ne propose pas ce qui sera refusé (**confort** : le serveur reste l
 - **XMI** : `allowedActions` fait l'aller-retour (opérations de la classe `«roleClass»`, liste vide comprise) ; l'import **avertit** d'un nom d'action hors vocabulaire (le rapport reprend l'avertissement de la validation). Les rôles ajoutés quand le XMI n'en a pas sont les rôles standard **complets** (`standardRoles()`).
 - **Journal** : au démarrage et à chaque changement de domaine, une ligne `Droits (allowedActions) : Participant limité à N action(s)…` (ou « aucun rôle restreint »).
 
+## 8 bis. Niveau « modèle » (lot 3)
+
+Le vocabulaire gagne deux actions, groupe `meta` (`META_ACTIONS`) : **`a:bench`** (lancer le banc d'essai) et **`a:testsession`** (créer un billet de session de test), tenues par le rôle **`MetaAdmin`** (connexion d'administration ouverte avec `?level=meta`). Un rôle `MetaAdmin` que le modèle ne définit pas n'est pas restreint ; `a:domain` reste « jamais refusé » à `Admin`. `roleMatrix` rend le groupe `meta`. Voir [17](17-banc-d-essai-metaadmin.md) § 5.
+
 ## 9. Limites (hors périmètre du lot)
 
 - **Appareil** : pas de droits dépendant de l'appareil (`Role.deviceKinds`, étape 2 du stéréotype d'appareil).

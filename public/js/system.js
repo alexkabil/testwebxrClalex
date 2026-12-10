@@ -142,6 +142,36 @@ export function detectSystem(env = {}) {
  * et elle ne plante jamais : une API absente donne une valeur absente.
  * @param {Window} win @param {{vr?:boolean, ar?:boolean}} [xr] résultat de `isSessionSupported` quand on le connaît
  */
+/**
+ * Lot 3 (banc d'essai, sessions de test) : les gestes qui MANIPULENT une déclaration d'appareil sans jamais la lire pour décider. Gardés ici, dans le module de l'appareil,
+ * pour que le serveur n'ait aucune ligne qui lise `user.system` en dehors de la mémorisation (règle de sécurité du lot A, testée par system.test.mjs).
+ */
+/** Les champs d'un message `hello` ou `mode` qui DÉCLARENT cet appareil (utilisé par les clients simulés du banc d'essai). */
+export const declarationFields = (kind, mode) => ({ system: { kind, caps: capsFor(kind, mode) } });
+/** Un message sans déclaration d'appareil (un appareil FORCÉ par un billet de test ne se redéclare pas). */
+export const withoutDeclaration = (msg) => { const { system, ...rest } = msg; void system; return rest; };
+/** Met l'appareil FORCÉ d'un billet de test dans la fiche d'un joueur (écriture : la fiche mémorise, rien n'en décide). */
+export function forceDevice(user, device) {
+  user.forcedSystem = true;
+  user.system = { kind: device.kind, mode: device.mode, caps: [...device.caps], declared: true };
+}
+/** `{ kind, mode }` de l'appareil forcé d'un joueur (pour le badge « test » et le monitoring), ou rien. */
+export function forcedDeviceView(user) {
+  if (!user.forcedSystem) return {};
+  return { kind: user.system.kind, mode: user.system.mode };
+}
+/** « classe/mode » tel que le monitoring le montre pour un joueur, ou null. */
+export function recordedDevice(userView) {
+  if (!userView.system) return null;
+  return `${userView.system.kind}/${userView.system.mode}`;
+}
+/** Texte du journal pour une session de test : `, appareil <classe> / <mode>` ou rien. */
+export function describeForcedDevice(user) {
+  const d = forcedDeviceView(user);
+  if (!d.kind) return '';
+  return `, appareil ${d.kind} / ${d.mode}`;
+}
+
 export function readEnv(win, xr) {
   const nav = win?.navigator ?? {};
   const mq = (q) => { try { return !!win.matchMedia?.(q).matches; } catch { return false; } };

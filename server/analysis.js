@@ -392,7 +392,12 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
 /* ------------------------------------------------------------------ ensemble */
 /** Analyse complète d'un enregistrement (voir parseRecording). */
 export function analyze(rec, opts = {}) {
-  const events = rec.events;
+  let events = rec.events;
+  // lot 3 : les sessions de test (billet « jouer en tant que ») portent `test: true` dans leur événement join ; `opts.excludeTest` les écarte de l'analyse
+  const testUids = new Set(events.filter((e) => e.e === 'join' && e.test).map((e) => e.uid));
+  if (opts.excludeTest && testUids.size) {
+    events = events.filter((e) => !(e.uid && testUids.has(e.uid)) && !(e.actor?.id && testUids.has(e.actor.id)) && !(Array.isArray(e.actors) && e.actors.length && e.actors.every((a) => testUids.has(a?.id))));
+  }
   const startTs = rec.meta?.startedAt ?? events[0]?.ts ?? 0;
   const endTs = rec.end?.ts ?? events[events.length - 1]?.ts ?? startTs;
 
@@ -416,6 +421,7 @@ export function analyze(rec, opts = {}) {
     if (e.actorKind === 'agent') u.kind = 'agent';
     if (e.e === 'join') {
       u.name = e.name ?? u.name; u.color = e.color ?? u.color; u.device = e.device ?? u.device;
+      if (e.test) u.test = true;
       u._since = e.existing ? startTs : e.ts;
     } else if (e.e === 'rename') u.name = e.name ?? u.name;
     else if (e.e === 'mode') u.modes.push({ ts: e.ts, mode: e.mode });
@@ -434,7 +440,7 @@ export function analyze(rec, opts = {}) {
     perUserSelections.set(u.id, selection);
     const hover = hoverStats(events, u.id, endTs, labelOf);
     out.push({
-      id: u.id, name: u.name, color: u.color, device: u.device, ...(u.kind === 'agent' ? { kind: 'agent' } : {}),
+      id: u.id, name: u.name, color: u.color, device: u.device, ...(u.kind === 'agent' ? { kind: 'agent' } : {}), ...(u.test ? { test: true } : {}),
       firstSeen: u.firstTs, lastSeen: u.lastTs, connectedSec: round(u.connectedMs / 1000, 1),
       poseSamples: track.length,
       distance: distanceTravelled(track, tele, opts),
@@ -462,6 +468,7 @@ export function analyze(rec, opts = {}) {
       id: rec.meta?.id ?? null, name: rec.meta?.name ?? null, startedAt: startTs, endedAt: endTs,
       durationSec: round((endTs - startTs) / 1000, 1), events: events.length, users: out.length,
       endReason: rec.end?.reason ?? (rec.end ? 'stop' : 'interrupted'), badLines: rec.badLines ?? 0,
+      ...(testUids.size ? { testUsers: testUids.size, testExcluded: !!opts.excludeTest } : {}),   // lot 3 : sessions de test présentes (absent sinon)
     },
     params: { ...DEFAULTS, ...opts },
     users: out,
@@ -628,11 +635,12 @@ export function usersCsv(a) {
   const head = ['user_id', 'name', 'device', 'connected_s', 'walked_m', 'teleport_m', 'teleports', 'idle_s', 'active_s', 'idle_ratio', 'idle_periods', 'longest_idle_s',
     'selections', 'distinct_objects', 'hold_total_s', 'hold_avg_s', 'hold_max_s', 'denied', 'takeovers', 'lost_to_takeover', 'hover_total_s', 'first_selection_after_join_s', 'errors'];
   const withDev = !!a.byDevice;
-  return csv([[...(withProc ? [...head, ...PROC_USER_COLS] : withKind ? [...head, 'actor_kind'] : head), ...(withDev ? DEVICE_USER_COLS : [])], ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
+  const withTest = a.users.some((u) => u.test);   // lot 3 : colonne `test` AJOUTÉE À LA FIN, seulement s'il y a une session de test
+  return csv([[...(withProc ? [...head, ...PROC_USER_COLS] : withKind ? [...head, 'actor_kind'] : head), ...(withDev ? DEVICE_USER_COLS : []), ...(withTest ? ['test'] : [])], ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
     u.idle.periods, u.idle.longestSec, u.selection.count, u.selection.distinctObjects, u.selection.totalHoldSec, u.selection.avgHoldSec, u.selection.maxHoldSec, u.selection.denied,
     u.selection.takeovers, u.selection.lostToTakeover, u.hover.totalSec, u.selection.firstSelectionAfterJoinSec, u.errors,
     ...(withProc ? [u.procedures?.kind ?? 'human', u.procedures?.runs ?? 0, u.procedures?.success ?? 0, u.procedures?.failed ?? 0, u.procedures?.totalSec ?? 0, u.procedures?.detours ?? 0, u.procedures?.blocked ?? 0] : withKind ? [u.kind ?? 'human'] : []),
-    ...(withDev ? [u.kind === 'agent' ? 'agent' : (u.system?.kind ?? 'unknown'), u.modeSec?.desktop ?? 0, u.modeSec?.vr ?? 0, u.modeSec?.ar ?? 0] : [])])]);
+    ...(withDev ? [u.kind === 'agent' ? 'agent' : (u.system?.kind ?? 'unknown'), u.modeSec?.desktop ?? 0, u.modeSec?.vr ?? 0, u.modeSec?.ar ?? 0] : []), ...(withTest ? [u.test ? 1 : 0] : [])])]);
 }
 
 const iso = (ts) => (Number.isFinite(ts) ? new Date(ts).toISOString() : '');

@@ -1010,3 +1010,51 @@ Droits dépendant de l'appareil (`Role.deviceKinds`), enforcement bloquant des p
 - **Casque (VR)** : jamais. Navigateur intégré (bureau), serveur sur une copie de `data/` et une bibliothèque de domaines temporaire, **par l'état du client** (`window.__xr`), pas par capture d'image : joueur éditeur dont le rôle n'a que `removeObject` → `panel.visible = false` ; `Participant` sans `setParam` → info-bulle de l'objet tenu **non interactive** (lecture seule) ; changement de domaine à chaud vers un domaine complet → pupitre visible et info-bulle interactive ; `Participant` sans `select` → rien n'est envoyé au clic, et un `select` forgé est refusé `forbidden` (journal du serveur). La gâchette des manettes passe par le même `toggleObject` mais n'a pas été essayée ; l'aspect visuel de l'info-bulle en lecture seule n'a pas été regardé.
 - **Charge** : le contrôle est une recherche dans une courte liste par message (jamais mesurée sous charge réelle ; `hover` à 15 Hz × joueurs × agents).
 - **Interface d'administration** (écran) : le serveur renvoie `admin:error` et `deny` ; l'écran n'a pas été regardé avec un rôle `Admin` restreint.
+
+---
+
+## 21. Lot 3 : réalisé et écarts (banc d’essai de domaine et rôle MetaAdmin)
+
+**Tester un environnement complet avant de le charger pour de bon, et le jouer « en tant que » un rôle ou un type d’appareil.** Spécification complète : **[17 — banc d’essai et MetaAdmin](17-banc-d-essai-metaadmin.md)**.
+Les 22 suites précédentes passent (une attente modifiée, § 21.2 n° 9) ; 3 suites s’ajoutent (25). **En fonctionnement normal (aucun banc lancé, aucun billet), le serveur se comporte comme avant.**
+
+### 21.1 Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Vérification par couche | `server/domaincheck.js`, `server/domaincheck-model.js` (**nouveaux**) | 8 couches (structure, instanciation + contraintes de classe, rôles et droits, comportements + simulation, procédures, agents, interfaces, appareils) ; constats `{ level, code, where, message, advice }` ; rapport JSON et texte ; part **statique pure** partagée par l’interface, la ligne de commande et les tests |
+| Exécution et bac à sable | `server/bench.js` (**nouveau**) | `runBench`, `createBenchService` : serveur éphémère (processus fils, loopback, données temporaires, commande fixe, identifiant de bibliothèque), clients et agents simulés, délai global, **un seul banc à la fois**, arrêt et nettoyage garantis |
+| Sessions de test | `server/testsession.js` (**nouveau**), `server/index.js`, `server/world.js`, `server/activity.js`, `public/js/system.js` | billets à usage unique et à durée courte (empreinte seule gardée) ; rôles forcés (`rolesOf`, `isEditor`, `withAssignments`, `ActivityEngine.resolve`) ; appareil forcé ; `welcome.test`, `testEnded` |
+| MetaAdmin | `server/admin.js`, `server/index.js`, `public/js/metamodel.js` | `a:bench`, `a:testsession` (`META_ACTIONS`), rôle `MetaAdmin`, connexion `?role=admin&level=meta`, `admin:level` ; `META_ADMIN_ACTOR` |
+| Enregistrement et analyse | `server/recorder.js`, `server/analysis.js` | `join.test`, `users[].test`, `meta.testUsers`, colonne CSV `test`, `?excludeTest=1` |
+| Interface | `public/js/admin.js`, `public/admin.html`, `public/js/main.js`, `public/index.html`, `public/js/monitor.js` | panneau « Banc d’essai » (domaine, couches, progression, rapport dépliable, exports, « Charger pour de bon », « Jouer en tant que… ») ; badge « SESSION DE TEST » ; marque TEST dans le monitoring |
+| Ligne de commande | `tools/bench.mjs` | `npm run bench -- domaine.xrm.json [--json] [--layers a,b,c] [--static]` ; codes 0 / 1 / 2 |
+| Tests | `domaincheck.test.mjs` (**81**), `bench-e2e.test.mjs` (**63**), `testsession-e2e.test.mjs` (**45**) | voir `npm test` (25 suites) |
+
+### 21.2 Décisions prises en cours de route (à valider)
+
+1. **MetaAdmin = niveau de la connexion d’administration** (`?level=meta`), pas une authentification de plus : mêmes frontières de confiance que l’administration (c’était la consigne). Il sépare les **rôles dans le modèle** (un domaine peut restreindre `MetaAdmin`), il ne défend pas contre quelqu’un qui a déjà accès à l’administration. Aucune route HTTP pour le banc ou les billets.
+2. **`MetaAdmin` n’est pas dans `standardRoles()`** : l’y mettre changeait les domaines versionnés et plusieurs attentes (4 rôles). Un rôle non défini n’est pas restreint (règle du lot 2) : le banc est permis par défaut ; un domaine le restreint en déclarant le rôle. `a:domain` reste « jamais refusé » à `Admin` (`NEVER_REFUSED` inchangé).
+3. **`a:bench` / `a:testsession` dans un groupe `meta`** (`META_ACTIONS`), pas dans `ADMIN_ACTIONS` : le rôle standard `Admin` (« toutes les actions d’administration ») ne les reçoit pas.
+4. **Comportements : la simulation d’événements (sélection, désélection, départ, paramètre, signal, minuterie) est jouée dans le même processus**, contre le vrai `BehaviorEngine`, sur un monde candidat neuf et une horloge factice, et non dans le serveur éphémère : un signal ou la minuterie ne s’y injectent pas depuis le réseau, et l’horloge factice rend le test exact et instantané. **Écart avec la consigne** (« couches dynamiques dans le serveur éphémère ») : le serveur éphémère rejoue en plus le **protocole réel** (sélection, désélection, départ) sur un objet de chaque classe à machine. Rien de vivant n’est touché dans les deux cas.
+5. **Procédures jouées par des agents** (« participants simulés ») : le serveur éphémère reçoit une copie du modèle avec une classe d’agent `BancEssai` ajoutée (téléportation, vision totale). Choix : les classes d’agent du domaine sont testées par la couche *Agents* ; les procédures, elles, ont besoin d’un participant rapide et indépendant. **Pas de client scripté « humain »** : une étape réservée aux rôles humains n’est pas jouée (avertissement explicite).
+6. **Horloge non accélérée** : le serveur n’a pas d’horloge injectable ; seul le déplacement est accéléré. Durée d’un banc complet : ≈ 14 s (8 s d’observation des agents).
+7. **`XR_SANDBOX=1`** : variable lue par `index.js` et `admin.js`, qui soustrait l’administration **du serveur éphémère** aux droits du domaine candidat (sans quoi un domaine à `Admin` restreint empêcherait le banc de le piloter). Ajout nécessaire à « même code que le vrai serveur » ; sans la variable, aucun effet. `BIND_HOST` (défaut `0.0.0.0`) est ajouté pour la même raison : écoute en boucle locale.
+8. **Une contrainte de classe violée est un échec** (le moteur ne l’impose pas, mais l’état initial incohérent avec un invariant du modèle est une erreur de modèle) ; non évaluable : avertissement.
+9. **Rôles forcés = exactement ceux demandés** : ni les rôles de session, ni le droit d’éditeur donné par `a:grant`, ni les **affectations de scène** ne s’y ajoutent. Un appareil forcé fixe la classe (le message `mode` avec une autre classe est ignoré) ; le **mode** d’affichage, lui, suit les vrais messages `mode` du client. Une session de test **prend fin au changement de domaine**.
+10. **Le billet vient avec une adresse `/?ticket=`** ouverte dans un onglet ; une reconnexion n’est jamais une session de test (badge « TERMINÉE »).
+11. **Garde de sécurité du lot A conservée telle quelle** (`system.test.mjs`, analyse statique : aucun code serveur ne lit l’appareil pour décider). Pour y satisfaire sans l’affaiblir, les gestes du lot 3 qui manipulent une déclaration d’appareil vivent dans `public/js/system.js` (`declarationFields`, `withoutDeclaration`, `forceDevice`, `forcedDeviceView`, `recordedDevice`, `describeForcedDevice`) et le champ de la demande de billet s’appelle `device` (le `hello` garde `system`).
+12. **Tests existants modifiés : un seul** — `permissions.test.mjs` : `CONTROLLED_ACTIONS` est maintenant « joueurs + administration + monitoring **+ niveau modèle** » (le vocabulaire gagne `a:bench` et `a:testsession`) ; la convention « préfixe `a:` » s’étend à `META_ACTIONS`. Rien d’autre n’a changé.
+13. **Domaines versionnés vérifiés** : `npm run derive:example` régénère `monde-initial` à l’identique ; les trois domaines ont les listes complètes du lot 2 ; le banc de chacun **réussit avec le statut « ok »** (aucun avertissement, seulement des remarques d’information). La remarque « domaines dérivés avant le lot : à régénérer » est détectée par la couche *Rôles* (liste du `Participant` plus courte que l’originale).
+
+### 21.3 Ce qui n’est PAS fait (hors périmètre)
+
+Plusieurs mondes simultanés, génération assistée par modèle de langage, éditeur graphique du modèle, interaction par appareil (étapes 2 à 4), `Role.deviceKinds`, enforcement bloquant des procédures, nouvelles actions 3D. Ni restauration de sauvegarde depuis l’interface, ni client scripté « humain » dans les procédures, ni horloge accélérée.
+
+### 21.4 Non vérifié
+
+- **Casque, smartphone, tablette réels** : jamais. « Jouer en tant que… » a été vu dans le navigateur intégré (copie de `data/`, domaine `monde-agents`) : billet créé depuis le panneau, onglet ouvert, badge « SESSION DE TEST · rôle : Participant · appareil : smartphone / desktop », rôles et actions effectives lus dans l’état du client, appareil enregistré par le serveur et marque TEST au monitoring — avec l’émulation `mobile` du navigateur (agent utilisateur Android) ; **pas** dans un vrai téléphone ; l’**aspect** du badge sur un petit écran n’a été corrigé qu’après une capture (non revue).
+- **Un rôle restreint « vu à l’écran »** : le refus de `select` pour un rôle `Lecteur` est vérifié côté serveur (protocole), pas par une capture du client.
+- **Charge** : le banc a été mesuré sur trois domaines de 24 objets, 1 à 3 agents ; jamais sur 200 objets et 20 agents (la fenêtre de 8 s et le budget du moteur d’agents y seraient à surveiller).
+- **Linux / macOS** : processus fils, `kill` et suppression de dossier testés sous **Windows** seulement.
+- **Interface** : pas de test automatisé du panneau (le protocole et le rapport le sont) ; les boutons « Exporter », « Charger pour de bon » et « Annuler » n’ont pas été essayés à la souris.
