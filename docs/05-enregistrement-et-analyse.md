@@ -152,6 +152,12 @@ Avec un domaine qui déclare des procédures, l'enregistrement contient en plus 
 gagne une section `procedures` (réussite, durée totale et par étape, ordre réel des étapes, détours, blocages, par procédure, par acteur et par genre humain / agent), les fichiers `procedures.csv` et `steps.csv`, et des colonnes `proc_*` à la fin de `joueurs.csv`.
 **Sans procédure, rien de cela n'apparaît.** Formats : [10 — activités et procédures](10-activites-et-procedures.md) § 5 et § 6.
 
+## Changement de domaine pendant un enregistrement (lot 1)
+
+Le domaine peut changer à chaud ([14](14-rechargement-et-bibliotheque-de-domaines.md)). **Pendant un enregistrement, le changement est refusé** sauf option explicite (`force`) ; dans ce cas l'enregistrement continue et contient :
+`procedure.end` avec le statut `domain-changed` (procédures interrompues), `leave` (agents retirés), `deselect` avec `cause: "domain-change"` (sélections closes), puis **`domain.change`** `{op, state, from, to, backup, objects:[{id,label}]}` ; les procédures du nouveau domaine sont ajoutées par une seconde ligne
+`{"type":"procedures"}` (fusionnée par identifiant). L'analyse gagne `domainChanges` **seulement s'il y en a** ; une procédure interrompue est comptée non réussie. Limite : les identifiants d'objets sont réutilisés par le nouveau monde et l'analyse ne garde qu'un libellé par identifiant — enregistrez séparément avant et après.
+
 ## Agents (phase 4)
 
 Avec des agents virtuels (scène qui en instancie, ou ajout par l'administration), tout événement dont `uid` est un agent porte `actorKind: "agent"` — **même format que pour un humain**, une clé en plus (`join`, `pose`, `select`, `param`, `teleport`…) —, et deux événements propres apparaissent : `agent.msg`

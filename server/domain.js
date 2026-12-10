@@ -99,9 +99,12 @@ export class Domain {
 }
 
 /* ------------------------------------------------------------------ chargement */
-function readJson(file, kind) {
+/** Lecteur par défaut (démarrage, outils) : le fichier tel quel. Le rechargement à chaud injecte un lecteur borné et confiné (domainlib.js). */
+const plainRead = (file) => fs.readFileSync(file, 'utf8');
+
+function readJson(file, kind, read = plainRead) {
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { throw new DomainError([{ file, msg: e.code === 'ENOENT' ? `${kind} introuvable` : `${kind} illisible (${e.message})` }]); }
+  try { text = read(file); } catch (e) { throw new DomainError([{ file, msg: e.code === 'ENOENT' ? `${kind} introuvable` : `${kind} illisible (${e.message})` }]); }
   try { return JSON.parse(text.replace(/^﻿/, '')); } catch (e) { throw new DomainError([{ file, msg: `JSON invalide : ${e.message}` }]); }
 }
 
@@ -114,11 +117,11 @@ export function sceneFileFor(modelFile) {
  * Charge et VALIDE un modèle (M1) et sa scène (M0). Toute erreur → DomainError (chemin JSON + cause) : on ne démarre jamais avec un
  * modèle à moitié chargé. @returns {Domain}
  */
-export function loadDomainFiles(modelFile, sceneFile = sceneFileFor(modelFile)) {
-  const mj = readJson(modelFile, 'modèle (M1)');
+export function loadDomainFiles(modelFile, sceneFile = sceneFileFor(modelFile), { read } = {}) {
+  const mj = readJson(modelFile, 'modèle (M1)', read);
   const m = validateDomain(mj);
   if (!m.ok) throw new DomainError(m.errors.map((e) => ({ file: modelFile, ...e })));
-  const sj = readJson(sceneFile, 'scène (M0)');
+  const sj = readJson(sceneFile, 'scène (M0)', read);
   return buildDomain(m, validateScene(sj, m.domain), { model: modelFile, scene: sceneFile });
 }
 

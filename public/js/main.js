@@ -253,7 +253,7 @@ const REASONS = { forbidden: 'non autorisé', 'unknown-class': 'classe inconnue'
 /* ------------------------------------------------- tâche en cours (procédures) */
 /** Les exécutions de procédure qui me concernent : run → { title, step, role, desc, index, total, missing, blocked, since, result }. */
 const tasks = new Map();
-const END_LABEL = { success: 'terminée avec succès', stopped: 'arrêtée', abandoned: 'abandonnée', timeout: 'délai écoulé' };
+const END_LABEL = { success: 'terminée avec succès', stopped: 'arrêtée', abandoned: 'abandonnée', timeout: 'délai écoulé', 'domain-changed': 'interrompue (le domaine a changé)' };
 function currentTask() { return [...tasks.values()].filter((t) => !t.result).at(-1) ?? [...tasks.values()].at(-1) ?? null; }
 function onStep(m) {
   if (typeof m.run !== 'string') return;
@@ -305,6 +305,24 @@ net
     $('me-name').textContent = $('me-name2').textContent = m.name;
     log('info', 'net', `Vous êtes ${m.name} (${m.color})`, { send: false, color: m.color });
     if (me.mode !== 'desktop') net.send({ t: 'mode', mode: me.mode });
+    setStatus();
+  })
+  // lot 1 : le serveur a changé de domaine À CHAUD. On reste connecté : seul ce qui dépend du domaine est reconstruit (classes pour l'info-bulle et le
+  // pupitre 3D, objets, états des machines, rôles, « Tâche en cours »). Les joueurs présents (users) ne changent pas : le serveur envoie join / leave pour les agents.
+  .on('domainChanged', (m) => {
+    Object.assign(me, { canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'] });
+    if (m.domain) domain = m.domain;
+    entityStates.clear();
+    for (const [id, st] of Object.entries(m.states ?? {})) entityStates.set(id, st);
+    tasks.clear(); renderTask();                       // les procédures du domaine précédent n'existent plus (celles du nouveau arrivent par « step »)
+    applySettings(m.settings);
+    objects.load(m.objects);
+    objects.hoverBy.clear();
+    focusId = null; tooltip.hide();                     // l'objet tenu (et son info-bulle d'édition) n'existe plus : le serveur a libéré les sélections
+    buildPanelItems(); refreshPanel();                  // un bouton « Ajouter » par classe du NOUVEAU domaine ; pupitre, pages et compteur remis à jour
+    const what = m.domain?.active ? `« ${m.change?.toName ?? m.domain.id} » (${m.domain.instantiable.length} classes instanciables)` : 'aucun (monde d’origine)';
+    log('info', 'net', `Le domaine a changé : ${what} — ${m.objects.length} objets`, { send: false });
+    if (renderer.xr.isPresenting) hud.toast('info', `Domaine : ${m.domain?.active ? (m.change?.toName ?? m.domain.id) : 'aucun'}`);
     setStatus();
   })
   .on('join', (m) => { users.add(m.user); buildSwatches(); })

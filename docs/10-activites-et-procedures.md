@@ -81,7 +81,7 @@ Une **exécution** (*run*, `run-1`, `run-2`…) suit une procédure :
 à ce moment (refus motivé sinon). Démarrer deux fois ne crée pas de doublon pour un même participant.
 
 **Cycle d'une étape** : *active* (le participant doit la faire) → *accomplie* quand un événement correspondant arrive (`action`, classe `on`, rôle tenu) **et** que les `post` sont vraies. Les étapes de `next` deviennent alors actives. Sans `next`
-(ou si les `postconditions` de la procédure sont vraies), l'exécution se termine : **`success`**. Autres fins : `stopped` (arrêt demandé), `abandoned` (le dernier acteur part), `timeout` (`timeLimitSec`).
+(ou si les `postconditions` de la procédure sont vraies), l'exécution se termine : **`success`**. Autres fins : `stopped` (arrêt demandé), `abandoned` (le dernier acteur part), `timeout` (`timeLimitSec`), `domain-changed` (le domaine a été changé à chaud : [14](14-rechargement-et-bibliotheque-de-domaines.md)).
 
 **Faisabilité** — `feasible(étape, acteur)` → `{ ok, missing[], details[], candidates[] }` : le rôle est-il tenu ? existe-t-il une entité de classe `on` pour laquelle toutes les `pre` sont vraies ? `missing` liste ce qui manque
 (`rôle « Editeur » requis`, `aucun objet de classe « X »`, ou le `preText` / l'expression de chaque précondition non satisfaite). Lisible par un humain (panneau) **et** par un agent (`details` garde l'expression et l'entité). Le moteur

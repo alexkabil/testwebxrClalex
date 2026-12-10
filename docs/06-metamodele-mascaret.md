@@ -535,7 +535,7 @@ administration toujours limitée à la machine locale. (4) *Compatibilité* : `L
 | 2 | Agents | **tout de suite** | `AgentClass` et `ActorRef = { kind: 'human' \| 'agent', id }` figurent dans le M2 et dans **toutes** les interfaces dès la phase 1 : `BehaviorEngine.dispatch`, `ActivityEngine.feasible`, `writableBy`, `assignments` ne supposent jamais un acteur humain. Le moteur d'agents lui-même (perception, buts, messages) arrive en phase 4, mais n'impose plus de refonte |
 | 3 | Qui édite le M1 | **développeur** | priorité à la validation par schéma, aux messages d'erreur précis (chemin JSON + cause) et à `tools/derive-domain.mjs` ; l'éditeur graphique de l'admin est reporté en phase 5 |
 | 4 | Portée | **expérimentation** | priorité à `activity` + journal : chaque exécution de procédure produit des enregistrements exploitables (`step.start` / `step.end`, résultat des conditions, acteur, durée), et l'analyse (`analysis.js`) calcule par procédure : réussite, durée, détours, ordre des étapes. Le module tuteur (MATS/Pegase) est **hors périmètre** |
-| 5 | Persistance de l'exécution | **repartir de l'état initial** | M1 + M0 suffisent à recréer le monde : aucun sérialiseur d'états de machines ni de procédures. Les **résultats** vivent uniquement dans les enregistrements (`data/recordings/`). Simplifie les tests (essais reproductibles) ; `world.json` ne porte plus que la scène, pas l'état |
+| 5 | Persistance de l'exécution | **repartir de l'état initial** | M1 + M0 suffisent à recréer le monde : aucun sérialiseur d'états de machines ni de procédures. Les **résultats** vivent uniquement dans les enregistrements (`data/recordings/`). Simplifie les tests (essais reproductibles) ; `world.json` ne porte plus que la scène, pas l'état *(lot 1 : `DOMAIN_RESET` et le changement de domaine à chaud rendent cette option explicite ; voir § 18.3)* |
 
 ### 9.1 Points qui découlent de ces décisions
 
@@ -803,7 +803,7 @@ Spécification complète : **[11 — agents](11-agents.md)**.
 - **Charge** : mesurée une fois, hors réseau (mini-hôte, Node, 200 objets, **20 agents** dont 7 « but » et 13 « procédure », 600 ticks, **sans** plafond de décisions) : durée d'un tick **médiane 1,6 ms, p95 9,4 ms, p99 14 ms, max 16 ms** (décisions, déplacements et poses compris). Avec le budget par défaut (6 décisions, 8 ms) la durée d'un tick est bornée à ≈ 8 ms + une décision ; non mesurée avec le serveur réseau complet ni sur un PC modeste / un casque autonome comme serveur.
 - **Masquage par le décor** : approximation par sphères (documentée) ; non comparée à un vrai lancer de rayon.
 - **Agents et procédures partagées** : fonctionne (exécution partagée ouverte aux agents) mais couvert seulement par les tests d'exécution individuelle de bout en bout.
-- **Pas de persistance** des agents (décision n° 5 du § 9) ; pas d'édition d'agent dans l'administration au-delà de l'ajout / pause / retrait ; pas de rechargement à chaud du modèle.
+- **Pas de persistance** des agents (décision n° 5 du § 9) ; pas d'édition d'agent dans l'administration au-delà de l'ajout / pause / retrait ; pas de rechargement à chaud du modèle *(fait au lot 1 : § 18)*.
 - **Pas de LLM, d'apprentissage, de FIPA-SL, de plateforme multi-agents externe** (hors périmètre).
 
 ---
@@ -848,7 +848,7 @@ Spécification complète : **[12 — générateurs](12-generateurs.md)**.
 - **Éditeur graphique de modèle** : reporté (décision de l'utilisateur) ; le panneau n'édite que les paramètres d'un générateur (JSON brut, validé par le serveur).
 - **Import XMI** : les générateurs ne sont toujours pas convertis (hors profil).
 - **Pas d'échantillonnage de Poisson** (semis par rejet), pas de relation entre générateurs (au-delà de la prise en compte des objets déjà placés).
-- **Pas de persistance** du paramétrage appliqué depuis l'administration (les objets le sont, dans `world.json`, comme tout objet) ; pas de rechargement à chaud du modèle.
+- **Pas de persistance** du paramétrage appliqué depuis l'administration (les objets le sont, dans `world.json`, comme tout objet) ; pas de rechargement à chaud du modèle *(fait au lot 1 : § 18)*.
 
 ### Non vérifié
 
@@ -872,3 +872,57 @@ Spécification complète : **[12 — générateurs](12-generateurs.md)**.
 
 Constantes du chantier : **M1 / M0 en fichiers** (pas d'éditeur graphique), **tout ce qui vient d'un fichier ou du réseau est relu et borné** (jamais `eval`), **état d'exécution non persisté**, **reproductibilité par graine** (générateurs, agents), **16 suites de test** chaînées dans `npm test`.
 Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6, optionnelle), `Role.allowedActions` appliqué, vérification en casque et sur plusieurs machines.
+
+---
+
+## 18. Lot 1 : rechargement à chaud et bibliothèque de domaines — ce qui a été réalisé, et les écarts
+
+**Un domaine se charge, se recharge et se change pendant que le serveur tourne.** Le serveur n'a plus besoin d'être redémarré pour changer de domaine ou pour voir une modification faite à la main d'un `.xrm.json` ; les joueurs restent connectés. Une **bibliothèque** liste (et valide, sans charger) les domaines
+des dossiers configurés ; l'administration les désigne **par identifiant, jamais par chemin**. Spécification complète : **[14 — rechargement et bibliothèque de domaines](14-rechargement-et-bibliotheque-de-domaines.md)**. **Sans `DOMAIN`, et tant qu'aucun changement n'est demandé, le serveur se comporte comme avant**
+(les 16 suites précédentes passent **sans modification**).
+
+### 18.1 Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Hôte de domaine | `server/domainhost.js` (**nouveau**) | `createDomainHost` : `change` (`load` / `reload` / `none`, `state`, `force`), `validate`, `status`, `handle` ; `createEngines` (construit sans brancher) ; sauvegardes (`writeBackup`, `pruneBackups`, `listBackups`) ; **retour arrière** si une erreur inattendue survient après la validation |
+| Bibliothèque | `server/domainlib.js` (**nouveau**) | `DomainLibrary` (scan des dossiers configurés, `resolve(id)` **dans la liste**, `inspect` avec cache par date / taille, `load`) ; `boundedReader` (2 Mo, confiné par `realpath`) |
+| Monde | `server/world.js` | `World.candidate(domain, { keepFrom })` (monde construit à part), `adopt(candidat)` (seule étape qui modifie, sans échec possible) |
+| Chargement | `server/domain.js` | `loadDomainFiles(model, scene, { read })` : lecteur injectable (le comportement par défaut est inchangé) |
+| Serveur | `server/index.js` | création des moteurs extraite (`makeEngines`, `installEngines`, `wireBehavior`, `onActivityEmit`) et **réutilisée au démarrage** ; minuteries toujours créées (elles regardent le moteur en service) ; `DOMAINS_DIR`, `DOMAIN_RESET`, `DOMAIN_BACKUPS` ; `announceDomainChange` ; champ `domain` dans l'état du monitoring (seulement avec un domaine) |
+| Administration | `server/admin.js`, `public/admin.html`, `public/js/admin.js` | `a:domain` + `GET` / `POST /api/admin/domain` ; les moteurs (procédures, agents) sont lus par accesseurs ; encadré « Domaine » et fenêtre « Domaines de modèle » (liste, validation visible, confirmation explicite, erreurs lisibles, sauvegardes) |
+| Joueur | `public/js/main.js` | `domainChanged` : classes, objets, états, rôles, pupitre 3D, info-bulle, « Tâche en cours » ; sans rechargement ni coupure |
+| Monitoring | `public/monitor.html`, `public/js/monitor.js` | « Domaine » dans l'en-tête ; statut `domain-changed` |
+| Enregistrement | `server/recorder.js`, `server/analysis.js` | `addProcedures`, événement `domain.change`, `parseRecording` fusionne les en-têtes de procédures, `analysis.domainChanges` (absent sans changement) |
+| Tests | `domain-reload.test.mjs` (**95**), `domain-reload-e2e.test.mjs` (**99**) | voir `npm test` (18 suites) |
+
+### 18.2 Décisions prises en cours de route (à valider)
+
+1. **Un seul objet `World`, dont le domaine change** (`adopt`), plutôt qu'un nouveau monde : l'administration, l'enregistreur, les agents et les connexions gardent leurs références. En contrepartie, **les moteurs sont recréés** à chaque changement (ils sont sans état persistant : décision n° 5).
+2. **Tout ce qui peut échouer se fait avant** (chargement, validation, générateurs, machines, monde candidat, moteurs, **sauvegarde**) ; un échec n'a **aucun effet** (testé : monde, agents, procédures, joueurs, `world.json`, sauvegardes, enregistrement strictement inchangés). Le **retour arrière** couvre le cas résiduel d'une panne inattendue ensuite.
+3. **Consigne « option explicite *repartir de l'état initial du domaine* (par défaut : remplacer par la scène M0 du nouveau domaine) » : lue ainsi.** Les deux formules désignent la même chose (`state: "scene"`, défaut). J'ai ajouté l'alternative qui manquait : **`state: "keep"`** (garder les objets actuels, ramenés dans les classes du nouveau domaine), utile pour recharger un modèle modifié
+   sans perdre une scène éditée. **À valider** : si une troisième politique était voulue (par exemple « reprendre le dernier `world.json` sauvegardé pour ce domaine »), elle n'existe pas.
+4. **L'écart avec la décision n° 5 est supprimé** pour le démarrage : `DOMAIN_RESET=1` (évoqué en phase 1, jamais fait) repart de la scène du domaine, **avec sauvegarde** de l'ancien `world.json`. Sans cette option, le comportement d'avant est conservé (la scène éditée survit au redémarrage) : c'est un choix, pas un oubli (docs/14 § 4.2).
+5. **Sauvegarde = le monde en mémoire + une méta** (`backups/<horodatage>/world.json` + `meta.json`), **pas** les fichiers M1 / M0 (ils appartiennent au développeur, sous git) : c'est ma lecture de « la scène éditée ». 10 conservées ; **pas de bouton de restauration** (procédure manuelle).
+6. **Enregistrement en cours : les deux options de la consigne, combinées** : refus par défaut, `force` explicite qui consigne `domain.change` et laisse l'enregistrement continuer. Un enregistrement séparé avant / après reste la méthode propre (identifiants d'objets réutilisés).
+7. **Statut de procédure `domain-changed`** (nouvelle valeur de `procedure.end.status`, côté joueur « interrompue (le domaine a changé) ») : une procédure interrompue n'est ni `stopped` (arrêt demandé) ni `abandoned` (l'acteur part).
+8. **Identifiant de bibliothèque `<étiquette du dossier>/<nom>`** et recherche **dans la liste** (jamais de chemin construit) ; `<DATA_DIR>/derived/` toujours ajouté (c'est la sortie par défaut de `npm run derive` et `npm run xmi`).
+9. **Le monde « sans domaine » est une cible** (`none`) ; avec `state: "scene"` il redonne les 24 objets d'origine, avec `keep` il garde les objets en les ramenant à Legacy.
+10. **Les minuteries des moteurs existent toujours** (au lieu de `if (activity) setInterval(...)`) pour suivre les moteurs changeants ; sans moteur, elles ne font rien (aucun effet observable).
+11. **L'ordre des abonnés du moteur de comportements est conservé** (le serveur s'abonne avant la création des agents) grâce à `wireBehavior` : le lot ne change pas l'ordre des événements.
+12. **Tests existants modifiés : aucun.** Fichiers existants modifiés : `index.js` (refactor des moteurs, sans changement de comportement), `admin.js`, `world.js`, `domain.js`, `recorder.js`, `analysis.js`, `main.js`, `monitor.*`, `admin.*`, `package.json`.
+
+### 18.3 Ce qui n'est PAS fait (et pourquoi)
+
+- **Restauration d'une sauvegarde depuis l'interface** : la sauvegarde existe, pas le bouton (procédure manuelle, docs/14 § 5).
+- **Éditeur graphique du M1, multi-domaines (plusieurs mondes ou imports), génération assistée par modèle de langage, `Role.allowedActions`, nouvelles actions 3D** : hors périmètre du lot.
+- **Migration des agents / procédures** à travers un changement : tout repart de zéro (décision n° 5).
+- **Surveillance des fichiers** (rechargement automatique quand un fichier change) : le rechargement est demandé par l'administrateur.
+
+### 18.4 Non vérifié
+
+- **Casque (VR)** : jamais vu dans un casque ; vérifié dans le navigateur intégré (bureau) sur une copie de `data/` : encadré et fenêtre « Domaines », confirmation, changement `Legacy → monde-agents → anneaux-genere` avec un joueur connecté (même identifiant, 24 objets de classes, **pupitre 3D passé de 8 à 4 boutons**, journal à l'écran, agent « Robbie » entré puis parti, monitoring qui affiche le domaine, erreurs d'un domaine cassé affichées en rouge avec fichier et chemin JSON).
+  L'**info-bulle** n'a pas été capturée à l'image après le changement (je l'ai vérifiée par son état : propriétés générées de la classe `Balise`).
+- **Liens symboliques** : le contrôle est testé **sous Windows seulement** (le test s'ignore si le système interdit la création du lien) ; jamais sous Linux / macOS.
+- **Charge** : changement mesuré avec 24 objets, 3 agents ; non mesuré avec 200 objets, 20 agents et de nombreux joueurs (le changement est synchrone).
+- **Interface d'administration** : vérifiée à la main, pas de test automatisé de l'interface (seulement du protocole).

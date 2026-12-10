@@ -45,6 +45,8 @@ function sw(color) { return `<span class="sw" style="background:${esc(color)};co
 function renderState() {
   const s = state;
   $('s-up').textContent = dur(s.uptime);
+  $('s-dom').textContent = s.domain ? s.domain.name || s.domain.id : 'aucun';   // lot 1 : le domaine change à chaud ; absent = monde d'origine
+  $('s-dom').title = s.domain ? `${s.domain.id} · ${s.domain.classes} classes` : 'Monde d’origine (aucun domaine de modèle)';
   $('s-cl').textContent = s.users.length;
   $('s-mps').textContent = `${s.stats.inPerSec} · ${s.stats.outPerSec}`;
   $('s-err').textContent = s.stats.errors;
@@ -95,7 +97,7 @@ function renderAgents(a) {
 }
 
 /* ------------------------------------------------------------- procédures (phase 3) */
-const PSTATUS = { success: 'réussie', stopped: 'arrêtée', abandoned: 'abandonnée', timeout: 'délai écoulé', interrupted: 'interrompue' };
+const PSTATUS = { success: 'réussie', stopped: 'arrêtée', abandoned: 'abandonnée', timeout: 'délai écoulé', interrupted: 'interrompue', 'domain-changed': 'interrompue (domaine changé)' };
 const kindBadge = (a) => `<span class="kind${a.kind === 'agent' ? ' agent' : ''}">${a.kind === 'agent' ? 'agent' : 'humain'}</span>`;
 let procHtml = '', procMsg = '';
 const procApi = (method, p, body) => fetch(p, { method, headers: { 'x-requested-with': 'xr-monitor', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });

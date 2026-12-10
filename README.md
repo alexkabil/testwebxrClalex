@@ -107,6 +107,7 @@ changer leurs **matériaux et shaders**, et leur donner des **animations**. Tout
   orbite, battement, clips d'un modèle ; catégorie **Statique / Animé**).
 - **Import de modèles** : bouton « Importer .glb » ou glisser-déposer un `.glb` sur le plan ; bibliothèque de modèles ; export / import de scène complète (JSON).
 - **Sauvegarde automatique** dans `data/` : la scène (et les modèles) survivent au redémarrage ; « Réinitialiser » revient aux 24 objets d'origine.
+- **Domaines** (encadré « Domaine » → *Domaines…*) : bibliothèque de domaines validés, chargement / rechargement / retrait **à chaud**, sans déconnecter les joueurs (voir § « Changer de domaine à chaud »).
 
 Réservée à la machine serveur par défaut. Pour l'ouvrir au réseau (non recommandé) : `ALLOW_REMOTE_ADMIN=1 ADMIN_TOKEN=un-secret-long npm start`,
 puis `https://<IP>:8443/admin?token=un-secret-long`. Détails, protocole et sécurité : [`docs/04-administration.md`](docs/04-administration.md).
@@ -127,7 +128,7 @@ Le serveur n'accepte que du **glTF binaire (.glb)**, format autonome et vérifia
 - Autres formats (.obj, .gltf, .dae, .blend…) : les exporter en .glb depuis le logiciel d'origine. L'export/import **JSON de scène** (objets + modèles + tous leurs paramètres) reste le moyen de sauvegarder / transférer une scène complète.
 - Exemple de fichier : `test/fixtures/scene-exemple.fbx` (trois cubes avec paramètres dans leurs noms).
 
-## Modèle de domaine (MASCARET) — phases 0, 1, 1b, 2, 3, 4 et 5
+## Modèle de domaine (MASCARET) — phases 0, 1, 1b, 2, 3, 4, 5 et lot 1
 
 Le monde est décrit par un **modèle de domaine** (M1, `.xrm.json` : classes, propriétés typées, rôles) et une **scène** (M0, `.xrs.json` : les instances). Un outil
 (`npm run derive`) en déduit un du monde actuel et prouve qu'ils le reconstruisent **exactement**. Depuis la phase 1, le **serveur peut le charger** :
@@ -221,6 +222,24 @@ $env:DOMAIN = "domains/anneaux-genere.xrm.json"; npm start     # la scène gén�
 L'**administration** (panneau « Générateurs ») prévisualise le résultat sur le plan, réglable (graine, mode ajouter / remplacer, paramètres JSON), puis l'applique ; chaque application est **annulable** (↶ / Ctrl+Z). **Sans `generate[]` : rien ne change.**
 Détails, paramètres, contraintes, limites : [docs/12](docs/12-generateurs.md).
 
+### Changer de domaine à chaud — lot 1
+
+Un domaine se **charge, se recharge et se change pendant que le serveur tourne** (plus besoin de redémarrer ni de déconnecter les joueurs). L'administration (`/admin` → *Domaines…*) liste les domaines des dossiers configurés (`DOMAINS_DIR`, défaut `domains/`, plus `data/derived/`),
+**validés sans être chargés** (✓ / ✗ avec fichier, chemin JSON et cause), et propose *Valider*, *Charger*, *Recharger le domaine en service* (après une modification à la main) et *Sans domaine* (monde d'origine), derrière une **confirmation** explicite.
+
+```powershell
+npm start                                              # sans DOMAIN : comportement d'avant ; la bibliothèque est déjà disponible
+$env:DOMAINS_DIR = "domains;D:\mes-domaines"; npm start   # dossiers de la bibliothèque (séparés par « ; » sous Windows)
+$env:DOMAIN_RESET = "1"; $env:DOMAIN = "domains/monde-agents.xrm.json"; npm start   # repartir de l'état initial du domaine (l'ancien world.json est sauvegardé)
+```
+
+- **Tout ou rien** : le nouveau domaine (modèle, scène, générateurs, machines) est chargé et validé **avant** toute modification ; un domaine invalide, une scène absente, un identifiant inconnu ou piégé (`..`, chemin absolu, lien symbolique hors dossier, fichier de plus de 2 Mo) **ne change rien** et renvoie l'erreur précise.
+- **Les joueurs restent connectés** : ils reçoivent `domainChanged` (classes, objets, rôles, états) ; l'info-bulle générée, le pupitre 3D et le panneau « Tâche en cours » sont reconstruits. Procédures **terminées** (`domain-changed`), agents **retirés** puis ceux du nouveau domaine démarrés, sélections libérées.
+- **Jamais de perte silencieuse** : avant le changement, le monde courant est copié dans `data/backups/<horodatage>/` (les 10 dernières ; `DOMAIN_BACKUPS`). État du monde au changement : *repartir de l'état initial du domaine* (défaut) ou *garder les objets actuels*.
+- **Enregistrement en cours** : changement **refusé** par défaut ; option « même pendant un enregistrement » (événement `domain.change`). API : `GET` / `POST /api/admin/domain` ; messages `a:domain` (admin) et `domainChanged` (joueurs).
+
+Détails : [docs/14](docs/14-rechargement-et-bibliotheque-de-domaines.md). **Sans changement demandé et sans `DOMAIN`, rien ne change.**
+
 Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et statut : [docs/06](docs/06-metamodele-mascaret.md).
 
 ## Tests
@@ -230,7 +249,7 @@ npm test
 ```
 
 Quatorze suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
-de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie), **expressions** (analyseur, évaluateur à budget, expressions hostiles, validation dans le modèle), **comportements** (moteur de machines à états : gardes, cascades bornées, annulation, actions opaques, agents) **équivalence** (le même scénario de protocole rejoué sans `DOMAIN` et avec la machine de sélection active : messages et enregistrement identiques), **activités** (moteur de procédures : faisabilité, avancement, détours, blocages, exécutions individuelles / partagées, acteurs agents, expressions hostiles, analyse par procédure) **activités de bout en bout** (serveur éphémère, joueurs simulés qui exécutent `TrouverLesCibles`, API, monitoring, durées / détours / réussites dans l'analyse et les CSV ; puis sans `DOMAIN` : rien n'a changé), **agents** (schéma de scène, messages ACL dont les messages hostiles, perception bornée, choix d'une étape faisable, droits et zone, reproductibilité par graine, budget par tick, machine à états réactive, poursuite de but, analyse humains / agents) et **agents de bout en bout** (serveur éphémère : un agent ajouté par l'administration et un humain simulé exécutent la même procédure — deux exécutions distinctes, `actor.kind` correct —, messages hostiles et usurpation, zone navigable, deux serveurs avec la même graine ; puis sans agent : rien n'a changé), **générateurs** (déterminisme et empreinte de référence, anneaux / grille / semis, contraintes et budget, placements impossibles, paramètres hostiles, ids sans collision, reproduction exacte des 24 objets d'origine, outil en ligne de commande) et **générateurs de bout en bout** (serveur éphémère : le monde servi est celui du générateur, deux démarrages identiques ; aperçu, application, annulation et rétablissement depuis l'administration, messages hostiles ; puis sans `DOMAIN` : rien n'a changé).
+de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie), **expressions** (analyseur, évaluateur à budget, expressions hostiles, validation dans le modèle), **comportements** (moteur de machines à états : gardes, cascades bornées, annulation, actions opaques, agents) **équivalence** (le même scénario de protocole rejoué sans `DOMAIN` et avec la machine de sélection active : messages et enregistrement identiques), **activités** (moteur de procédures : faisabilité, avancement, détours, blocages, exécutions individuelles / partagées, acteurs agents, expressions hostiles, analyse par procédure) **activités de bout en bout** (serveur éphémère, joueurs simulés qui exécutent `TrouverLesCibles`, API, monitoring, durées / détours / réussites dans l'analyse et les CSV ; puis sans `DOMAIN` : rien n'a changé), **agents** (schéma de scène, messages ACL dont les messages hostiles, perception bornée, choix d'une étape faisable, droits et zone, reproductibilité par graine, budget par tick, machine à états réactive, poursuite de but, analyse humains / agents) et **agents de bout en bout** (serveur éphémère : un agent ajouté par l'administration et un humain simulé exécutent la même procédure — deux exécutions distinctes, `actor.kind` correct —, messages hostiles et usurpation, zone navigable, deux serveurs avec la même graine ; puis sans agent : rien n'a changé), **générateurs** (déterminisme et empreinte de référence, anneaux / grille / semis, contraintes et budget, placements impossibles, paramètres hostiles, ids sans collision, reproduction exacte des 24 objets d'origine, outil en ligne de commande) et **générateurs de bout en bout** (serveur éphémère : le monde servi est celui du générateur, deux démarrages identiques ; aperçu, application, annulation et rétablissement depuis l'administration, messages hostiles ; puis sans `DOMAIN` : rien n'a changé), **rechargement à chaud** (lecteur borné, bibliothèque, identifiants piégés, sauvegardes bornées, hôte avec les vrais moteurs, retour arrière, enregistrement) et **rechargement à chaud de bout en bout** (serveur éphémère : A → B → A et « sans domaine » sans couper les joueurs, 14 changements invalides sans aucun effet, sauvegardes, enregistrement et analyse, fichier modifié à la main, `DOMAIN_RESET`).
 
 ## Architecture
 
@@ -243,6 +262,8 @@ server/
   behavior.js  BehaviorEngine : exécute les machines à états actives du domaine (événements, gardes, actions, cascades bornées, annulation) ; héberge la machine d'un agent
   agents.js    AgentRuntime : agents virtuels (joueurs côté serveur) : perception, procédure / but / machine, messages request / inform, graine, budget par tick
   generators.js  générateurs d'environnement déterministes (anneaux, grille, semis) : paramètres validés, contraintes de placement, graine
+  domainlib.js   bibliothèque de domaines (dossiers configurés, identifiants, validation sans chargement, lecteur borné et confiné)
+  domainhost.js  changement de domaine à chaud : validation avant tout, sauvegarde du monde, arrêt / remplacement / redémarrage des moteurs, retour arrière
   actions.js   registre des actions OPAQUES (fonctions nommées, enregistrées à l'avance : jamais de code reçu)
   cert.js    certificat auto-signé avec les IP locales en SAN
   admin.js   messages d'administration, import de modèles, export/import de scène
@@ -271,7 +292,7 @@ public/
 ```
 
 Protocole JSON (WebSocket `/ws`) : client → `hello`, `pose` (15 Hz), `select`, `deselect`, `log`, `mode`,
-`rename`, `hover`, `point` (joueur pointé), `setParam` (une propriété de la classe de l'objet tenu), `setColor`, `addObject` (une forme, ou `classId` avec un domaine) / `removeObject` (éditeurs), `agent` (message request / inform à un agent), `ping`/`stats` ; serveur → `welcome` (avec `domain` : les classes, et `roles`), `join`, `leave`, `user`, `poses`, `sel` (avec `prev` en cas de prise), `estate` et `notify` (informatifs, avec une machine active), `hover`, `pointed`, `perm`, `colorRejected`, `deny`, `event`, `pong`, et — seulement avec des agents — `agent` (réponse d'un agent), `agentError`, `join` / `welcome.users` avec `agent: true`.
+`rename`, `hover`, `point` (joueur pointé), `setParam` (une propriété de la classe de l'objet tenu), `setColor`, `addObject` (une forme, ou `classId` avec un domaine) / `removeObject` (éditeurs), `agent` (message request / inform à un agent), `ping`/`stats` ; serveur → `welcome` (avec `domain` : les classes, et `roles`), `join`, `leave`, `user`, `poses`, `sel` (avec `prev` en cas de prise), `estate` et `notify` (informatifs, avec une machine active), `domainChanged` (changement de domaine à chaud : classes, objets, rôles, états), `hover`, `pointed`, `perm`, `colorRejected`, `deny`, `event`, `pong`, et — seulement avec des agents — `agent` (réponse d'un agent), `agentError`, `join` / `welcome.users` avec `agent: true`.
 Un client natif (Unity, Godot, OpenXR C++) peut parler le même protocole.
 
 ## À propos d'OpenXR
@@ -282,7 +303,7 @@ OpenXR native (APK) n'est pas incluse.
 
 ## Réglages
 
-`HTTPS_PORT` (8443), `HTTP_PORT` (8080), `ALLOW_REMOTE_MONITOR=1`, `DATA_DIR` (données de la scène, défaut `./data`), `DOMAIN` (modèle de domaine `.xrm.json`, voir plus haut) et `DOMAIN_SCENE`, `ALLOW_REMOTE_ADMIN=1` + `ADMIN_TOKEN`. Objets et palette : `server/world.js`.
+`HTTPS_PORT` (8443), `HTTP_PORT` (8080), `ALLOW_REMOTE_MONITOR=1`, `DATA_DIR` (données de la scène, défaut `./data`), `DOMAIN` (modèle de domaine `.xrm.json`, voir plus haut) et `DOMAIN_SCENE`, `DOMAINS_DIR` (bibliothèque de domaines, défaut `./domains`), `DOMAIN_RESET=1` (repartir de l'état initial du domaine), `DOMAIN_BACKUPS` (sauvegardes de monde gardées, défaut 10), `ALLOW_REMOTE_ADMIN=1` + `ADMIN_TOKEN`. Objets et palette : `server/world.js`.
 
 ## Dépannage
 

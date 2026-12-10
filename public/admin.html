@@ -76,7 +76,14 @@
   .srow input[type=text] { min-width:0; } .srow input[type=number], .srow select { min-width:0; padding:3px; }
   .shead { position:sticky; top:0; background:var(--panel); color:var(--dim); font-size:11px; z-index:1; }
   #gen-msg { white-space:pre-wrap; } #gen-params { min-height:150px; font-size:11px; margin:0; } #gen-box .gen { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border-bottom:1px solid var(--line); } #gen-box label { color:var(--dim); font-size:12px; display:flex; align-items:center; gap:5px; } #gen-box .msg { margin:0; }
-  #modal { position:fixed; inset:0; background:#000a; display:none; place-items:center; z-index:40; }
+  #modal { position:fixed; inset:0; background:#000a; display:none; place-items:center; z-index:50; }
+  .dtable { width:100%; border-collapse:collapse; font-size:12px; } .dtable th { text-align:left; color:var(--dim); font-weight:500; padding:3px 6px; position:sticky; top:0; background:var(--panel); }
+  .dtable td { padding:5px 6px; border-top:1px solid var(--line); vertical-align:top; } .dtable td.act { white-space:nowrap; text-align:right; }
+  .dtable .cur td { background:#102a1e; } .dtable .bad td.id { color:var(--err); }
+  .dtable .errs { color:var(--err); font-size:11px; margin-top:3px; white-space:pre-wrap; } .dtable .warns { color:var(--warn); font-size:11px; margin-top:3px; white-space:pre-wrap; }
+  .ok { color:var(--ok); } .err { color:var(--err); }
+  #ddlg .box { width:min(900px,96vw); max-height:92vh; gap:10px; } #ddlg .body { overflow-y:auto; display:flex; flex-direction:column; gap:10px; min-height:0; }
+  #modal-text { white-space:pre-wrap; }
   #modal.on { display:grid; } #modal .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; max-width:440px; display:flex; flex-direction:column; gap:12px; }
   #modal .btns { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
   @media (max-width: 1100px) { main { grid-template-columns: 240px 1fr 320px; } }
@@ -103,6 +110,8 @@
   </header>
   <main>
     <aside id="left">
+      <h2>Domaine <span class="sp"></span><span id="dom-badge" class="badge">–</span></h2>
+      <div class="bar"><span id="dom-name" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">aucun</span><button id="btn-domains" title="Bibliothèque de domaines : valider, charger, recharger ou retirer le domaine PENDANT que le serveur tourne (les joueurs restent connectés ; une sauvegarde du monde est faite avant)">Domaines…</button></div>
       <h2>Objets <span class="sp"></span><span id="count" class="badge">0</span></h2>
       <div class="bar"><input id="search" placeholder="Rechercher…" style="flex:1"></div>
       <div class="bar chips" id="filters"></div>

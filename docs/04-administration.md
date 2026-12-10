@@ -248,6 +248,12 @@ Choix de conception :
 
 ---
 
+## 6 bis. Domaines (lot 1)
+
+L'encadré **« Domaine »** (à gauche) montre le domaine en service ; **Domaines…** ouvre la bibliothèque : domaines des dossiers configurés (`DOMAINS_DIR`), chacun **✓ valide** ou **✗ invalide** (fichier, chemin JSON, cause), avec *Valider*, *Charger* / *Recharger*, *Recharger le domaine en service*, *Sans domaine*,
+l'état du monde au changement (*repartir de l'état initial* ou *garder les objets*), la case *même pendant un enregistrement* et la liste des sauvegardes. Un changement remplace le monde **après une sauvegarde** (`data/backups/`), termine les procédures, retire les agents, libère les sélections ; **les joueurs restent connectés**.
+Un domaine invalide ne change rien. Voir [14](14-rechargement-et-bibliotheque-de-domaines.md).
+
 ## 7. Protocole
 
 L'administration utilise la WebSocket `/ws?role=admin` (lecture de l'état comme un moniteur, plus la modification) et l'API HTTP `/api/admin/*`.
@@ -262,11 +268,12 @@ L'administration utilise la WebSocket `/ws?role=admin` (lecture de l'état comme
 | `a:settings` | `settings: { floorRadius }` | zone navigable (rayon en m, 6 à 300) |
 | `a:agent` | `op: add | start | remove | pause | resume`, `class`, `name?`, `seed?`, `role?`, `id` | agents virtuels (phase 4, avec un domaine qui déclare des classes d'agent) : ajoute, démarre un agent déclaré par la scène, retire, met en pause ; réponse `admin:agents` ([11 — agents](11-agents.md) § 10) |
 | `a:generate` | `op: preview | apply | undo | redo`, `generator`, `seed?`, `mode?: merge | replace`, `params?`, `n` | générateurs d'environnement (phase 5, avec un domaine qui en déclare) : aperçu sans effet, application (ajouter / remplacer), annuler / rétablir ; réponse `admin:generate` ([12 — générateurs](12-generateurs.md) § 8) |
+| `a:domain` | `op: list | validate | load | reload | none | backups`, `id?`, `state?: scene | keep`, `force?` | **domaines** (lot 1) : liste la bibliothèque (validée, sans charger), valide, charge, recharge ou retire le domaine **à chaud** ; réponse `admin:domain` ([14 — rechargement et bibliothèque de domaines](14-rechargement-et-bibliotheque-de-domaines.md)) |
 | `a:reset` | — | revient aux 24 objets d'origine |
 | `a:modelDelete` | `id` | supprime un modèle de la bibliothèque (s'il n'est pas utilisé) |
 
 ### Serveur → administrateur
-`admin:init` (objets complets, limite, dernière sauvegarde, et — avec un domaine — `generators`) · `admin:generate` · `admin:models` (bibliothèque) · `admin:saved` · `admin:error` (`msg`) · plus `state`, `logs`, `log` comme pour le monitoring.
+`admin:init` (objets complets, limite, dernière sauvegarde, et — avec un domaine — `generators`) · `admin:domain` (lot 1 : bibliothèque, validation, résultat d'un changement) · `admin:generate` · `admin:models` (bibliothèque) · `admin:saved` · `admin:error` (`msg`) · plus `state`, `logs`, `log` comme pour le monitoring.
 
 ### Serveur → joueurs **et** administrateurs
 | Message | Contenu |
@@ -284,6 +291,7 @@ Le `welcome` contient désormais les objets **complets**, `serverTime` et `epoch
 |---|---|
 | `POST /api/admin/models` (corps binaire, en-tête `X-Filename`) | importe un `.glb` → `{ ok, model }` |
 | `DELETE /api/admin/models/m-xxxxxxxx` | supprime un modèle inutilisé |
+| `GET /api/admin/domain` / `POST /api/admin/domain` `{ op, id?, state?, force? }` | bibliothèque de domaines et changement à chaud (lot 1) : mêmes opérations que `a:domain`, statut HTTP selon la raison de refus ([14](14-rechargement-et-bibliotheque-de-domaines.md) § 7) |
 | `GET /api/admin/scene` | exporte la scène (JSON, modèles en base64) |
 | `POST /api/admin/scene?mode=replace\|merge` | importe une scène exportée |
 | `GET /models/m-xxxxxxxx.glb` | **public** : les joueurs téléchargent les modèles |

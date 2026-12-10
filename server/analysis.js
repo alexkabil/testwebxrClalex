@@ -13,6 +13,9 @@
 //   {"ts","e":"pose","uid","p":[x,y,z],"yaw"}                           position de la tête (≈ 5 Hz), yaw en degrés (0 = vers -Z)
 //   {"ts","e":"teleport","uid","x","z","via"}                           téléportation
 //   {"ts","e":"mode"|"rename"|"error"|"scene", ...}                     autres événements
+//   {"ts","e":"domain.change","op","state","from","to","backup","objects":[{id,label}]}   changement de domaine à chaud pendant la session (lot 1) : les
+//                                                                       sélections ouvertes sont closes (deselect, cause "domain-change"), les procédures
+//                                                                       en cours se terminent avec le statut "domain-changed" ; l'analyse y gagne `domainChanges`
 //   {"type":"end","ts","reason"}                                        fin
 // Procédures (phase 3, seulement avec un domaine qui en déclare ; voir docs/10-activites-et-procedures.md) :
 //   {"type":"procedures","ts","procedures":[{id,mode,entry,steps:[{id,role,action,on?,next}]}]}   le modèle, en tête
@@ -47,7 +50,11 @@ export function parseRecording(text) {
     try { o = JSON.parse(line); } catch { rec.badLines++; continue; }
     if (o.type === 'meta') rec.meta = o;
     else if (o.type === 'objects') rec.objects = o.objects ?? [];
-    else if (o.type === 'procedures') rec.procedures = Array.isArray(o.procedures) ? o.procedures : [];
+    else if (o.type === 'procedures') {   // plusieurs lignes possibles : un changement de domaine en cours de session ajoute les procédures du nouveau domaine (lot 1)
+      const known = new Map(rec.procedures.map((d) => [d.id, d]));
+      for (const d of Array.isArray(o.procedures) ? o.procedures : []) if (d && typeof d.id === 'string') known.set(d.id, d);
+      rec.procedures = [...known.values()];
+    }
     else if (o.type === 'end') rec.end = o;
     else if (typeof o.e === 'string' && Number.isFinite(o.ts)) rec.events.push(o);
   }
@@ -388,8 +395,12 @@ export function analyze(rec, opts = {}) {
 
   // libellés des objets : état initial, puis modifications de la scène pendant la session
   const labels = new Map((rec.objects ?? []).map((o) => [o.id, o.label]));
-  for (const e of events) if (e.e === 'scene' && e.id && e.label) labels.set(e.id, e.label);
+  for (const e of events) {
+    if (e.e === 'scene' && e.id && e.label) labels.set(e.id, e.label);
+    else if (e.e === 'domain.change' && Array.isArray(e.objects)) for (const o of e.objects) if (o?.id && o.label) labels.set(o.id, o.label);   // lot 1 : le nouveau monde
+  }
   const labelOf = (id) => labels.get(id) ?? id;
+  const domainChanges = events.filter((e) => e.e === 'domain.change').map((e) => ({ ts: e.ts, op: e.op ?? null, from: e.from ?? null, to: e.to ?? null }));
 
   // les joueurs : tous ceux qui ont rejoint ou bougé
   const users = new Map();
@@ -456,6 +467,7 @@ export function analyze(rec, opts = {}) {
       denied: out.reduce((t, u) => t + u.selection.denied, 0),
     },
     ...(proc ? { procedures: proc } : {}),
+    ...(domainChanges.length ? { domainChanges } : {}),   // lot 1 : changements de domaine pendant la session (absent sinon)
     ...(out.some((u) => u.kind === 'agent') ? { agents: agentStats(out, proc, events, endTs, opts) } : {}),
   };
 }

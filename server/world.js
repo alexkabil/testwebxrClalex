@@ -119,6 +119,33 @@ export class World {
     this.nextObj = Math.max(keep, this.objects.size);
   }
 
+  /* ------------------------------------------------------ changement de domaine à chaud */
+  /**
+   * Un monde CANDIDAT pour `domain`, construit à part (rien n'est modifié ici) : soit l'état initial du domaine (scène M0 + générateurs, ou les 24
+   * objets d'origine sans domaine), soit — `keepFrom` — les objets et réglages d'un monde existant, ramenés dans les classes de `domain`
+   * (classe inconnue → Legacy, valeurs invalides ramenées). Si quelque chose doit échouer, c'est ICI, avant que le vrai monde ne soit touché.
+   * @param {Domain} domain  @param {{keepFrom?: World}} [opts]
+   */
+  static candidate(domain, { keepFrom = null } = {}) {
+    const w = new World({ domain });
+    if (keepFrom) w.loadJSON(JSON.parse(JSON.stringify(keepFrom.toJSON())));
+    return w;
+  }
+
+  /**
+   * Adopte le domaine, les objets et les réglages d'un monde candidat (voir `candidate`) : seule étape qui modifie ce monde, SANS échec possible
+   * (affectations). Les joueurs, les droits d'éditeur et les couleurs restent ; les sélections sont libérées (le candidat n'en a aucune) et les
+   * survols effacés (leurs objets n'existent peut-être plus). Le compteur d'identifiants ne redescend jamais.
+   */
+  adopt(candidate) {
+    this.domain = candidate.domain;
+    this.objects = candidate.objects;
+    this.settings = candidate.settings;
+    this.nextObj = Math.max(this.nextObj, candidate.nextObj);
+    this.notes = candidate.notes;
+    for (const u of this.users.values()) u.hover = [];
+  }
+
   /* ------------------------------------------------------------- classes */
   classOf(o) { return this.domain.classOf(o?.classId); }
 

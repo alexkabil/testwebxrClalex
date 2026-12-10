@@ -5,6 +5,7 @@ import { validateGlb, MAX_MODEL_BYTES } from './store.js';
 import { MAX_OBJECTS, ADMIN_ACTOR } from './world.js';
 import { instanceToObject } from '../public/js/metamodel.js';
 import { runGenerator, seedFor } from './generators.js';
+import { statusOfResult } from './domainhost.js';
 
 const MAX_SCENE_BYTES = 60 * 1024 * 1024;
 
@@ -34,7 +35,9 @@ export function readBody(req, limit) {
  * }} ctx
  */
 export function createAdmin(ctx) {
-  const { world, store, slog, send, toPlayers, toAdmins, onScene = () => {}, activity = null, agents = null } = ctx;
+  const { world, store, slog, send, toPlayers, toAdmins, onScene = () => {} } = ctx;
+  // les moteurs (procédures, agents) changent avec le domaine (lot 1) : ctx les expose par des accesseurs, lus à chaque message
+  const host = () => ctx.domainHost?.() ?? null;
 
   const err = (conn, msg) => { if (conn) send(conn, { t: 'admin:error', msg }); slog('warn', 'admin', msg); };
   const changed = () => store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
@@ -48,6 +51,7 @@ export function createAdmin(ctx) {
 
   /** Messages envoyés à un administrateur qui vient de se connecter. */
   function initMessages() {
+    const agents = ctx.agents;
     return [
       { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved, settings: world.settings, domain: world.domain.describe(), ...(agents ? { agents: agents.overview() } : {}), ...(generators().length ? { generators: generators() } : {}) },
       modelsMsg(),
@@ -55,6 +59,7 @@ export function createAdmin(ctx) {
   }
 
   function handleMessage(conn, msg) {
+    const activity = ctx.activity, agents = ctx.agents;
     switch (msg.t) {
       case 'a:add': {
         if (msg.obj?.kind === 'model' && !store.models.has(msg.obj.model)) return err(conn, 'ajout refusé : modèle inconnu');
@@ -173,6 +178,12 @@ export function createAdmin(ctx) {
         break;
       }
       case 'a:generate': return handleGenerate(conn, msg);
+      case 'a:domain': {
+        // domaines (lot 1) : { op: 'list' | 'validate' | 'load' | 'reload' | 'none' | 'backups', id?, state?: 'scene' | 'keep', force? } — le résultat revient dans `admin:domain`
+        const res = runDomain(msg);
+        send(conn, { t: 'admin:domain', ...res });
+        break;
+      }
       case 'a:reset': {
         world.resetObjects();
         toPlayers({ t: 'objectsReset', objects: world.publicObjects() });
@@ -192,6 +203,22 @@ export function createAdmin(ctx) {
       default:
         err(conn, `message admin inconnu : ${String(msg.t).slice(0, 24)}`);
     }
+  }
+
+  /* ------------------------------------------------------------- domaines (lot 1) */
+  /** Un message `a:domain` ou une requête HTTP → l'hôte de domaine ; les identifiants viennent de la bibliothèque, jamais d'un chemin. */
+  function runDomain(msg) {
+    const h = host();
+    if (!h) return { ok: false, op: 'invalid', reason: 'internal', message: 'changement de domaine indisponible' };
+    const req = {
+      op: typeof msg?.op === 'string' ? msg.op : '',
+      ...(typeof msg?.id === 'string' ? { id: msg.id.slice(0, 120) } : {}),
+      ...(msg?.state !== undefined ? { state: msg.state } : {}),
+      force: msg?.force === true,
+    };
+    const res = h.handle(req);
+    if (!res.ok) slog('warn', 'admin', `Domaine : ${req.op}${req.id ? ` « ${req.id} »` : ''} refusé (${res.reason}) — ${res.message}`);
+    return res;
   }
 
   /* ------------------------------------------------------------- générateurs (phase 5) */
@@ -283,6 +310,15 @@ export function createAdmin(ctx) {
         return json(res, 200, r), true;
       }
       if (p === '/api/admin/models' && req.method === 'GET') return json(res, 200, { models: store.listModels() }), true;
+
+      // domaines (lot 1) : GET = bibliothèque + domaine courant + sauvegardes ; POST { op, id?, state?, force? } = valider / charger / recharger / retirer le domaine
+      if (p === '/api/admin/domain' && req.method === 'GET') { const r = runDomain({ op: 'list' }); return json(res, statusOfResult(r), r), true; }
+      if (p === '/api/admin/domain' && req.method === 'POST') {
+        let body;
+        try { body = JSON.parse((await readBody(req, 4096)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, reason: 'invalid-request', message: 'JSON illisible' }), true; }
+        const r = runDomain(body);
+        return json(res, statusOfResult(r), r), true;
+      }
 
       if (p === '/api/admin/scene' && req.method === 'GET') {
         const objects = world.toJSON().objects;

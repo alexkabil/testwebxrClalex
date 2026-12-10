@@ -14,9 +14,8 @@ import { createAdmin } from './admin.js';
 import { Recorder, createRecApi } from './recorder.js';
 import { readBody } from './admin.js';
 import { Domain, DomainError, loadDomainFiles, sceneFileFor, resolveDomainPath } from './domain.js';
-import { BehaviorEngine } from './behavior.js';
-import { ActivityEngine } from './activity.js';
-import { AgentRuntime } from './agents.js';
+import { createEngines, createDomainHost, writeBackup } from './domainhost.js';
+import { DomainLibrary } from './domainlib.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -52,26 +51,20 @@ Serveur non démarré : corrigez le modèle (option DOMAIN=${process.env.DOMAIN}
 const world = new World({ domain });
 const store = new Store(DATA_DIR);
 const savedWorld = store.loadWorld();
-if (savedWorld) world.loadJSON(savedWorld);   // la scène éditée survit au redémarrage
+// DOMAIN_RESET=1 (avec DOMAIN) : repartir de l'ÉTAT INITIAL du domaine (scène M0 + générateurs) au lieu de relire world.json. L'ancien world.json n'est jamais
+// perdu en silence : il est d'abord copié dans DATA_DIR/backups/. Sans cette option, la scène éditée survit au redémarrage, comme avant.
+let resetBackup = null;
+if (savedWorld && domain.active && process.env.DOMAIN_RESET === '1') {
+  resetBackup = writeBackup({ dataDir: DATA_DIR, worldJson: savedWorld, meta: { op: 'startup-reset', state: 'scene', from: { id: savedWorld.domain ?? null }, to: { id: domain.id }, objects: savedWorld.objects?.length ?? 0 } }).id;
+} else if (savedWorld) world.loadJSON(savedWorld);   // la scène éditée survit au redémarrage
 
-// Comportements (phase 2) : les machines à états ACTIVES du domaine sont exécutées par le BehaviorEngine. Sans domaine, ou sans machine active,
-// `behavior` reste null et le serveur applique les règles d'avant (World.select / deselect / removeUser…). Une machine invalide arrête le serveur.
+// Les moteurs du domaine courant : comportements (phase 2), activités (phase 3), agents (phase 4). Sans domaine, ou sans machine / procédure / agent,
+// ils restent null et le serveur applique les règles d'avant. Ils sont CONSTRUITS par createEngines et mis en service par installEngines : le même
+// chemin sert au démarrage et au changement de domaine à chaud (lot 1).
 let behavior = null;
 let views = null;   // les vues du monde lisibles par les expressions (aussi utilisées par les procédures, même sans machine active)
-if (domain.active) {
-  try {
-    const engine = new BehaviorEngine({ world, domain });
-    views = engine;
-    if (engine.active) behavior = engine;
-  } catch (err) {
-    if (!(err instanceof DomainError)) throw err;
-    console.error(`
-${err.message}
-
-Serveur non démarré : corrigez les machines à états du modèle (option DOMAIN=${process.env.DOMAIN}).`);
-    process.exit(1);
-  }
-}
+let activity = null;
+let agents = null;
 /** Profondeur des requêtes que index.js traduit lui-même vers le protocole historique (sel / deny) : un changement de propriétaire hors requête est diffusé tel quel. */
 let inRequest = 0;
 const asRequest = (fn) => { inRequest++; try { return fn(); } finally { inRequest--; } };
@@ -146,10 +139,10 @@ function onBehaviorChanges(changes) {
   if (dirty) store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
   if (changes.length) track(() => activity?.refresh());   // le monde a changé par le modèle : la faisabilité des étapes aussi
 }
-if (behavior) {
-  behavior.onChange(onBehaviorChanges);
-  behavior.onDiagnostic((d) => slog('warn', 'behavior', `${d.where} : ${d.msg}`));
-  world.hooks.objectChanged = (o, before) => asRequest(() => behavior.onObjectUpdated(o, before));
+/** Branche le moteur de comportements sur le serveur (diffusion des changements, diagnostics). Appelé par createEngines dès que le moteur existe. */
+function wireBehavior(engine) {
+  engine.onChange(onBehaviorChanges);
+  engine.onDiagnostic((d) => slog('warn', 'behavior', `${d.where} : ${d.msg}`));
 }
 
 /** Requête du protocole (select / deselect) → événement du modèle → résultat de même forme que World.select : { ok, prev? } | { ok:false, reason, owner? }. */
@@ -168,23 +161,17 @@ function presentActors() {
   if ([...monitors].some((c) => !c.isAdmin)) out.push({ kind: 'human', id: 'monitor', roles: rolesForSession({ iface: 'monitor' }) });
   return out;
 }
-let activity = null;
-if (domain.active && views) {
-  const eng = new ActivityEngine({ domain, world, views, listActors: presentActors });
-  if (eng.active) activity = eng;
-}
 /** Un incident du moteur d'activités ne doit JAMAIS gêner le jeu : on le journalise. */
 function track(fn) { try { return fn(); } catch (err) { slog('error', 'activity', `${err.stack || err}`); return undefined; } }
-if (activity) {
-  activity.onEmit(({ rec: r, msg, to }) => {
-    if (r) {
-      rec.record(r);
-      if (r.e === 'procedure.start' && !r.existing) slog('info', 'activity', `Procédure « ${r.procedureId} » démarrée (${r.runId}) : ${r.actors.map((a) => `${activity.nameOf(a)}${a.kind === 'agent' ? ' [agent]' : ''}`).join(', ')}`);
-      else if (r.e === 'procedure.end') slog(r.status === 'success' ? 'info' : 'warn', 'activity', `Procédure « ${r.procedureId} » (${r.runId}) terminée : ${r.status}, ${r.steps} étape(s), ${(r.durationMs / 1000).toFixed(1)} s, ${r.detours} détour(s)`);
-      else if (r.e === 'step.blocked') slog('warn', 'activity', `Étape « ${r.step} » bloquée (${r.runId}) : ${r.missing.join(' ; ')}`);
-    }
-    if (msg) for (const id of to ?? []) { const u = world.users.get(id); if (u) send(u.conn, msg); }
-  });
+/** Ce que le moteur d'activités émet : événements d'enregistrement, journal du serveur, messages `step` aux acteurs concernés. */
+function onActivityEmit({ rec: r, msg, to }) {
+  if (r) {
+    rec.record(r);
+    if (r.e === 'procedure.start' && !r.existing) slog('info', 'activity', `Procédure « ${r.procedureId} » démarrée (${r.runId}) : ${r.actors.map((a) => `${activity.nameOf(a)}${a.kind === 'agent' ? ' [agent]' : ''}`).join(', ')}`);
+    else if (r.e === 'procedure.end') slog(r.status === 'success' ? 'info' : 'warn', 'activity', `Procédure « ${r.procedureId} » (${r.runId}) terminée : ${r.status}, ${r.steps} étape(s), ${(r.durationMs / 1000).toFixed(1)} s, ${r.detours} détour(s)`);
+    else if (r.e === 'step.blocked') slog('warn', 'activity', `Étape « ${r.step} » bloquée (${r.runId}) : ${r.missing.join(' ; ')}`);
+  }
+  if (msg) for (const id of to ?? []) { const u = world.users.get(id); if (u) send(u.conn, msg); }
 }
 
 /* ------------------------------------------------------------ agents (phase 4) */
@@ -210,13 +197,27 @@ const agentHost = {
   log(level, msg, user) { slog(level, 'agent', msg, user); },
 };
 const COLORS = { debug: '\x1b[90m', info: '\x1b[36m', warn: '\x1b[33m', error: '\x1b[31m' };
-let agents = null;
-if (domain.active && views && domain.model.agents.length) {
-  const rt = new AgentRuntime({ world, domain, views, behavior, activity, host: agentHost });
-  if (rt.active) agents = rt;
-}
 /** Un incident du moteur d'agents ne doit JAMAIS gêner le jeu. */
 function trackAgents(fn) { try { return fn(); } catch (err) { slog('error', 'agent', `${err.stack || err}`); return undefined; } }
+
+/* ------------------------------------------------------------ moteurs du domaine : construction et mise en service */
+/** Construit (sans mettre en service) les moteurs d'un domaine : n'a aucun effet sur le monde ni sur les moteurs actuels. */
+const makeEngines = (d) => createEngines({ world, domain: d, listActors: presentActors, agentHost, wireBehavior });
+/** Met en service des moteurs construits par makeEngines : les variables du serveur, le crochet du monde, la sortie du moteur d'activités. */
+function installEngines(e) {
+  domain = e.domain; behavior = e.behavior; views = e.views; activity = e.activity; agents = e.agents;
+  world.hooks.objectChanged = behavior ? (o, before) => asRequest(() => behavior.onObjectUpdated(o, before)) : null;
+  if (activity) activity.onEmit(onActivityEmit);
+}
+// démarrage : un modèle dont une machine active est invalide arrête le serveur AVANT toute écoute réseau
+try { installEngines(makeEngines(domain)); } catch (err) {
+  if (!(err instanceof DomainError)) throw err;
+  console.error(`
+${err.message}
+
+Serveur non démarré : corrigez les machines à états du modèle (option DOMAIN=${process.env.DOMAIN}).`);
+  process.exit(1);
+}
 
 /**
  * @param {'debug'|'info'|'warn'|'error'} level
@@ -312,6 +313,7 @@ function snapshot() {
     objects: world.liteObjects(),
     settings: world.settings,
     recording: rec.status(),
+    ...(world.domain.active ? { domain: { id: world.domain.id, name: world.domain.name, classes: world.domain.classes.size } } : {}),   // le domaine courant (absent : monde d'origine)
     ...(activity ? { activity: activity.overview() } : {}),   // procédures en cours (phase 3) : seulement si le domaine en déclare
     ...(agents?.count ? { agents: agents.overview({ light: true }) } : {}),   // agents vivants (phase 4) : seulement s'il y en a
   };
@@ -610,10 +612,45 @@ function originOk(req) {
 }
 
 const admin = createAdmin({
-  world, store, slog, send, activity, agents,
+  world, store, slog, send,
+  get activity() { return activity; },   // les moteurs changent avec le domaine (lot 1) : l'administration les lit à chaque message
+  get agents() { return agents; },
+  domainHost: () => domainHost,
   onScene: (ev) => rec.record({ e: 'scene', ...ev }),
   toPlayers: (m) => toPlayers(m),
   toAdmins: (m) => toAdmins(m),
+});
+
+/* ------------------------------------------------------------ changement de domaine à chaud (lot 1) */
+// Bibliothèque : DOMAINS_DIR (liste de dossiers séparés par « ; » sous Windows, « : » ailleurs ; défaut : domains/ du projet), plus DATA_DIR/derived s'il existe.
+const domainDirs = [...(process.env.DOMAINS_DIR ? process.env.DOMAINS_DIR.split(path.delimiter).filter(Boolean) : ['domains']).map((d) => path.resolve(ROOT, d)), path.join(DATA_DIR, 'derived')];
+const domainLibrary = new DomainLibrary({ dirs: [...new Set(domainDirs)] });
+
+/** Prévient tout le monde qu'un nouveau domaine est en service : chaque joueur reçoit ses classes, ses objets, ses rôles ; les administrateurs, une vue neuve. */
+function announceDomainChange(info) {
+  const base = {
+    t: 'domainChanged', domain: world.domain.describe(), objects: world.publicObjects(), settings: world.settings,
+    states: behavior ? behavior.snapshotStates() : {}, serverTime: Date.now(),
+    change: { op: info.op, state: info.state, from: info.from?.id ?? null, to: info.to?.id ?? null, toName: info.to?.name ?? null },
+  };
+  for (const u of world.users.values()) {
+    if (u.conn.virtual) continue;   // un agent n'a pas de client ; ceux du nouveau domaine entrent après cette annonce
+    send(u.conn, { ...base, roles: world.rolesOf(u), canEdit: world.isEditor(u) });
+  }
+  for (const m of admin.initMessages()) toAdmins(m);
+  toAdmins({ t: 'admin:domain', op: 'changed', current: domainHost.status(), info: { op: info.op, state: info.state, from: info.from?.id ?? null, to: info.to?.id ?? null, backup: info.backup, objects: info.objects, stopped: info.stopped } });
+  slog('info', 'server', `Domaine en service : ${world.domain.active ? `« ${world.domain.id} » (${world.domain.classes.size} classes, ${world.objects.size} objets)` : `aucun — monde d’origine (${world.objects.size} objets)`}`, null, { pub: true });
+}
+/** Après l'annonce : les agents de la scène entrent, les procédures à démarrage automatique démarrent pour les joueurs déjà présents. */
+function activateEngines() {
+  if (agents) trackAgents(() => agents.startScene());
+  if (activity) for (const u of world.users.values()) if (!u.conn.virtual) track(() => activity.actorJoined(world.actorOf(u.id)));
+}
+const domainHost = createDomainHost({
+  world, store, rec, library: domainLibrary, dataDir: DATA_DIR, slog,
+  makeEngines, getEngines: () => ({ behavior, views, activity, agents }), install: installEngines, announce: announceDomainChange, activate: activateEngines,
+  keepBackups: Number.isInteger(Number(process.env.DOMAIN_BACKUPS)) && Number(process.env.DOMAIN_BACKUPS) > 0 ? Number(process.env.DOMAIN_BACKUPS) : undefined,
+  onSaved: (at) => toAdmins({ t: 'admin:saved', at }),
 });
 
 /** API HTTP des procédures : GET /api/proc (vue d'ensemble), POST /api/proc/start { procedure }, POST /api/proc/stop { procedure? }. */
@@ -781,11 +818,12 @@ setInterval(() => {
   for (const d of dirty) d.poseDirty = false;
 }, 1000 / POSE_HZ);
 
-if (activity) setInterval(() => track(() => activity.tick()), 1000);   // délais limites, étapes bloquées, faisabilité
+// Les minuteries des moteurs existent toujours : le domaine peut changer à chaud, elles regardent le moteur EN SERVICE (sans moteur : ne font rien).
+setInterval(() => { if (activity) track(() => activity.tick()); }, 1000);   // délais limites, étapes bloquées, faisabilité
 
-if (agents) setInterval(() => trackAgents(() => agents.tick()), 100);   // agents : marche, poses, décisions (budget par tick)
+setInterval(() => { if (agents) trackAgents(() => agents.tick()); }, 100);   // agents : marche, poses, décisions (budget par tick)
 
-if (behavior?.usesTime) setInterval(() => behavior.tick(), 250);   // événement « time » : seulement si une machine active en a besoin
+setInterval(() => { if (behavior?.usesTime) behavior.tick(); }, 250);   // événement « time » : seulement si une machine active en a besoin
 
 setInterval(() => {
   stats.inPerSec = stats.in; stats.outPerSec = stats.out; stats.in = 0; stats.out = 0;
@@ -828,7 +866,8 @@ httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
     slog('info', 'server', `Domaine « ${domain.id} » chargé (${domain.instantiable().length} classes instanciables) : ${domain.source.model}`);
     for (const w of domain.warnings) slog('warn', 'server', `Modèle : ${w.file} — ${w.path} : ${w.msg}`);
     slog('info', 'server', behavior ? `Comportements : machine(s) active(s) ${[...behavior.machines.keys()].join(', ')} — la sélection est exécutée par le modèle` : 'Comportements : aucune machine active — règles de sélection intégrées');
-    if (savedWorld && savedWorld.domain !== domain.id) slog('warn', 'server', `world.json n’a pas été écrit pour ce domaine (${savedWorld.domain ?? 'aucun'}) : ses objets sans classe connue sont de classe Legacy ; supprimez-le pour repartir de la scène du domaine`);
+    if (resetBackup) slog('info', 'server', `DOMAIN_RESET=1 : le monde repart de l’état initial du domaine ; l’ancien world.json est sauvegardé dans backups/${resetBackup}`);
+    else if (savedWorld && savedWorld.domain !== domain.id) slog('warn', 'server', `world.json n’a pas été écrit pour ce domaine (${savedWorld.domain ?? 'aucun'}) : ses objets sans classe connue sont de classe Legacy ; relancez avec DOMAIN_RESET=1 (ou changez de domaine dans l’administration, avec l’état « scène ») pour repartir de la scène du domaine`);
   }
   if (activity) {
     slog('info', 'server', `Procédures : ${[...activity.procs.values()].map((x) => `${x.id} (${x.mode}${x.autoStart ? ', démarrage automatique' : ''})`).join(', ')}`);

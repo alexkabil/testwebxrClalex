@@ -57,6 +57,12 @@ export class Recorder {
     return { ok: true, id, name: label, startedAt: this.cur.startedAt };
   }
 
+  /** Un changement de domaine PENDANT l'enregistrement (lot 1) : les procédures du nouveau domaine rejoignent l'en-tête (l'analyse fusionne par identifiant). */
+  addProcedures(procedures) {
+    if (!this.cur || !procedures?.length) return;
+    this.write({ type: 'procedures', ts: Date.now(), procedures });
+  }
+
   file(id, ext = 'jsonl') { return path.join(this.dir, `${id}.${ext}`); }
 
   write(obj) {
