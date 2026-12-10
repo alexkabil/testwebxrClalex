@@ -261,11 +261,12 @@ L'administration utilise la WebSocket `/ws?role=admin` (lecture de l'état comme
 | `a:duplicate` | `id` | copie complète, décalée de 0,5 m |
 | `a:settings` | `settings: { floorRadius }` | zone navigable (rayon en m, 6 à 300) |
 | `a:agent` | `op: add | start | remove | pause | resume`, `class`, `name?`, `seed?`, `role?`, `id` | agents virtuels (phase 4, avec un domaine qui déclare des classes d'agent) : ajoute, démarre un agent déclaré par la scène, retire, met en pause ; réponse `admin:agents` ([11 — agents](11-agents.md) § 10) |
+| `a:generate` | `op: preview | apply | undo | redo`, `generator`, `seed?`, `mode?: merge | replace`, `params?`, `n` | générateurs d'environnement (phase 5, avec un domaine qui en déclare) : aperçu sans effet, application (ajouter / remplacer), annuler / rétablir ; réponse `admin:generate` ([12 — générateurs](12-generateurs.md) § 8) |
 | `a:reset` | — | revient aux 24 objets d'origine |
 | `a:modelDelete` | `id` | supprime un modèle de la bibliothèque (s'il n'est pas utilisé) |
 
 ### Serveur → administrateur
-`admin:init` (objets complets, limite, dernière sauvegarde) · `admin:models` (bibliothèque) · `admin:saved` · `admin:error` (`msg`) · plus `state`, `logs`, `log` comme pour le monitoring.
+`admin:init` (objets complets, limite, dernière sauvegarde, et — avec un domaine — `generators`) · `admin:generate` · `admin:models` (bibliothèque) · `admin:saved` · `admin:error` (`msg`) · plus `state`, `logs`, `log` comme pour le monitoring.
 
 ### Serveur → joueurs **et** administrateurs
 | Message | Contenu |

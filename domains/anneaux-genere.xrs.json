@@ -1,0 +1,39 @@
+{
+  "format": "xr-vem-scene",
+  "version": 1,
+  "domain": "anneaux-genere",
+  "name": "Anneaux générés",
+  "settings": {
+    "floorRadius": 18,
+    "selectionMode": "takeover",
+    "colorMix": "additive",
+    "conflictColor": "#ffffff",
+    "panel": {
+      "enabled": true,
+      "x": 0,
+      "z": 0,
+      "h": 1.12
+    }
+  },
+  "generate": [
+    {
+      "generator": "anneaux",
+      "seed": 42
+    }
+  ],
+  "instances": [],
+  "assignments": [
+    {
+      "role": "Participant",
+      "who": "any-player"
+    },
+    {
+      "role": "Admin",
+      "who": "admin"
+    },
+    {
+      "role": "Moniteur",
+      "who": "monitor"
+    }
+  ]
+}

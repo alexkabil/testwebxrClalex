@@ -9,6 +9,7 @@ import {
   validateDomain, validateScene, resolveClass, instantiate, buildWorld, legacyClass, describeClass, effectiveRoles, canWriteProp,
 } from '../public/js/metamodel.js';
 import { LEGACY_CLASS, defaultObject, sanitizeObject } from '../public/js/shared.js';
+import { validateGeneratorDecl, expandScene, expandedScene, describeGenerators } from './generators.js';
 
 /** Erreur de modèle : arrêt franc, jamais un état à moitié chargé. `errors` = [{ file, path, msg }]. */
 export class DomainError extends Error {
@@ -21,10 +22,11 @@ export class DomainError extends Error {
 
 export class Domain {
   /** @param {{model:object|null, scene:object|null, source?:{model:string,scene:string}}} p  documents DÉJÀ validés (ou null : classe Legacy seule) */
-  constructor({ model = null, scene = null, source = null } = {}) {
+  constructor({ model = null, scene = null, source = null, generated = null } = {}) {
     this.model = model;
     this.scene = scene;
     this.source = source;
+    this.generated = generated;   // phase 5 : { instances, reports } des entrées `generate[]` de la scène, exécutées au chargement (déterministe)
     this.id = model?.id ?? null;
     this.name = model?.name ?? null;
     this.roleDefs = model ? model.organisation.roles : null;
@@ -70,8 +72,11 @@ export class Domain {
     return { ...sanitizeObject(this.newObjectDef(classId, { id, label }), base), id };
   }
 
-  /** Le monde initial décrit par M1 + M0 (format de world.json). */
-  initialWorld() { return this.scene ? buildWorld(this.model, this.scene) : null; }
+  /** Le monde initial décrit par M1 + M0 (format de world.json) : les objets GÉNÉRÉS par `generate[]` d'abord, puis les instances explicites. */
+  initialWorld() { return this.scene ? buildWorld(this.model, expandedScene(this.scene, this.generated?.instances ?? [])) : null; }
+
+  /** Les générateurs du modèle, tels que l'administration les affiche (paramètres déclarés, graine, présence dans la scène). */
+  generators() { return describeGenerators(this.model, this.scene); }
 
   /* ---------------------------------------------------------------- autorisations */
   /** Rôles effectifs d'un acteur (humain OU agent) dans ce domaine. @param {{kind:string,id:string,roles?:string[]}} actor */
@@ -128,8 +133,16 @@ function buildDomain(m, s, source) {
   const errors = [];
   if (!s.ok) errors.push(...s.errors.map((e) => ({ file: source.scene, ...e })));
   m.domain.classes.forEach((k, i) => { if (k.id === LEGACY_CLASS) errors.push({ file: source.model, path: `classes[${i}].id`, msg: `« ${LEGACY_CLASS} » est le nom de la classe implicite des objets sans classe : choisissez un autre identifiant` }); });
+  // phase 5 : les générateurs du modèle sont validés (paramètres, classes, expressions) puis les entrées `generate[]` de la scène EXÉCUTÉES ici : un
+  // générateur invalide, ou un placement impossible, arrête le serveur avec une erreur précise (jamais un monde tronqué)
+  if (!errors.length) m.domain.generators.forEach((g, i) => errors.push(...validateGeneratorDecl(m.domain, g, { path: `generators[${i}]` }).errors.map((er) => ({ file: source.model, ...er }))));
+  let generated = null;
+  if (!errors.length) {
+    const x = expandScene(m.domain, s.scene, { floorRadius: s.scene.settings.floorRadius });
+    if (x.ok) generated = x; else errors.push(...x.errors.map((er) => ({ file: source.scene, ...er })));
+  }
   if (errors.length) throw new DomainError(errors);
-  const domain = new Domain({ model: m.domain, scene: s.scene, source });
+  const domain = new Domain({ model: m.domain, scene: s.scene, source, generated });
   domain.warnings = [...m.warnings.map((w) => ({ file: source.model, ...w })), ...s.warnings.map((w) => ({ file: source.scene, ...w }))];
   return domain;
 }

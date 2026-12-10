@@ -127,7 +127,7 @@ Le serveur n'accepte que du **glTF binaire (.glb)**, format autonome et vérifia
 - Autres formats (.obj, .gltf, .dae, .blend…) : les exporter en .glb depuis le logiciel d'origine. L'export/import **JSON de scène** (objets + modèles + tous leurs paramètres) reste le moyen de sauvegarder / transférer une scène complète.
 - Exemple de fichier : `test/fixtures/scene-exemple.fbx` (trois cubes avec paramètres dans leurs noms).
 
-## Modèle de domaine (MASCARET) — phases 0, 1, 1b, 2, 3 et 4
+## Modèle de domaine (MASCARET) — phases 0, 1, 1b, 2, 3, 4 et 5
 
 Le monde est décrit par un **modèle de domaine** (M1, `.xrm.json` : classes, propriétés typées, rôles) et une **scène** (M0, `.xrs.json` : les instances). Un outil
 (`npm run derive`) en déduit un du monde actuel et prouve qu'ils le reconstruisent **exactement**. Depuis la phase 1, le **serveur peut le charger** :
@@ -207,6 +207,20 @@ Actions demandables : `moveTo`, `select`, `deselect`, `tell`. Tout autre message
 L'**enregistrement** marque tout événement d'agent (`actorKind: "agent"`, même format qu'un humain) et l'**analyse** compare humains et agents (réussite, durée, détours, marche pendant l'exécution : `analysis.agents`). **Sans agent :
 aucun message, aucun événement, aucune colonne en plus** (`test/agents-e2e.test.mjs`). Détails, protocole et limites (pas de LLM, pas de planification, masquage approximatif) : [docs/11](docs/11-agents.md).
 
+### Générateurs d'environnement — phase 5
+
+Le domaine peut déclarer des **générateurs** (`generators[]` : `ring`, `grid`, `scatter`) que la scène lance par `generate[]` : ils produisent des objets **de façon déterministe** (même graine = même environnement, au bit près), avec des **contraintes de placement**
+(expressions : `distance(self, other) > 0.5`) et des bornes (200 objets, zone navigable, limites de position) ; un placement impossible est une **erreur claire**, jamais un résultat tronqué. Le générateur « anneaux » de `monde-initial` reproduit **exactement** les 24 objets d'origine.
+
+```powershell
+npm run generate -- domains/anneaux-genere.xrm.json domains/anneaux-genere.xrs.json --seed 42 --dry   # résumé (objets par classe, plage des positions) + empreinte du monde
+npm run generate -- domains/anneaux-genere.xrm.json --seed 7 --out monde.json --scene-out essai7.xrs.json   # monde (format world.json) et scène figée
+$env:DOMAIN = "domains/anneaux-genere.xrm.json"; npm start     # la scène génère 24 objets (graine 42) ; deux démarrages = le même monde
+```
+
+L'**administration** (panneau « Générateurs ») prévisualise le résultat sur le plan, réglable (graine, mode ajouter / remplacer, paramètres JSON), puis l'applique ; chaque application est **annulable** (↶ / Ctrl+Z). **Sans `generate[]` : rien ne change.**
+Détails, paramètres, contraintes, limites : [docs/12](docs/12-generateurs.md).
+
 Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et statut : [docs/06](docs/06-metamodele-mascaret.md).
 
 ## Tests
@@ -216,7 +230,7 @@ npm test
 ```
 
 Quatorze suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
-de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie), **expressions** (analyseur, évaluateur à budget, expressions hostiles, validation dans le modèle), **comportements** (moteur de machines à états : gardes, cascades bornées, annulation, actions opaques, agents) **équivalence** (le même scénario de protocole rejoué sans `DOMAIN` et avec la machine de sélection active : messages et enregistrement identiques), **activités** (moteur de procédures : faisabilité, avancement, détours, blocages, exécutions individuelles / partagées, acteurs agents, expressions hostiles, analyse par procédure) **activités de bout en bout** (serveur éphémère, joueurs simulés qui exécutent `TrouverLesCibles`, API, monitoring, durées / détours / réussites dans l'analyse et les CSV ; puis sans `DOMAIN` : rien n'a changé), **agents** (schéma de scène, messages ACL dont les messages hostiles, perception bornée, choix d'une étape faisable, droits et zone, reproductibilité par graine, budget par tick, machine à états réactive, poursuite de but, analyse humains / agents) et **agents de bout en bout** (serveur éphémère : un agent ajouté par l'administration et un humain simulé exécutent la même procédure — deux exécutions distinctes, `actor.kind` correct —, messages hostiles et usurpation, zone navigable, deux serveurs avec la même graine ; puis sans agent : rien n'a changé).
+de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie), **expressions** (analyseur, évaluateur à budget, expressions hostiles, validation dans le modèle), **comportements** (moteur de machines à états : gardes, cascades bornées, annulation, actions opaques, agents) **équivalence** (le même scénario de protocole rejoué sans `DOMAIN` et avec la machine de sélection active : messages et enregistrement identiques), **activités** (moteur de procédures : faisabilité, avancement, détours, blocages, exécutions individuelles / partagées, acteurs agents, expressions hostiles, analyse par procédure) **activités de bout en bout** (serveur éphémère, joueurs simulés qui exécutent `TrouverLesCibles`, API, monitoring, durées / détours / réussites dans l'analyse et les CSV ; puis sans `DOMAIN` : rien n'a changé), **agents** (schéma de scène, messages ACL dont les messages hostiles, perception bornée, choix d'une étape faisable, droits et zone, reproductibilité par graine, budget par tick, machine à états réactive, poursuite de but, analyse humains / agents) et **agents de bout en bout** (serveur éphémère : un agent ajouté par l'administration et un humain simulé exécutent la même procédure — deux exécutions distinctes, `actor.kind` correct —, messages hostiles et usurpation, zone navigable, deux serveurs avec la même graine ; puis sans agent : rien n'a changé), **générateurs** (déterminisme et empreinte de référence, anneaux / grille / semis, contraintes et budget, placements impossibles, paramètres hostiles, ids sans collision, reproduction exacte des 24 objets d'origine, outil en ligne de commande) et **générateurs de bout en bout** (serveur éphémère : le monde servi est celui du générateur, deux démarrages identiques ; aperçu, application, annulation et rétablissement depuis l'administration, messages hostiles ; puis sans `DOMAIN` : rien n'a changé).
 
 ## Architecture
 
@@ -228,6 +242,7 @@ server/
   activity.js  ActivityEngine : procédures (étapes, rôles, pré / postconditions, faisabilité), exécutions individuelles ou partagées, journal pour l'analyse
   behavior.js  BehaviorEngine : exécute les machines à états actives du domaine (événements, gardes, actions, cascades bornées, annulation) ; héberge la machine d'un agent
   agents.js    AgentRuntime : agents virtuels (joueurs côté serveur) : perception, procédure / but / machine, messages request / inform, graine, budget par tick
+  generators.js  générateurs d'environnement déterministes (anneaux, grille, semis) : paramètres validés, contraintes de placement, graine
   actions.js   registre des actions OPAQUES (fonctions nommées, enregistrées à l'avance : jamais de code reçu)
   cert.js    certificat auto-signé avec les IP locales en SAN
   admin.js   messages d'administration, import de modèles, export/import de scène
@@ -236,8 +251,9 @@ server/
 tools/
   derive-domain.mjs, derive-lib.mjs   rétro-modélisation du monde actuel (M1 + M0) et boucle de vérification
   xmi-to-xrm.mjs, xmi-lib.mjs         import / export XMI (UML 2.x, profil XR-VEM) et rapport de conversion
+  generate.mjs                        exécute les générateurs d'une scène hors serveur (résumé, empreinte, monde / scène figée)
   xml-safe.mjs                        analyseur XML borné (sans DTD ni entité), seule porte d'entrée de fichiers XML
-domains/                              exemples versionnés : monde-initial.xrm.json / .xrs.json, monde-agents.* (trois agents)
+domains/                              exemples versionnés : monde-initial.xrm.json / .xrs.json, monde-agents.* (trois agents), anneaux-genere.* (24 objets générés)
 public/
   index.html, js/main.js       rendu three.js, sessions WebXR VR/AR, boucle
   js/controls.js               locomotion + interaction (XR et clavier/souris)

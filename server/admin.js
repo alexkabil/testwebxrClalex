@@ -3,6 +3,8 @@
 import { validateGlsl } from '../public/js/shared.js';
 import { validateGlb, MAX_MODEL_BYTES } from './store.js';
 import { MAX_OBJECTS, ADMIN_ACTOR } from './world.js';
+import { instanceToObject } from '../public/js/metamodel.js';
+import { runGenerator, seedFor } from './generators.js';
 
 const MAX_SCENE_BYTES = 60 * 1024 * 1024;
 
@@ -38,11 +40,16 @@ export function createAdmin(ctx) {
   const changed = () => store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
   const modelsMsg = () => ({ t: 'admin:models', models: store.listModels() });
   const modelInUse = (id) => [...world.objects.values()].some((o) => o.model === id);
+  const generators = () => (world.domain.active && world.domain.model.generators.length ? world.domain.generators() : []);
+  const stripSel = (o) => { const { sel, ...rest } = world.publicObject(o); return rest; };
+  /** Historique des générations appliquées (pour annuler / rétablir) : { n, state: 'applied'|'undone', removed: objets, added: objets } ; les 8 dernières. */
+  const genHistory = new Map();
+  let genSeq = 0;
 
   /** Messages envoyés à un administrateur qui vient de se connecter. */
   function initMessages() {
     return [
-      { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved, settings: world.settings, domain: world.domain.describe(), ...(agents ? { agents: agents.overview() } : {}) },
+      { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved, settings: world.settings, domain: world.domain.describe(), ...(agents ? { agents: agents.overview() } : {}), ...(generators().length ? { generators: generators() } : {}) },
       modelsMsg(),
     ];
   }
@@ -165,6 +172,7 @@ export function createAdmin(ctx) {
         toAdmins({ t: 'admin:agents', ...agents.overview() });
         break;
       }
+      case 'a:generate': return handleGenerate(conn, msg);
       case 'a:reset': {
         world.resetObjects();
         toPlayers({ t: 'objectsReset', objects: world.publicObjects() });
@@ -184,6 +192,75 @@ export function createAdmin(ctx) {
       default:
         err(conn, `message admin inconnu : ${String(msg.t).slice(0, 24)}`);
     }
+  }
+
+  /* ------------------------------------------------------------- générateurs (phase 5) */
+  /**
+   * Générateurs d'environnement : { op: 'preview' | 'apply', generator, seed?, params?, mode?: 'merge' | 'replace' } · { op: 'undo' | 'redo', n }.
+   * L'aperçu n'a AUCUN effet sur le monde. « apply » en mode « replace » retire d'abord tous les objets ; « merge » ajoute aux objets existants (qui
+   * comptent pour les contraintes et pour la limite). Les ids commencent à world.nextObj : un id n'est jamais réutilisé. Chaque application est
+   * annulable (l'historique d'annulation de l'administration reçoit une entrée « gen »).
+   */
+  function handleGenerate(conn, msg) {
+    const dom = world.domain;
+    const reply = (m) => send(conn, { t: 'admin:generate', ...m });
+    const fail = (op, errors) => { reply({ op: 'error', for: op, errors }); err(conn, `génération refusée : ${errors[0].path ? `${errors[0].path} : ` : ''}${errors[0].msg}`); };
+    const op = msg.op;
+    const addOne = (o) => { toPlayers({ t: 'objAdd', obj: o }); onScene({ op: 'add', id: o.id, label: o.label, p: o.p, ...(o.classId ? { classId: o.classId } : {}) }); };
+    const removeOne = (id) => { const r = world.removeObject(id); if (r.ok) { toPlayers({ t: 'objRemove', id }); onScene({ op: 'remove', id }); } return r.ok; };
+
+    if (op === 'undo' || op === 'redo') {
+      const e = genHistory.get(msg.n);
+      if (!e) return fail(op, [{ path: '', msg: 'historique de génération expiré (seules les 8 dernières générations sont gardées)' }]);
+      if ((op === 'undo') !== (e.state === 'applied')) return fail(op, [{ path: '', msg: op === 'undo' ? 'cette génération est déjà annulée' : 'cette génération n’est pas annulée' }]);
+      const [drop, put] = op === 'undo' ? [e.added, e.removed] : [e.removed, e.added];
+      let gone = 0;
+      for (const o of drop) if (removeOne(o.id)) gone++;
+      const back = world.restoreObjects(put);
+      back.forEach(addOne);
+      e.state = op === 'undo' ? 'undone' : 'applied';
+      slog('info', 'admin', `Génération « ${e.generator} » ${op === 'undo' ? 'annulée' : 'rétablie'} : ${gone} objet(s) retiré(s), ${back.length} remis`);
+      reply({ op: op === 'undo' ? 'undone' : 'redone', n: e.n, removed: gone, restored: back.length });
+      changed();
+      return;
+    }
+    if (op !== 'preview' && op !== 'apply') return fail(String(op).slice(0, 12), [{ path: 'op', msg: 'op « preview », « apply », « undo » ou « redo » attendu' }]);
+    const decl = dom.active ? dom.model.generators.find((g) => g.id === msg.generator) : null;
+    if (!decl) return fail(op, [{ path: 'generator', msg: dom.active ? `générateur inconnu : « ${String(msg.generator).slice(0, 40)} »` : 'aucun domaine chargé : pas de générateur' }]);
+    const mode = msg.mode === 'replace' ? 'replace' : 'merge';
+    const entry = dom.scene?.generate?.find((x) => x.generator === decl.id);
+    const seed = Number.isInteger(msg.seed) && msg.seed >= 0 && msg.seed < 2 ** 31 ? msg.seed : seedFor(entry, decl, dom.scene);
+    if (msg.params !== undefined && (msg.params === null || typeof msg.params !== 'object' || Array.isArray(msg.params))) return fail(op, [{ path: 'params', msg: 'les paramètres doivent être un objet' }]);
+    const keep = mode === 'merge' ? [...world.objects.values()] : [];
+    const r = runGenerator(dom.model, decl, {
+      seed, params: msg.params, floorRadius: world.settings.floorRadius, maxObjects: MAX_OBJECTS,
+      existing: keep.map((o) => ({ id: o.id, label: o.label, classId: o.classId, p: o.p, s: o.s, selectable: o.selectable })), baseCount: keep.length,
+      startId: world.nextObj, takenIds: new Set(world.objects.keys()), path: `generators[${dom.model.generators.indexOf(decl)}]`, where: `générateur « ${decl.id} »`,
+    });
+    if (!r.ok) return fail(op, r.errors);
+
+    if (op === 'preview') {
+      reply({
+        op: 'preview', ok: true, generator: decl.id, seed: r.report.seed, mode, report: r.report, existing: keep.length, total: keep.length + r.instances.length,
+        items: r.instances.map((i) => ({ id: i.id, class: i.class, p: i.p, s: instanceToObject(dom.model, i).s })),
+      });
+      return;
+    }
+    const removed = mode === 'replace' ? [...world.objects.values()].map(stripSel) : [];
+    for (const o of removed) removeOne(o.id);
+    const added = [];
+    for (const inst of r.instances) {
+      const a = world.addObject(instanceToObject(dom.model, inst));
+      if (!a.ok) { err(conn, `génération interrompue après ${added.length} objet(s) (${a.reason})`); break; }
+      added.push(stripSel(world.objects.get(a.obj.id)));
+      addOne(a.obj);
+    }
+    const n = ++genSeq;
+    genHistory.set(n, { n, generator: decl.id, state: 'applied', removed, added });
+    if (genHistory.size > 8) genHistory.delete(genHistory.keys().next().value);
+    slog('info', 'admin', `Génération « ${decl.id} » (${mode === 'replace' ? 'remplacement' : 'fusion'}, graine ${r.report.seed}) : ${added.length} objet(s) ajouté(s)${removed.length ? `, ${removed.length} retiré(s)` : ''}`);
+    reply({ op: 'applied', ok: true, n, generator: decl.id, seed: r.report.seed, mode, count: added.length, removed: removed.length, report: r.report });
+    changed();
   }
 
   /* ------------------------------------------------------------- HTTP */

@@ -7,12 +7,14 @@
 //   3. par groupe : représentation de la classe = valeur la plus fréquente de chaque champ (le MODE), écrite comme un écart par rapport aux
 //      valeurs par défaut du monde ; chaque instance ne garde que ses écarts par rapport à la classe (`overrides`) ;
 //   4. classes mères : Entite (propriétés d'expérimentation), Interactable (sélectionnable) ou Decor (non sélectionnable) ;
-//   5. ajouter ce que le code décide mais ne déclare pas : machine à états de la sélection, rôles, procédure, générateur des anneaux.
+//   5. ajouter ce que le code décide mais ne déclare pas : machine à états de la sélection, rôles, procédure, générateur des anneaux
+//      (phase 5 : EXÉCUTABLE, et déclaré seulement s'il reproduit EXACTEMENT les 24 objets d'origine : voir ringsGenerator).
 import { World } from '../server/world.js';
 import { defaultExp } from '../public/js/shared.js';
 import {
-  FORMAT_DOMAIN, FORMAT_SCENE, VERSION, validateDomain, validateScene, buildWorld, baseRepresentation, merge,
+  FORMAT_DOMAIN, FORMAT_SCENE, VERSION, validateDomain, validateScene, buildWorld, baseRepresentation, merge, instanceToObject,
 } from '../public/js/metamodel.js';
+import { runGenerator } from '../server/generators.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -136,14 +138,44 @@ const PARENT_INTERACTION = {
   Decor: { selectable: false, blocksRay: true, hoverable: false, morph: true },
 };
 
-/** Les 24 objets d'origine (3 anneaux) sont-ils encore là, inchangés ? Alors on déclare le générateur qui les produit. */
-function matchesDefaultRings(canon) {
-  const ref = canonicalWorld(new World().toJSON());
-  for (let i = 0; i < 24; i++) {
-    const a = canon.objects.find((o) => o.id === `obj-${i}`), b = ref.objects.find((o) => o.id === `obj-${i}`);
-    if (!a || !b || !same(a.p, b.p) || a.shape !== b.shape || a.kind !== 'primitive') return false;
-  }
-  return true;
+/**
+ * Le générateur « anneaux » : les trois anneaux de World.buildObjects() décrits par des PARAMÈTRES (phase 5 : il s'exécute — server/generators.js).
+ * Il alterne les classes de forme à tour de rôle (la forme de l'objet n est SHAPES[n % 7]), fait varier la hauteur par paliers de 0,25 m (i % 3),
+ * la vitesse de rotation (9 + (n × 5) mod 15 °/s) et la phase (n × angle d'or mod 2π, arrondie au millième) : exactement les formules du code d'origine.
+ */
+function ringsParams(classes) {
+  return {
+    classes,
+    rings: [
+      { count: 8, radius: 3.2, y: 1, yStep: 0.25, yCycle: 3, size: 0.28, phase: 0.2 },
+      { count: 10, radius: 6, y: 1.1, yStep: 0.25, yCycle: 3, size: 0.36, phase: 0 },
+      { count: 6, radius: 9, y: 1.3, yStep: 0.25, yCycle: 3, size: 0.5, phase: 0.5 },
+    ],
+    representation: { anim: { spin: { speed: { base: 9, step: 5, mod: 15 } }, phase: { step: 2.399963, mod: '2pi', round: 3 } } },
+  };
+}
+
+/**
+ * Le générateur « anneaux » est déclaré SEULEMENT s'il reproduit, objet pour objet, les 24 objets d'origine du monde dérivé (positions, tailles,
+ * formes, animations, matériaux…, hors paramètres d'expérimentation, qui restent listés dans les instances) : on l'exécute et on compare. Un monde
+ * modifié (objet retiré, déplacé, repeint…) n'obtient donc pas un générateur qui mentirait. @returns {object|null} la déclaration, ou null
+ */
+function ringsGenerator(canon, instanceById, domainWithoutGenerators) {
+  const classes = [];
+  for (let i = 0; i < 7; i++) { const c = instanceById.get(`obj-${i}`)?.class; if (!c) return null; classes.push(c); }
+  const decl = {
+    id: 'anneaux', kind: 'ring',
+    description: 'Reproduit World.buildObjects() : trois anneaux de 8, 10 et 6 objets animés (24 objets, une classe par forme à tour de rôle). Exécuté par server/generators.js.',
+    params: ringsParams(classes),
+  };
+  const v = validateDomain({ ...domainWithoutGenerators, generators: [decl] });
+  if (!v.ok) return null;
+  const r = runGenerator(v.domain, v.domain.generators[0], { seed: 0, floorRadius: 300, maxObjects: 200 });
+  if (!r.ok || r.instances.length !== 24) return null;
+  const strip = (o) => { const c = clone(o); delete c.exp; return c; };
+  const made = canonicalWorld({ objects: r.instances.map((inst) => instanceToObject(v.domain, inst)) }).objects.map(strip);
+  const want = canon.objects.filter((o) => /^obj-([0-9]|1[0-9]|2[0-3])$/.test(o.id)).map(strip);
+  return same(made, want) ? decl : null;
 }
 
 /* ------------------------------------------------------------- dérivation */
@@ -214,20 +246,18 @@ export function deriveFromWorld(worldJson, opts = {}) {
   const parents = [entiteClass()];
   if (parentsUsed.has('Interactable')) parents.push({ id: 'Interactable', name: 'Interactable', extends: 'Entite', abstract: true, stereotypes: ['entityClass'], machine: 'SelectionMachine', interaction: PARENT_INTERACTION.Interactable, description: 'Objet que les joueurs peuvent pointer, sélectionner et déplacer.' });
   if (parentsUsed.has('Decor')) parents.push({ id: 'Decor', name: 'Décor', extends: 'Entite', abstract: true, stereotypes: ['entityClass'], interaction: PARENT_INTERACTION.Decor, description: 'Objet non sélectionnable (ville, sol, mur…) : il peut arrêter le rayon de pointage.' });
-  const generators = matchesDefaultRings(canon) ? [{
-    id: 'anneaux', kind: 'ring', description: 'Décrit World.buildObjects() : trois anneaux d\'objets animés autour de l\'origine. Déclaré, pas exécuté en phase 0 : les instances sont listées dans la scène.',
-    params: { rings: [{ count: 8, radius: 3.2, y: 1.0, size: 0.28, phase: 0.2 }, { count: 10, radius: 6.0, y: 1.1, size: 0.36, phase: 0 }, { count: 6, radius: 9.0, y: 1.3, size: 0.5, phase: 0.5 }] },
-  }] : [];
-
   const domainId = opts.id ?? 'monde-derive';
-  const domain = {
+  const domainBase = {
     format: FORMAT_DOMAIN, version: VERSION, id: domainId, name: opts.name ?? 'Monde dérivé',
     description: 'Modèle de domaine déduit du monde existant (rétro-modélisation, phase 0). Voir docs/07-guide-modelisation-de-domaine.md.',
     classes: [...parents, ...classes],
     machines: parentsUsed.has('Interactable') ? [selectionMachine()] : [],
     organisation: organisationTemplate(),
-    agents: [agentTemplate()], generators,
+    agents: [agentTemplate()], generators: [],
   };
+  const ringDecl = ringsGenerator(canon, instanceById, domainBase);
+  const generators = ringDecl ? [ringDecl] : [];
+  const domain = { ...domainBase, generators };
   const scene = {
     format: FORMAT_SCENE, version: VERSION, domain: domainId, name: opts.name ?? 'Monde dérivé',
     meta: { nextObj: canon.nextObj }, settings: canon.settings, generate: [], instances,

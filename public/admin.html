@@ -75,6 +75,7 @@
   .srow { display:grid; grid-template-columns: 28px 1fr 52px 52px 52px 52px 56px 92px; gap:6px; align-items:center; padding:4px 8px; border-bottom:1px solid var(--line); }
   .srow input[type=text] { min-width:0; } .srow input[type=number], .srow select { min-width:0; padding:3px; }
   .shead { position:sticky; top:0; background:var(--panel); color:var(--dim); font-size:11px; z-index:1; }
+  #gen-msg { white-space:pre-wrap; } #gen-params { min-height:150px; font-size:11px; margin:0; } #gen-box .gen { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border-bottom:1px solid var(--line); } #gen-box label { color:var(--dim); font-size:12px; display:flex; align-items:center; gap:5px; } #gen-box .msg { margin:0; }
   #modal { position:fixed; inset:0; background:#000a; display:none; place-items:center; z-index:40; }
   #modal.on { display:grid; } #modal .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; max-width:440px; display:flex; flex-direction:column; gap:12px; }
   #modal .btns { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
@@ -120,6 +121,17 @@
         <h2>Agents <span class="sp"></span><span id="acount" class="badge">0</span></h2>
         <div class="bar"><select id="agent-class" title="Classe d’agent à ajouter (modèle de domaine)"></select><input id="agent-name" placeholder="Nom (facultatif)" maxlength="20" style="flex:1"><button id="btn-agent" class="primary" title="Fait entrer un agent virtuel dans le monde : il joue comme un joueur">+ Agent</button></div>
         <div class="models" id="agents"></div>
+      </div>
+      <div id="gen-box" hidden>
+        <h2>Générateurs <span class="sp"></span><span id="gcount" class="badge">0</span></h2>
+        <div class="gen">
+          <select id="gen-sel" title="Générateur d’environnement déclaré par le modèle de domaine"></select>
+          <div id="gen-desc" style="color:var(--dim);font-size:11px"></div>
+          <div class="bar" style="padding:0;border:0"><label title="La même graine redonne exactement le même environnement">Graine <input id="gen-seed" type="number" min="0" max="2147483647" step="1" style="width:112px"></label><label>Mode <select id="gen-mode"><option value="merge">Ajouter aux objets</option><option value="replace">Remplacer tout</option></select></label></div>
+          <textarea id="gen-params" spellcheck="false" title="Paramètres du générateur (JSON) : modifiables, validés par le serveur"></textarea>
+          <div class="bar" style="padding:0;border:0"><button id="gen-preview" title="Calcule le résultat sans rien changer : les objets apparaissent sur le plan">Prévisualiser</button><button id="gen-apply" class="primary" disabled title="Ajoute (ou remplace) les objets prévisualisés ; annulable (Ctrl+Z)">Appliquer</button><button id="gen-clear" title="Efface l’aperçu du plan">Effacer l’aperçu</button></div>
+          <div id="gen-msg" class="msg info">Réglez la graine et les paramètres, puis prévisualisez.</div>
+        </div>
       </div>
     </aside>
     <section class="center">

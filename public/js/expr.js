@@ -18,7 +18,7 @@
 //   add     := mul ( ( + | - ) mul )*     mul := unary ( ( * | / | % ) unary )*     unary := '-' unary | postfix
 //   postfix := primary ( '.' nom | '[' expr ']' | '->' fonction '(' args ')' )*
 //   primary := nombre | 'texte' | "texte" | true | false | null | racine | fonction '(' args ')' | '(' expr ')'
-// Variables (racines) : self, actor, event, world, holder. Fonctions : voir FUNCTIONS. « a->f(x) » est « f(a, x) » (écriture OCL).
+// Variables (racines) : self, actor, event, world, holder, other (phase 5 : générateurs). Fonctions : voir FUNCTIONS. « a->f(x) » est « f(a, x) » (écriture OCL).
 
 export const EXPR_LIMITS = {
   length: 300,      // caractères (M_LIMITS.expr de metamodel.js : un test vérifie l'égalité)
@@ -30,7 +30,7 @@ export const EXPR_LIMITS = {
 };
 
 /** Racines autorisées : ce que le moteur met à disposition d'une expression. */
-export const ROOTS = ['self', 'actor', 'event', 'world', 'holder'];
+export const ROOTS = ['self', 'actor', 'event', 'world', 'holder', 'other'];   // « other » (phase 5) : l’autre objet d’une contrainte de placement d’un générateur ; ailleurs, null
 /** Noms de membres qui n'ont jamais de sens ici et ouvrent la porte au prototype : refusés à l'analyse ET à l'évaluation. */
 export const FORBIDDEN_NAMES = ['__proto__', 'constructor', 'prototype'];
 const forbidden = (n) => FORBIDDEN_NAMES.includes(n) || n.startsWith('__');

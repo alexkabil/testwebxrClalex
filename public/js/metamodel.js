@@ -716,7 +716,7 @@ export function validateDomain(input) {
     warnUnknown(g, ['id', 'kind', 'params', 'produces', 'seed', 'description'], p, r);
     const gen = { id: readId(g.id, `${p}.id`, r), kind: null, params: {} };
     if (!GENERATOR_KINDS.includes(g.kind)) r.err(`${p}.kind`, `attendu : ${GENERATOR_KINDS.join(', ')}`); else gen.kind = g.kind;
-    if (g.params !== undefined) { if (isObj(g.params)) gen.params = boundedJson(g.params, `${p}.params`, r); else r.err(`${p}.params`, 'doit être un objet'); }
+    if (g.params !== undefined) { if (isObj(g.params)) gen.params = boundedJson(g.params, `${p}.params`, r, { n: M_LIMITS.jsonNodes }, -1); else r.err(`${p}.params`, 'doit être un objet'); }
     if (g.produces !== undefined) { gen.produces = readId(g.produces, `${p}.produces`, r); if (gen.produces && !byId.has(gen.produces)) r.err(`${p}.produces`, `classe inconnue : « ${gen.produces} »`); }
     if (g.seed !== undefined) { if (Number.isInteger(g.seed) && g.seed >= 0 && g.seed < 2 ** 31) gen.seed = g.seed; else r.err(`${p}.seed`, 'entier positif attendu'); }
     if (g.description !== undefined) gen.description = readText(g.description, `${p}.description`, r);
@@ -978,15 +978,18 @@ export function validateScene(input, domain = null) {
   return { ok, errors: r.errors, warnings: r.warnings, scene: ok ? s : null };
 }
 
+/** Une instance → l'objet du monde (assaini par sanitizeObject, comme le serveur le fait pour tout objet). */
+export function instanceToObject(domain, inst) {
+  const def = instantiate(domain, inst);
+  return { ...sanitizeObject(def, { ...sanitizeObject({}), id: inst.id, label: def.label }), id: inst.id };
+}
+
 /**
  * M1 + M0 → monde, au format de data/world.json (celui que World.loadJSON lit). Chaque objet passe par sanitizeObject : le monde produit
  * est donc exactement celui que le serveur construirait. `domain` et `scene` doivent être déjà validés.
  */
 export function buildWorld(domain, scene) {
-  const objects = scene.instances.map((inst) => {
-    const def = instantiate(domain, inst);
-    return { ...sanitizeObject(def, { ...sanitizeObject({}), id: inst.id, label: def.label }), id: inst.id };
-  });
+  const objects = scene.instances.map((inst) => instanceToObject(domain, inst));
   const maxId = objects.reduce((m, o) => Math.max(m, Number(o.id.slice(4)) + 1), 0);
   return { version: 1, nextObj: Math.max(scene.meta?.nextObj ?? 0, maxId), settings: scene.settings, editors: [], objects };
 }

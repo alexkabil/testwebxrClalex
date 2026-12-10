@@ -19,6 +19,7 @@ const state = {
   decor: (() => { try { return localStorage.getItem('xr-admin-decor') || 'outline'; } catch { return 'outline'; } })(),   // objets non sélectionnables sur le plan : contour / masqué
   alias: new Map(), expectAdd: 0, aliasNext: null,
   objects: new Map(), models: [], players: [], selId: null, maxObjects: 200,
+  generators: null, genPreview: null,                                    // générateurs d'environnement (phase 5) : déclarations du modèle ; aperçu en cours { req, items, report }
   agents: null,                                                          // agents (phase 4) : { classes, declared, agents, stats } — absent si le domaine n'en déclare pas
   domain: { id: null, active: false, classes: {}, instantiable: [] },   // le modèle de domaine (classes, propriétés) : reçu dans « admin:init »
   filter: 'all', search: '', tab: 'object', snap: true, selectNext: false, connected: false,
@@ -108,6 +109,7 @@ function onMessage(m) {
       state.settings = m.settings ?? state.settings; syncSettings();
       state.domain = m.domain ?? state.domain; fillClassSelect();
       state.agents = m.agents ?? null; renderAgents();
+      state.generators = m.generators ?? null; state.genPreview = null; renderGenerators();
       state.objects = new Map(m.objects.map((o) => [o.id, o]));
       state.maxObjects = m.maxObjects;
       if (m.savedAt) setSaved(`✓ Sauvegardé ${hms(m.savedAt)}`, 'ok'); else setSaved('scène d’origine (pas encore sauvegardée)');
@@ -138,6 +140,7 @@ function onMessage(m) {
       syncSettings(); requestRender(); break;
     }
     case 'admin:agents': state.agents = m; renderAgents(); break;
+    case 'admin:generate': onGenerate(m); break;
     case 'admin:saved': setSaved(`✓ Sauvegardé ${hms(m.at)}`, 'ok'); break;
     case 'admin:error': toast(m.msg, 'err', 7000); break;
     case 'state':
@@ -234,11 +237,12 @@ function stepHistory(from, to, dir) {
     if (e.type === 'set') {
       const id = resolveId(e.id), o = state.objects.get(id), patch = dir === 'undo' ? e.before : e.after;
       if (o) { deepMerge(o, clone(patch)); queuePatch(id, clone(patch)); if (id === state.selId) { syncInspector(); preview.set(o); } renderList(); requestRender(); }
-    } else if ((e.type === 'add') === (dir === 'undo')) doRemove(e);   // annuler un ajout / rétablir une suppression
+    } else if (e.type === 'gen') send({ t: 'a:generate', op: dir, n: e.n });   // annuler / rétablir une génération : le serveur retire / remet les objets
+    else if ((e.type === 'add') === (dir === 'undo')) doRemove(e);   // annuler un ajout / rétablir une suppression
     else doAdd(e);                                                    // annuler une suppression / rétablir un ajout
   } finally { replaying = false; }
   to.push(e);
-  toast(`${dir === 'undo' ? 'Annulé' : 'Rétabli'} : ${e.type === 'set' ? 'modification' : e.type === 'add' ? 'ajout' : 'suppression'}`, 'info', 1500);
+  toast(`${dir === 'undo' ? 'Annulé' : 'Rétabli'} : ${e.type === 'set' ? 'modification' : e.type === 'add' ? 'ajout' : e.type === 'gen' ? 'génération d’objets' : 'suppression'}`, 'info', 1500);
   syncHistoryButtons();
 }
 const undo = () => stepHistory(undoStack, redoStack, 'undo');
@@ -377,6 +381,18 @@ function draw() {
     if (k >= 16 || o.id === state.selId || o.id === hoverId) {
       g.fillStyle = o.id === state.selId ? '#fff' : '#aab4cc'; g.font = '11px system-ui'; g.textAlign = 'center';
       g.fillText(`${o.label}${o.id === state.selId ? `  (y ${o.p[1].toFixed(2)})` : ''}`, sx, sy + r + 16); g.textAlign = 'left';
+    }
+  }
+  // aperçu d'un générateur (phase 5) : les objets qui seraient ajoutés, en pointillés
+  if (state.genPreview) {
+    for (const it of state.genPreview.items) {
+      const [sx, sy] = toScreen(it.p[0], it.p[2]);
+      const r = objRadius({ s: it.s, kind: 'primitive' });
+      if (sx < -r - 20 || sy < -r - 20 || sx > W + r + 20 || sy > H + r + 20) continue;
+      const hue = [...it.class].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
+      g.beginPath(); g.arc(sx, sy, r, 0, 7); g.fillStyle = `hsla(${hue},85%,62%,.5)`; g.fill();
+      g.setLineDash([3, 3]); g.strokeStyle = '#ffffffcc'; g.lineWidth = 1.5; g.stroke(); g.setLineDash([]);
+      if (k >= 24) { g.fillStyle = '#dfe6f8'; g.font = '10px system-ui'; g.textAlign = 'center'; g.fillText(it.id, sx, sy + r + 12); g.textAlign = 'left'; }
     }
   }
   // pupitre 3D (se déplace à la souris)
@@ -585,6 +601,74 @@ function renderAgents() {
     || '<div class="empty" style="padding:12px">Aucun agent</div>';
   if (html !== lastAgentsHtml) { lastAgentsHtml = html; $('#agents').innerHTML = html; }
   $('#acount').textContent = A.agents.length;
+}
+
+/* ------------------------------------------------------------------------ générateurs (phase 5) */
+const genDecl = () => state.generators?.find((g) => g.id === $('#gen-sel').value) ?? null;
+function genMessage(text, cls = 'info') { const el = $('#gen-msg'); el.className = `msg ${cls}`; el.textContent = text; }
+/** Panneau « Générateurs » : un générateur du modèle, sa graine, son mode (ajouter / remplacer), ses paramètres (JSON) ; aperçu sur le plan, puis application. */
+function renderGenerators() {
+  const box = $('#gen-box');
+  if (!box) return;
+  box.hidden = !state.generators?.length;
+  if (box.hidden) { requestRender(); return; }
+  const sel = $('#gen-sel'), want = state.generators.map((g) => g.id).join();
+  if (sel.dataset.have !== want) { sel.dataset.have = want; sel.innerHTML = state.generators.map((g) => `<option value="${esc(g.id)}">${esc(g.id)} (${esc(g.kind)})</option>`).join(''); pickGenerator(); }
+  $('#gcount').textContent = state.generators.length;
+  requestRender();
+}
+function pickGenerator() {
+  const d = genDecl();
+  if (!d) return;
+  $('#gen-desc').textContent = d.description;
+  $('#gen-seed').value = d.defaultSeed ?? '';
+  $('#gen-params').value = JSON.stringify(d.params, null, 2);
+  clearGenPreview();
+  genMessage('Réglez la graine et les paramètres, puis prévisualisez.');
+}
+function clearGenPreview() { state.genPreview = null; const a = $('#gen-apply'); if (a) a.disabled = true; requestRender(); }
+/** La demande courante du panneau, ou null (avec un message) si le JSON est illisible. */
+function genRequest(op) {
+  const d = genDecl();
+  if (!d) return null;
+  let params;
+  try { params = JSON.parse($('#gen-params').value); } catch (e) { genMessage(`Paramètres : JSON invalide — ${e.message}`, 'err'); return null; }
+  const seed = $('#gen-seed').value.trim() === '' ? undefined : Number($('#gen-seed').value);
+  if (seed !== undefined && !(Number.isInteger(seed) && seed >= 0 && seed < 2 ** 31)) { genMessage('Graine : un entier positif est attendu.', 'err'); return null; }
+  return { t: 'a:generate', op, generator: d.id, seed, mode: $('#gen-mode').value, params };
+}
+function onGenerate(m) {
+  if (m.op === 'preview') {
+    state.genPreview = { items: m.items, report: m.report, req: state.genReq };
+    const r = m.report, classes = Object.entries(r.perClass).map(([c, n]) => `${c} ${n}`).join(', ');
+    $('#gen-apply').disabled = false;
+    genMessage(`Aperçu : ${r.count} objet(s) (${classes}) · graine ${m.seed} · ${r.attempts} essai(s)${Object.keys(r.rejected).length ? ` · rejets : ${Object.entries(r.rejected).map(([w, n]) => `${w} ×${n}`).join(' ; ')}` : ''}\n${m.mode === 'replace' ? `Remplacera les ${m.existing === 0 ? state.objects.size : m.existing} objet(s) actuels.` : `S’ajoute aux ${m.existing} objet(s) actuels : ${m.total}/${state.maxObjects} au total.`}`, 'ok');
+    requestRender();
+  } else if (m.op === 'applied') {
+    state.genPreview = null; $('#gen-apply').disabled = true;
+    pushHistory({ type: 'gen', n: m.n });
+    genMessage(`Appliqué : ${m.count} objet(s) ajouté(s)${m.removed ? `, ${m.removed} retiré(s)` : ''} (graine ${m.seed}). Ctrl+Z pour annuler.`, 'ok');
+    toast(`Génération « ${m.generator} » appliquée : ${m.count} objet(s)`, 'ok', 3000);
+    requestRender();
+  } else if (m.op === 'undone' || m.op === 'redone') {
+    genMessage(m.op === 'undone' ? `Génération annulée (${m.removed} objet(s) retiré(s), ${m.restored} remis).` : `Génération rétablie (${m.restored} objet(s)).`, 'info');
+  } else if (m.op === 'error') {
+    $('#gen-apply').disabled = true;
+    genMessage(`Refusé :\n${m.errors.slice(0, 6).map((e) => `• ${e.path ? `${e.path} : ` : ''}${e.msg}`).join('\n')}`, 'err');
+  }
+}
+function bindGenerators() {
+  const stale = () => { if (state.genPreview) { clearGenPreview(); genMessage('Réglages modifiés : prévisualisez de nouveau.'); } };
+  $('#gen-sel').onchange = pickGenerator;
+  for (const id of ['#gen-seed', '#gen-mode', '#gen-params']) $(id).oninput = stale;
+  $('#gen-preview').onclick = () => { const q = genRequest('preview'); if (q) { state.genReq = q; send(q); } };
+  $('#gen-clear').onclick = () => { clearGenPreview(); genMessage('Aperçu effacé.'); };
+  $('#gen-apply').onclick = async () => {
+    if (!state.genPreview || !state.genReq) return;
+    const q = { ...state.genReq, op: 'apply' };
+    if (q.mode === 'replace' && !(await modal(`Remplacer les ${state.objects.size} objets actuels par ${state.genPreview.items.length} objets générés ? (Annulable avec Ctrl+Z.)`, [['Annuler', false], ['Remplacer', true, 'danger']]))) return;
+    send(q);
+  };
 }
 
 /** Centre le plan sur un objet (double-clic dans la liste) en réduisant le zoom si l'objet est très grand. */
@@ -1240,6 +1324,7 @@ bindUi();
   $('#decor').value = state.decor;
   $('#decor').onchange = (e) => { state.decor = e.target.value; try { localStorage.setItem('xr-admin-decor', state.decor); } catch { /* ignoré */ } requestRender(); };
   $('#btn-undo').onclick = undo; $('#btn-redo').onclick = redo; syncHistoryButtons();
+  bindGenerators();
   $('#btn-settings').onclick = openSettings;
   $('#list').ondblclick = (e) => { const it = e.target.closest('.item'); if (it) centerOn(it.dataset.id); };
   $('#players').onclick = (e) => {

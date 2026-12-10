@@ -1,6 +1,6 @@
 # 06 — Un métamodèle d'environnement virtuel instanciable et adaptable (démarche MASCARET)
 
-> **Statut : les phases 0, 1, 1b, 2, 3 et 4 sont réalisées** (voir § 10 à § 15, [07 — guide de modélisation](07-guide-modelisation-de-domaine.md), [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md), [09 — comportements et contraintes](09-comportements-et-contraintes.md), [10 — activités et procédures](10-activites-et-procedures.md) et [11 — agents](11-agents.md)) ; les phases 5 et 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
+> **Statut : les phases 0, 1, 1b, 2, 3, 4 et 5 sont réalisées** (voir § 10 à § 16, [07 — guide de modélisation](07-guide-modelisation-de-domaine.md), [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md), [09 — comportements et contraintes](09-comportements-et-contraintes.md), [10 — activités et procédures](10-activites-et-procedures.md), [11 — agents](11-agents.md) et [12 — générateurs](12-generateurs.md)) ; la phase 6 (optionnelle) n'est pas faite. Ce document décrit un métamodèle, le processus pour y arriver à partir de
 > l'application actuelle, et la liste des interfaces et fichiers à modifier. Il est rangé dans la sauvegarde `xr-multi-backup-2026-12-09`
 > comme demandé.
 >
@@ -390,13 +390,13 @@ sequenceDiagram
 | `server/behavior.js` ✅ | **BehaviorEngine** : machines à états par entité, file d'événements, exécuteur d'actions — phase 2, § 13 |
 | `server/activity.js` ✅ | **ActivityEngine** : procédures, étapes, rôles, pré/post-conditions, journal d'exécution — phase 3, § 14 |
 | `server/agents.js` ✅ | **AgentRuntime** : agents côté serveur (§ 6.5) — phase 4, § 15 |
-| `server/generators.js` | générateurs d'environnement (`ring`, `grid`, `scatter`, `fromTemplate`) |
+| `server/generators.js` ✅ | générateurs d'environnement (`ring`, `grid`, `scatter` ; `fromTemplate` non réalisé) — phase 5, § 16 |
 | `server/actions.js` ✅ | registre des **comportements opaques** (liste blanche de fonctions nommées) — phase 2 |
 | `data/domains/*.xrm.json`, `data/scenes/*.xrs.json` | M1 et M0 (non versionnés par défaut, comme `data/`) |
 | `tools/derive-domain.mjs` | rétro-modélisation (§ 4, étapes 3–4) |
 | `tools/xmi-to-xrm.mjs` + `xmi-lib.mjs` + `xml-safe.mjs` ✅ | import d'un XMI UML → `.xrm.json` (phase 1b, § 12) |
 | `public/js/modeleditor.js` + panneau dans `admin.html` | éditeur de M1 dans l'interface d'administration |
-| `test/metamodel.test.mjs` ✅, `expr.test.mjs` ✅, `behavior.test.mjs` ✅, `equivalence.test.mjs` ✅, `activity.test.mjs` ✅, `activity-e2e.test.mjs` ✅, `agents.test.mjs` ✅, `agents-e2e.test.mjs` ✅ | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
+| `test/metamodel.test.mjs` ✅, `expr.test.mjs` ✅, `behavior.test.mjs` ✅, `equivalence.test.mjs` ✅, `activity.test.mjs` ✅, `activity-e2e.test.mjs` ✅, `agents.test.mjs` ✅, `agents-e2e.test.mjs` ✅, `generators.test.mjs` ✅, `generators-e2e.test.mjs` ✅ | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
 | `docs/07-…` | guide de modélisation de domaine |
 
 ### 6.2 Fichiers existants à modifier
@@ -520,7 +520,7 @@ Si vous me fournissez l'article de 2004, je mettrai à jour les paquetages `acti
 | **2** ✅ | `expr.js` (contraintes) + `behavior.js` (machines) ; migration de la sélection | comportements éditables sans code ; la prise de contrôle devient un modèle | L |
 | **3** ✅ | `activity.js` : rôles, procédures, pré/post, HUD « tâche en cours », **journal et analyse par procédure** (priorité : expérimentation) | protocoles expérimentaux déclaratifs et mesurés (qui a trouvé quoi, en combien de temps, avec quels détours) | L |
 | **4** ✅ | `agents.js` : agents serveur, perception, communication (le socle d'interface existe depuis la phase 1) | participants virtuels guidés par le modèle, mêmes événements que les humains | L |
-| **5** | `generators.js` ; éditeur graphique de modèle dans l'admin (**reporté** : le M1 est édité par fichiers et validé par schéma) | environnements générés ; édition confortable plus tard | M |
+| **5** ✅ | `generators.js` ; éditeur graphique de modèle dans l'admin (**reporté** : le M1 est édité par fichiers et validé par schéma) | environnements générés, déterministes (graine), prévisualisés et appliqués depuis l'administration ; édition confortable plus tard | M |
 | **6** *(optionnel)* | génération assistée, multi-domaines | | M |
 
 **Risques et garde-fous.** (1) *Sur-modélisation* : on commence par ce qui existe déjà (phase 0 ne change rien). (2) *Performance* : les machines
@@ -805,3 +805,70 @@ Spécification complète : **[11 — agents](11-agents.md)**.
 - **Agents et procédures partagées** : fonctionne (exécution partagée ouverte aux agents) mais couvert seulement par les tests d'exécution individuelle de bout en bout.
 - **Pas de persistance** des agents (décision n° 5 du § 9) ; pas d'édition d'agent dans l'administration au-delà de l'ajout / pause / retrait ; pas de rechargement à chaud du modèle.
 - **Pas de LLM, d'apprentissage, de FIPA-SL, de plateforme multi-agents externe** (hors périmètre).
+
+---
+
+## 16. Phase 5 : ce qui a été réalisé, et les écarts avec ce document
+
+**Les générateurs s'exécutent.** Les types `ring`, `grid` et `scatter` déclarés par le M1 produisent des instances de façon **déterministe** (graine) ; la scène les lance par `generate[]` avant d'ajouter ses `instances` ; l'administration les prévisualise et les applique (annulable) ;
+`npm run generate` les exécute hors serveur. **Sans `DOMAIN` (ou sans `generate[]`) : rien ne change** (`test/generators-e2e.test.mjs` § 6 : les 24 objets servis sont identiques *octet pour octet* à ceux de `World.buildObjects()`).
+Spécification complète : **[12 — générateurs](12-generateurs.md)**.
+
+### Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Générateurs | `server/generators.js` (**nouveau**, pur) | lecture **champ par champ** des paramètres (erreurs avec chemin JSON) ; `ring` / `grid` / `scatter` ; *specs* (tirage, suite, liste) ; contraintes par expressions (`self`, `other`, `world`, `event`) à budget ; `minDistance` ; zone navigable et `LIMITS` ; `maxAttempts`, `onReject` ; `runGenerator`, `expandScene`, `validateGeneratorDecl`, `describeGenerators`, `seedFor` |
+| Aléa | `public/js/prng.js` (**nouveau**) | `hash32`, `mulberry32` (déplacés de `server/agents.js`, qui les réexporte : graines des agents inchangées) |
+| Métamodèle | `public/js/metamodel.js` | `instanceToObject` (extrait de `buildWorld`, même résultat) ; les paramètres d'un générateur acceptent un niveau d'imbrication de plus |
+| Expressions | `public/js/expr.js` | **nouvelle racine `other`** (valait « variable inconnue » ; ailleurs elle vaut `null`) |
+| Chargement | `server/domain.js` | tout générateur déclaré est validé, les entrées `generate[]` sont exécutées : erreur = `DomainError` (serveur non démarré) ; `initialWorld()` = objets générés puis instances explicites ; `generators()` pour l'administration |
+| Administration | `server/admin.js`, `server/world.js`, `public/js/admin.js`, `admin.html` | `a:generate` (aperçu, application en fusion / remplacement, annuler / rétablir), `World.restoreObjects` ; panneau « Générateurs », aperçu sur le plan, entrée « génération » dans l'historique ↶ ↷ |
+| Outil | `tools/generate.mjs`, `npm run generate` | `--seed`, `--generator`, `--dry`, `--out`, `--scene-out`, `--json` ; résumé et **empreinte** du monde |
+| Exemples | `domains/anneaux-genere.*` (**nouveau**), `domains/monde-initial.*`, `domains/monde-agents.*` | la scène génère 24 objets (graine 42) ; le générateur « anneaux » de `monde-initial` / `monde-agents` devient exécutable |
+| Tests | `generators.test.mjs` (**221**), `generators-e2e.test.mjs` (**58**) | voir `npm test` (16 suites) |
+
+### Décisions prises en cours de route (à valider)
+
+1. **Les 24 objets d'origine sont reproduits exactement par un générateur configuré** (classes de forme à tour de rôle, paliers de hauteur, formules de vitesse et de phase), **démontré par un test** (monde généré ≡ monde d'origine, champ à champ). La scène `monde-initial` garde néanmoins ses 24 instances **listées** (aller-retour exact de `npm run derive`) ; `derive-lib` déclare le générateur **seulement après l'avoir exécuté et comparé**.
+2. **Graine** : entrée de scène > générateur > dérivée de « scène:identifiant ». Les positions sont arrondies au centimètre ; la preuve inter-machines est une **empreinte SHA-256 de référence** dans le test (pas une comparaison entre deux machines réelles : voir « non vérifié »).
+3. **`other` est une racine du langage d'expressions** (une ligne dans `expr.js`, une assertion du test de la phase 2 mise à jour : la liste des racines). Alternative écartée : un champ ad hoc (`pairwise: [...]`) : l'exemple du § 6.4 (`distance(self, other) > 0.5`) serait devenu une autre syntaxe. Une contrainte qui nomme `other` doit être vraie **pour tous** les autres objets.
+4. **`self.p.y` n'est pas supporté** (une position est une liste ; pas d'accès par nom sur une liste) : `self.p[1]`, ou `self.y`. Écart avec l'exemple du cahier des charges.
+5. **Les ids générés** commencent à `obj-0` en sautant les ids explicites (au chargement) ou à `world.nextObj` (administration). L'ordre des objets du monde : générés d'abord.
+6. **Un placement impossible est une erreur** (jamais tronqué) ; `onReject: "skip"` est un choix explicite et le rapport compte les abandons.
+7. **Fusionner les mêmes anneaux sur eux-mêmes est refusé** par la contrainte de distance (constaté dans l'administration) : c'est voulu ; l'administrateur règle les paramètres (rayons) ou remplace.
+8. **`params` d'une requête d'administration remplace** ceux du modèle (il n'est pas fusionné) : le panneau envoie toujours le JSON complet.
+9. **Annuler / rétablir une génération passe par le serveur** (historique des 8 dernières) : les objets reviennent **avec leurs ids**, donc les entrées plus anciennes de l'historique de l'administration restent valides. Les modifications faites hors historique entre-temps (un joueur éditeur qui ajoute un objet) ne sont pas annulées.
+10. **Tests existants modifiés : un seul** — l'assertion de `test/expr.test.mjs` sur la liste des racines (ajout de `other`). `domains/monde-initial.xrm.json` et `domains/monde-agents.xrm.json` changent (générateur exécutable) ; `test/metamodel.test.mjs` vérifie toujours que le premier est à jour avec `derive-lib`.
+
+### Ce qui n'est PAS fait (et pourquoi)
+
+- **`fromTemplate`** : non réalisé (hors périmètre « si cela dérape »). `GENERATOR_KINDS` reste `ring`, `grid`, `scatter`.
+- **Contraintes de classe** (`constraints` du M1) : toujours **non évaluées** (les générateurs n'utilisent que les leurs).
+- **Éditeur graphique de modèle** : reporté (décision de l'utilisateur) ; le panneau n'édite que les paramètres d'un générateur (JSON brut, validé par le serveur).
+- **Import XMI** : les générateurs ne sont toujours pas convertis (hors profil).
+- **Pas d'échantillonnage de Poisson** (semis par rejet), pas de relation entre générateurs (au-delà de la prise en compte des objets déjà placés).
+- **Pas de persistance** du paramétrage appliqué depuis l'administration (les objets le sont, dans `world.json`, comme tout objet) ; pas de rechargement à chaud du modèle.
+
+### Non vérifié
+
+- **Déterminisme entre machines réelles** : le code n'emploie que des entiers 32 bits, une division exacte, `Math.sin` / `cos` (arrondies au centimètre) et `toFixed` ; l'empreinte de référence a été calculée sur Windows / Node 26 et vérifiée par le test ; **jamais comparée sur un autre système ou une autre version de Node**.
+- **Casque (VR)** : aucun changement côté client joueur ; non concerné, non vérifié.
+- **Charge** : 200 objets avec 8 contraintes à deux objets atteignent le budget (erreur claire) ; non mesuré en temps sur une machine modeste.
+- **Panneau d'administration** : vérifié dans le navigateur intégré, sur une copie de `data/` (aperçu, erreur de fusion, remplacement avec confirmation, annuler / rétablir par ↶ ↷) ; pas de test automatisé de l'interface (seulement du protocole).
+
+---
+
+## 17. Bilan des phases 0 à 5
+
+| Phase | Ce qui existe maintenant | Garde-fou |
+|---|---|---|
+| 0 | M2 (`metamodel.js`), rétro-modélisation, boucle de vérification | round-trip exact du monde d'origine |
+| 1 / 1b | classes, propriétés typées, `writableBy`, interfaces générées, `ActorRef` humain / agent ; import XMI borné | monde identique sans `DOMAIN` ; documents XMI hostiles |
+| 2 | langage d'expressions sûr, machines à états exécutées (la sélection est un modèle) | suite d'équivalence de protocole |
+| 3 | procédures, rôles, faisabilité, journal et analyse par procédure | rien d'ajouté sans procédure |
+| 4 | agents virtuels côté serveur (mêmes messages que les humains), graine | rien d'ajouté sans agent |
+| 5 | générateurs déterministes, contraintes de placement, panneau d'administration, outil | rien d'ajouté sans `generate[]` ; empreinte de référence |
+
+Constantes du chantier : **M1 / M0 en fichiers** (pas d'éditeur graphique), **tout ce qui vient d'un fichier ou du réseau est relu et borné** (jamais `eval`), **état d'exécution non persisté**, **reproductibilité par graine** (générateurs, agents), **16 suites de test** chaînées dans `npm test`.
+Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6, optionnelle), `Role.allowedActions` appliqué, vérification en casque et sur plusieurs machines.

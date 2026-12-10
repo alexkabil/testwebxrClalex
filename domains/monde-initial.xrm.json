@@ -451,13 +451,16 @@
     {
       "id": "anneaux",
       "kind": "ring",
-      "description": "Décrit World.buildObjects() : trois anneaux d'objets animés autour de l'origine. Déclaré, pas exécuté en phase 0 : les instances sont listées dans la scène.",
+      "description": "Reproduit World.buildObjects() : trois anneaux de 8, 10 et 6 objets animés (24 objets, une classe par forme à tour de rôle). Exécuté par server/generators.js.",
       "params": {
+        "classes": ["Cube","Sphere","Icosaedre","Cylindre","Tore","Cone","Octaedre"],
         "rings": [
           {
             "count": 8,
             "radius": 3.2,
             "y": 1,
+            "yStep": 0.25,
+            "yCycle": 3,
             "size": 0.28,
             "phase": 0.2
           },
@@ -465,6 +468,8 @@
             "count": 10,
             "radius": 6,
             "y": 1.1,
+            "yStep": 0.25,
+            "yCycle": 3,
             "size": 0.36,
             "phase": 0
           },
@@ -472,10 +477,28 @@
             "count": 6,
             "radius": 9,
             "y": 1.3,
+            "yStep": 0.25,
+            "yCycle": 3,
             "size": 0.5,
             "phase": 0.5
           }
-        ]
+        ],
+        "representation": {
+          "anim": {
+            "spin": {
+              "speed": {
+                "base": 9,
+                "step": 5,
+                "mod": 15
+              }
+            },
+            "phase": {
+              "step": 2.399963,
+              "mod": "2pi",
+              "round": 3
+            }
+          }
+        }
       }
     }
   ]

@@ -270,6 +270,25 @@ export class World {
     this.nextObj = max;
   }
 
+  /**
+   * Remet des objets AVEC leur identifiant (annuler / rétablir une génération d'objets) : un objet dont l'id est déjà pris, ou invalide, est ignoré ;
+   * le compteur d'ids ne redescend jamais. @returns {object[]} les objets ajoutés (vue publique)
+   */
+  restoreObjects(list) {
+    const out = [];
+    for (const raw of Array.isArray(list) ? list : []) {
+      if (this.objects.size >= MAX_OBJECTS) break;
+      const m = /^obj-(\d{1,9})$/.exec(typeof raw?.id === 'string' ? raw.id : '');
+      if (!m || this.objects.has(raw.id)) continue;
+      const o = this.normalize(legacyDecor(raw), { ...defaultObject(), id: raw.id, label: `Objet ${Number(m[1]) + 1}` });
+      if (o.kind === 'model' && !o.model) continue;
+      this.objects.set(o.id, o);
+      this.nextObj = Math.max(this.nextObj, Number(m[1]) + 1);
+      out.push(this.publicObject(o));
+    }
+    return out;
+  }
+
   /** Sérialisation pour la sauvegarde : sans les sélections (état de session). */
   toJSON() {
     const out = { version: 1, nextObj: this.nextObj, settings: this.settings, editors: [...this.editors], objects: [...this.objects.values()].map(({ sel, ...o }) => o) };

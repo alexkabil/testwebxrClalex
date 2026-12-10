@@ -27,6 +27,7 @@ import {
   AGENT_MODES, ACL_TELL, validateAclMessage, isActorRef, checkValue, parseStepAction, EVENT_FIELDS,
 } from '../public/js/metamodel.js';
 import { defaultObject } from '../public/js/shared.js';
+import { hash32, mulberry32 } from '../public/js/prng.js';
 
 export const AGENT_LIMITS = {
   agents: 20,            // agents vivants en même temps
@@ -56,23 +57,9 @@ const normYaw = (y) => { let a = y % TAU; if (a > Math.PI) a -= TAU; else if (a 
 /** yaw (0 = vers -Z, comme `headInfo` du serveur) d'un vecteur (dx, dz) */
 export const yawTo = (dx, dz) => Math.atan2(dx, -dz);
 
-/** Empreinte 32 bits d'un texte (FNV-1a) : graines dérivées de « <graine de scène>:<identifiant> ». */
-export function hash32(str) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return h >>> 0;
-}
-/** Générateur pseudo-aléatoire à graine (mulberry32) : suite identique pour une graine identique. */
-export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+// Empreinte 32 bits d'un texte (FNV-1a) et générateur à graine (mulberry32) : déplacés dans public/js/prng.js (phase 5, partagés avec les
+// générateurs d'environnement) ; réexportés ici pour ne rien changer aux importations existantes.
+export { hash32, mulberry32 };
 
 /** Quaternion (x, y, z, w) d'une tête qui regarde dans la direction `yaw` (inverse de `headInfo`). */
 export const headQuat = (yaw) => [0, Math.sin(-yaw / 2), 0, Math.cos(yaw / 2)];

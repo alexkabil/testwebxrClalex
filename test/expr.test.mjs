@@ -161,7 +161,7 @@ const src = readFileSync(path.join(ROOT, 'public', 'js', 'expr.js'), 'utf8').rep
 check(!/\beval\s*\(/.test(src) && !/\bnew\s+Function\b/.test(src) && !/\bFunction\s*\(/.test(src) && !/\bimport\s*\(/.test(src) && !/\brequire\s*\(/.test(src), 'expr.js ne contient ni eval(, ni Function(, ni import(, ni require(');
 check(!/^import /m.test(src), 'expr.js n’importe rien (module pur, partagé serveur / navigateur / outils)');
 check(EXPR_LIMITS.length === M_LIMITS.expr, `la longueur maximale d’une expression est la même partout (${M_LIMITS.expr})`);
-check(J(ROOTS) === J(['self', 'actor', 'event', 'world', 'holder']), 'racines autorisées');
+check(J(ROOTS) === J(['self', 'actor', 'event', 'world', 'holder', 'other']), 'racines autorisées (« other » ajoutée en phase 5 : contraintes de placement des générateurs)');
 
 section('9. Fuzzing : des milliers d’entrées sans exception, sans blocage');
 let seed = 12345;

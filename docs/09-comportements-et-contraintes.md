@@ -47,7 +47,7 @@ Les opérateurs des autres langages sont refusés **avec un conseil** : `==` →
 
 ### 1.3 Variables (racines) et fonctions : deux listes blanches
 
-Racines : **`self`** (l'entité de la machine), **`actor`** (qui a provoqué l'événement), **`event`**, **`world`**, **`holder`** (qui tient `self`). Toute autre racine est une erreur de syntaxe.
+Racines : **`self`** (l'entité de la machine), **`actor`** (qui a provoqué l'événement), **`event`**, **`world`**, **`holder`** (qui tient `self`) et, depuis la phase 5, **`other`** (l'autre objet d'une contrainte de placement d'un générateur : [12](12-generateurs.md) § 4 ; elle vaut `null` partout ailleurs). Toute autre racine est une erreur de syntaxe.
 
 | Racine | Champs |
 |---|---|
