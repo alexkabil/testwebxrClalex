@@ -226,7 +226,7 @@ export function deriveFromWorld(worldJson, opts = {}) {
     classes: [...parents, ...classes],
     machines: parentsUsed.has('Interactable') ? [selectionMachine()] : [],
     organisation: organisationTemplate(),
-    agents: [], generators,
+    agents: [agentTemplate()], generators,
   };
   const scene = {
     format: FORMAT_SCENE, version: VERSION, domain: domainId, name: opts.name ?? 'Monde dérivé',
@@ -235,6 +235,14 @@ export function deriveFromWorld(worldJson, opts = {}) {
   };
   const report = { objects: canon.objects.length, classes: classes.length, parentClasses: parents.length, overrides: overrideCount, perClass, generators: generators.length };
   return { domain, scene, report };
+}
+
+/** Phase 4 : un agent DÉCLARÉ (jamais instancié par la scène dérivée) qui suit la procédure du modèle comme un participant. */
+function agentTemplate() {
+  return {
+    id: 'Chercheur', description: 'Agent qui suit la procédure « TrouverLesCibles » comme un participant : il choisit une étape faisable, la réalise par les actions du protocole, puis enchaîne.',
+    perception: { radius: 14, fov: 140 }, goals: [], languages: ['fipa-acl'], mode: 'procedure', locomotion: 'walk', speed: 1.6,
+  };
 }
 
 /* ------------------------------------------------------------- vérification */

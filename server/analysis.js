@@ -22,6 +22,8 @@
 //   {"ts","e":"step.end","runId","procedureId","step","role","actor","pre","post","durationMs"}    étape accomplie
 //   {"ts","e":"procedure.end","runId","procedureId","status","actors","durationMs","pending?"}     success | stopped | abandoned | timeout
 // ActorRef = { kind: 'human' | 'agent', id } : l'analyse distingue les humains des agents.
+// Agents (phase 4, docs/11-agents.md) : tout événement d'un agent porte `actorKind: 'agent'` (même format que celui d'un humain) ; `agent.msg` (message
+// request / inform), `agent.state` (état de la machine d'un agent). Sans agent, rien ne change : ni champ, ni colonne.
 
 export const DEFAULTS = {
   stepMs: 1000,        // pas de rééchantillonnage des trajectoires : lisse le tremblement de la tête
@@ -394,6 +396,7 @@ export function analyze(rec, opts = {}) {
   for (const e of events) {
     if (!e.uid) continue;
     const u = users.get(e.uid) ?? { id: e.uid, name: e.uid, color: null, device: null, joins: [], firstTs: e.ts, lastTs: e.ts, connectedMs: 0, _since: null, modes: [] };
+    if (e.actorKind === 'agent') u.kind = 'agent';
     if (e.e === 'join') {
       u.name = e.name ?? u.name; u.color = e.color ?? u.color; u.device = e.device ?? u.device;
       u._since = e.existing ? startTs : e.ts;
@@ -414,7 +417,7 @@ export function analyze(rec, opts = {}) {
     perUserSelections.set(u.id, selection);
     const hover = hoverStats(events, u.id, endTs, labelOf);
     out.push({
-      id: u.id, name: u.name, color: u.color, device: u.device,
+      id: u.id, name: u.name, color: u.color, device: u.device, ...(u.kind === 'agent' ? { kind: 'agent' } : {}),
       firstSeen: u.firstTs, lastSeen: u.lastTs, connectedSec: round(u.connectedMs / 1000, 1),
       poseSamples: track.length,
       distance: distanceTravelled(track, tele, opts),
@@ -432,7 +435,7 @@ export function analyze(rec, opts = {}) {
   if (proc) {
     for (const u of out) {
       const mine = proc.runs.filter((r) => r.actors.some((a) => a.id === u.id));
-      u.procedures = { kind: 'human', runs: mine.length, success: mine.filter((r) => r.success).length, failed: mine.filter((r) => !r.success).length, totalSec: round(mine.reduce((t, r) => t + r.durationSec, 0), 2), detours: mine.reduce((t, r) => t + r.detours, 0), blocked: mine.filter((r) => r.blocked.length).length };
+      u.procedures = { kind: u.kind ?? 'human', runs: mine.length, success: mine.filter((r) => r.success).length, failed: mine.filter((r) => !r.success).length, totalSec: round(mine.reduce((t, r) => t + r.durationSec, 0), 2), detours: mine.reduce((t, r) => t + r.detours, 0), blocked: mine.filter((r) => r.blocked.length).length };
     }
   }
   return {
@@ -453,7 +456,43 @@ export function analyze(rec, opts = {}) {
       denied: out.reduce((t, u) => t + u.selection.denied, 0),
     },
     ...(proc ? { procedures: proc } : {}),
+    ...(out.some((u) => u.kind === 'agent') ? { agents: agentStats(out, proc, events, endTs, opts) } : {}),
   };
+}
+
+/**
+ * Humains et AGENTS comparés (phase 4) — seulement quand l'enregistrement contient des agents. Par genre : participants, distance marchée, sélections,
+ * refus, immobilité ; par procédure : réussite, durée, détours, essais, ET distance marchée PENDANT l'exécution (le détour spatial : un agent qui marche
+ * droit vers sa cible fait moins de chemin qu'une personne qui cherche). Les colonnes et champs existants ne sont pas modifiés.
+ */
+function agentStats(users, proc, events, endTs, opts) {
+  const kindOf = (u) => u.kind ?? 'human';
+  const byKind = {};
+  for (const k of ['human', 'agent']) {
+    const list = users.filter((u) => kindOf(u) === k);
+    if (!list.length) continue;
+    byKind[k] = {
+      users: list.length, connectedSec: round(list.reduce((t, u) => t + u.connectedSec, 0), 1), walkedM: round(list.reduce((t, u) => t + u.distance.walkedM, 0)), teleports: list.reduce((t, u) => t + u.distance.teleports, 0),
+      selections: list.reduce((t, u) => t + u.selection.count, 0), denied: list.reduce((t, u) => t + u.selection.denied, 0), idleSec: round(list.reduce((t, u) => t + u.idle.idleSec, 0), 2), errors: list.reduce((t, u) => t + u.errors, 0),
+    };
+  }
+  const walked = (uid, from, to) => {
+    const track = trackOf(events, uid).filter((p) => p.ts >= from && p.ts <= to);
+    const tele = events.filter((e) => e.e === 'teleport' && e.uid === uid && e.ts >= from && e.ts <= to).map((e) => e.ts);
+    return distanceTravelled(track, tele, opts).walkedM;
+  };
+  const comparison = (proc?.procedures ?? []).map((p) => {
+    const row = { procedure: p.id };
+    for (const k of ['human', 'agent']) {
+      const mine = p.runList.filter((r) => r.actors.some((a) => a.kind === k));
+      if (!mine.length) continue;
+      const w = mine.map((r) => r.actors.filter((a) => a.kind === k).reduce((t, a) => t + walked(a.id, r.startTs, r.endTs ?? endTs), 0));
+      row[k] = { ...p.byKind[k], walkedM: stats(w.map((x) => round(x, 2))) };
+    }
+    if (row.human?.durationSec?.mean != null && row.agent?.durationSec?.mean != null) row.deltaMeanSec = round(row.agent.durationSec.mean - row.human.durationSec.mean, 2);
+    return row;
+  });
+  return { count: users.filter((u) => u.kind === 'agent').length, ids: users.filter((u) => u.kind === 'agent').map((u) => u.id), byKind, comparison };
 }
 
 /* ------------------------------------------------------------------------ CSV */
@@ -468,12 +507,13 @@ const PROC_USER_COLS = ['actor_kind', 'proc_runs', 'proc_success', 'proc_failed'
 /** Une ligne par joueur. Avec des procédures (phase 3), les colonnes `actor_kind`, `proc_*` sont AJOUTÉES à la fin ; sans procédure, rien ne change. */
 export function usersCsv(a) {
   const withProc = !!a.procedures;
+  const withKind = !withProc && !!a.agents;   // phase 4 : des agents sans procédure → seule la colonne actor_kind est ajoutée (à la fin)
   const head = ['user_id', 'name', 'device', 'connected_s', 'walked_m', 'teleport_m', 'teleports', 'idle_s', 'active_s', 'idle_ratio', 'idle_periods', 'longest_idle_s',
     'selections', 'distinct_objects', 'hold_total_s', 'hold_avg_s', 'hold_max_s', 'denied', 'takeovers', 'lost_to_takeover', 'hover_total_s', 'first_selection_after_join_s', 'errors'];
-  return csv([withProc ? [...head, ...PROC_USER_COLS] : head, ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
+  return csv([withProc ? [...head, ...PROC_USER_COLS] : withKind ? [...head, 'actor_kind'] : head, ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
     u.idle.periods, u.idle.longestSec, u.selection.count, u.selection.distinctObjects, u.selection.totalHoldSec, u.selection.avgHoldSec, u.selection.maxHoldSec, u.selection.denied,
     u.selection.takeovers, u.selection.lostToTakeover, u.hover.totalSec, u.selection.firstSelectionAfterJoinSec, u.errors,
-    ...(withProc ? [u.procedures?.kind ?? 'human', u.procedures?.runs ?? 0, u.procedures?.success ?? 0, u.procedures?.failed ?? 0, u.procedures?.totalSec ?? 0, u.procedures?.detours ?? 0, u.procedures?.blocked ?? 0] : [])])]);
+    ...(withProc ? [u.procedures?.kind ?? 'human', u.procedures?.runs ?? 0, u.procedures?.success ?? 0, u.procedures?.failed ?? 0, u.procedures?.totalSec ?? 0, u.procedures?.detours ?? 0, u.procedures?.blocked ?? 0] : withKind ? [u.kind ?? 'human'] : [])])]);
 }
 
 const iso = (ts) => (Number.isFinite(ts) ? new Date(ts).toISOString() : '');

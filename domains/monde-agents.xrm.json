@@ -1,0 +1,631 @@
+{
+  "format": "xr-vem-domain",
+  "version": 1,
+  "id": "monde-agents",
+  "name": "Monde avec agents",
+  "description": "Le monde initial + trois agents virtuels (phase 4) : un chercheur qui suit la procédure, un vérificateur qui poursuit un but, un veilleur réactif (machine à états). Voir docs/11-agents.md.",
+  "classes": [
+    {
+      "id": "Entite",
+      "name": "Entité",
+      "abstract": true,
+      "stereotypes": [
+        "entityClass"
+      ],
+      "description": "Racine : les paramètres d'expérimentation que porte chaque objet du monde actuel (champ « exp »).",
+      "properties": [
+        {
+          "name": "found",
+          "type": "bool",
+          "label": "Trouvé",
+          "default": false,
+          "observable": true,
+          "writableBy": [
+            "Participant",
+            "Admin"
+          ],
+          "legacyPath": "exp.found"
+        },
+        {
+          "name": "level",
+          "type": "int",
+          "label": "Confiance",
+          "display": "stars",
+          "range": [
+            0,
+            5
+          ],
+          "default": 0,
+          "observable": true,
+          "writableBy": [
+            "Participant",
+            "Admin"
+          ],
+          "legacyPath": "exp.level"
+        },
+        {
+          "name": "tag",
+          "type": "enum",
+          "label": "Étiquette",
+          "values": [
+            "none",
+            "target",
+            "decoy",
+            "neutral"
+          ],
+          "valueLabels": {
+            "none": "—",
+            "target": "Cible",
+            "decoy": "Leurre",
+            "neutral": "Neutre"
+          },
+          "default": "none",
+          "observable": true,
+          "writableBy": [
+            "Participant",
+            "Admin"
+          ],
+          "legacyPath": "exp.tag"
+        }
+      ]
+    },
+    {
+      "id": "Interactable",
+      "name": "Interactable",
+      "extends": "Entite",
+      "abstract": true,
+      "stereotypes": [
+        "entityClass"
+      ],
+      "machine": "SelectionMachine",
+      "interaction": {
+        "selectable": true,
+        "blocksRay": true,
+        "hoverable": true,
+        "morph": true
+      },
+      "description": "Objet que les joueurs peuvent pointer, sélectionner et déplacer."
+    },
+    {
+      "id": "Cube",
+      "name": "Cube",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "category": "animated",
+        "s": 0.28,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 9
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          }
+        }
+      }
+    },
+    {
+      "id": "Sphere",
+      "name": "Sphere",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "sphere",
+        "category": "animated",
+        "s": 0.36,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 14
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 2.4
+        }
+      }
+    },
+    {
+      "id": "Icosaedre",
+      "name": "Icosaedre",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "icosa",
+        "category": "animated",
+        "s": 0.36,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 19
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 4.8
+        }
+      }
+    },
+    {
+      "id": "Cylindre",
+      "name": "Cylindre",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "cylinder",
+        "category": "animated",
+        "s": 0.36,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 9
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 0.917
+        }
+      }
+    },
+    {
+      "id": "Tore",
+      "name": "Tore",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "torus",
+        "category": "animated",
+        "s": 0.28,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 14
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 3.317
+        }
+      }
+    },
+    {
+      "id": "Cone",
+      "name": "Cone",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "cone",
+        "category": "animated",
+        "s": 0.28,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 19
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 5.717
+        }
+      }
+    },
+    {
+      "id": "Octaedre",
+      "name": "Octaedre",
+      "extends": "Interactable",
+      "abstract": false,
+      "representation": {
+        "shape": "octa",
+        "category": "animated",
+        "s": 0.28,
+        "anim": {
+          "spin": {
+            "on": true,
+            "speed": 9
+          },
+          "bob": {
+            "on": true,
+            "amp": 0.04,
+            "freq": 0.13
+          },
+          "phase": 1.833
+        }
+      }
+    }
+  ],
+  "machines": [
+    {
+      "id": "SelectionMachine",
+      "initial": "Libre",
+      "status": "active",
+      "description": "Prise de contrôle des objets (World.select / deselect / removeUser) : exécutée par le BehaviorEngine. Modes « takeover » (le dernier qui sélectionne prend l’objet) et « exclusive » (refus busy).",
+      "states": [
+        {
+          "name": "Libre",
+          "onEnter": [
+            {
+              "kind": "setProperty",
+              "target": "self.holder",
+              "value": null
+            },
+            {
+              "kind": "setPresentation",
+              "halo": null,
+              "emphasis": null
+            }
+          ]
+        },
+        {
+          "name": "Tenu",
+          "onEnter": [
+            {
+              "kind": "setPresentation",
+              "halo": "{{holder.color}}",
+              "emphasis": "held"
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "from": "Libre",
+          "to": "Tenu",
+          "on": "user.select",
+          "effect": [
+            {
+              "kind": "setProperty",
+              "target": "self.holder",
+              "value": "event.user"
+            }
+          ]
+        },
+        {
+          "from": "Tenu",
+          "to": "Tenu",
+          "on": "user.select",
+          "guard": "self.holder = event.user",
+          "effect": [
+            {
+              "kind": "refuse",
+              "reason": "already-selected"
+            }
+          ]
+        },
+        {
+          "from": "Tenu",
+          "to": "Tenu",
+          "on": "user.select",
+          "guard": "world.selectionMode = 'takeover'",
+          "effect": [
+            {
+              "kind": "notify",
+              "to": "self.holder",
+              "level": "debug",
+              "text": "{{event.user.name}} vous a pris {{self.label}}"
+            },
+            {
+              "kind": "setProperty",
+              "target": "self.holder",
+              "value": "event.user"
+            }
+          ]
+        },
+        {
+          "from": "Tenu",
+          "to": "Tenu",
+          "on": "user.select",
+          "guard": "world.selectionMode = 'exclusive'",
+          "effect": [
+            {
+              "kind": "refuse",
+              "reason": "busy",
+              "owner": "self.holder"
+            }
+          ]
+        },
+        {
+          "from": "Tenu",
+          "to": "Libre",
+          "on": "user.deselect",
+          "guard": "self.holder = event.user"
+        },
+        {
+          "from": "Tenu",
+          "to": "Tenu",
+          "on": "user.deselect",
+          "guard": "self.holder != event.user",
+          "effect": [
+            {
+              "kind": "refuse",
+              "reason": "not-owner",
+              "owner": "self.holder"
+            }
+          ]
+        },
+        {
+          "from": "Libre",
+          "to": "Libre",
+          "on": "user.deselect",
+          "effect": [
+            {
+              "kind": "refuse",
+              "reason": "not-selected"
+            }
+          ]
+        },
+        {
+          "from": "Tenu",
+          "to": "Libre",
+          "on": "user.leave",
+          "guard": "self.holder = event.user"
+        },
+        {
+          "from": "Tenu",
+          "to": "Libre",
+          "on": "property.changed",
+          "guard": "self.selectable = false"
+        }
+      ]
+    },
+    {
+      "id": "Veille",
+      "status": "active",
+      "description": "Machine d’un agent : au repos (Calme), il va voir le plus proche objet qui apparaît dans son champ de vue (Curieux), puis revient au calme ; un message reçu le fait répondre.",
+      "initial": "Calme",
+      "states": [
+        {
+          "name": "Calme"
+        },
+        {
+          "name": "Curieux"
+        }
+      ],
+      "transitions": [
+        {
+          "from": "Calme",
+          "to": "Curieux",
+          "on": "signal",
+          "guard": "event.name = 'percept'",
+          "effect": [
+            {
+              "kind": "opaque",
+              "name": "agentGoto",
+              "entity": "event.payload.entity"
+            }
+          ]
+        },
+        {
+          "from": "Curieux",
+          "to": "Calme",
+          "on": "signal",
+          "guard": "event.name = 'arrived'",
+          "effect": [
+            {
+              "kind": "opaque",
+              "name": "agentMode",
+              "mode": "idle"
+            }
+          ]
+        },
+        {
+          "from": "Calme",
+          "to": "Calme",
+          "on": "signal",
+          "guard": "event.name = 'message'",
+          "effect": [
+            {
+              "kind": "opaque",
+              "name": "agentSay",
+              "to": "event.payload.from",
+              "text": "Je veille."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "organisation": {
+    "roles": [
+      {
+        "id": "Participant",
+        "actorKind": "any",
+        "allowedActions": [
+          "select",
+          "deselect",
+          "setParam"
+        ],
+        "description": "Joueur connecté (humain ou, plus tard, agent)."
+      },
+      {
+        "id": "Editeur",
+        "actorKind": "human",
+        "allowedActions": [
+          "addObject",
+          "removeObject"
+        ],
+        "description": "Joueur autorisé à utiliser le pupitre 3D (droit donné par l'administrateur)."
+      },
+      {
+        "id": "Admin",
+        "actorKind": "human",
+        "allowedActions": [
+          "a:set",
+          "a:add",
+          "a:remove",
+          "a:settings",
+          "a:grant"
+        ],
+        "description": "Interface d'administration."
+      },
+      {
+        "id": "Moniteur",
+        "actorKind": "human",
+        "allowedActions": [
+          "observe",
+          "record"
+        ],
+        "description": "Interface de monitoring (lecture seule + enregistrement)."
+      }
+    ],
+    "procedures": [
+      {
+        "id": "TrouverLesCibles",
+        "description": "Trouver une cible : la tenir, la déclarer « trouvée », puis lui donner une étiquette (protocole expérimental de l’application d’origine).",
+        "mode": "individual",
+        "autoStart": false,
+        "preconditions": [],
+        "postconditions": [],
+        "steps": [
+          {
+            "id": "Chercher",
+            "role": "Participant",
+            "action": "user.select",
+            "on": "Interactable",
+            "description": "Visez un objet et sélectionnez-le (gâchette ou clic).",
+            "pre": [],
+            "post": [
+              "self.holder = actor"
+            ],
+            "next": [
+              "Evaluer"
+            ]
+          },
+          {
+            "id": "Evaluer",
+            "role": "Participant",
+            "action": "setProperty:found",
+            "on": "Interactable",
+            "description": "Réglez « Trouvé » sur l’objet que vous tenez.",
+            "pre": [
+              "self.holder = actor"
+            ],
+            "preText": [
+              "tenir l’objet (le sélectionner)"
+            ],
+            "post": [
+              "self.found"
+            ],
+            "next": [
+              "Etiqueter"
+            ]
+          },
+          {
+            "id": "Etiqueter",
+            "role": "Participant",
+            "action": "setProperty:tag",
+            "on": "Interactable",
+            "description": "Donnez une étiquette à l’objet (cible, leurre ou neutre).",
+            "pre": [
+              "self.holder = actor",
+              "self.found"
+            ],
+            "preText": [
+              "tenir l’objet (le sélectionner)",
+              "l’objet doit être déclaré trouvé"
+            ],
+            "post": [
+              "self.tag != 'none'"
+            ],
+            "next": []
+          }
+        ]
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "Chercheur",
+      "description": "Agent qui suit la procédure « TrouverLesCibles » comme un participant : il choisit une étape faisable, la réalise par les actions du protocole, puis enchaîne.",
+      "perception": {
+        "radius": 14,
+        "fov": 140
+      },
+      "goals": [],
+      "languages": [
+        "fipa-acl"
+      ],
+      "mode": "procedure",
+      "locomotion": "walk",
+      "speed": 1.6
+    },
+    {
+      "id": "Verificateur",
+      "extends": "Interactable",
+      "description": "Poursuit un but : tous les objets qu’il perçoit doivent être « trouvés » (une écriture de propriété, réalisée comme un joueur).",
+      "perception": {
+        "radius": 12,
+        "fov": 200
+      },
+      "goals": [
+        "self.found"
+      ],
+      "languages": [
+        "fipa-acl"
+      ],
+      "mode": "goal",
+      "locomotion": "walk",
+      "speed": 1.8
+    },
+    {
+      "id": "Veilleur",
+      "description": "Agent réactif : sa machine « Veille » décide de ses déplacements ; il répond aux messages.",
+      "perception": {
+        "radius": 8,
+        "fov": 160
+      },
+      "goals": [],
+      "behavior": "Veille",
+      "languages": [
+        "fipa-acl"
+      ],
+      "mode": "idle",
+      "locomotion": "walk",
+      "speed": 1.2
+    }
+  ],
+  "generators": [
+    {
+      "id": "anneaux",
+      "kind": "ring",
+      "description": "Décrit World.buildObjects() : trois anneaux d'objets animés autour de l'origine. Déclaré, pas exécuté en phase 0 : les instances sont listées dans la scène.",
+      "params": {
+        "rings": [
+          {
+            "count": 8,
+            "radius": 3.2,
+            "y": 1,
+            "size": 0.28,
+            "phase": 0.2
+          },
+          {
+            "count": 10,
+            "radius": 6,
+            "y": 1.1,
+            "size": 0.36,
+            "phase": 0
+          },
+          {
+            "count": 6,
+            "radius": 9,
+            "y": 1.3,
+            "size": 0.5,
+            "phase": 0.5
+          }
+        ]
+      }
+    }
+  ]
+}

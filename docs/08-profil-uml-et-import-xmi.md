@@ -91,7 +91,7 @@ Booléens : `true/false`, `1/0`, `yes/no`, `oui/non`. Une étiquette inconnue es
 `legacyPath` (`exp.found`, `exp.level`, `exp.tag`), `valueLabels` (JSON `{"valeur":"Libellé"}` pour une énumération).
 
 **`«topologicalProperty»`** : `axis`. **`«roleClass»`** : `actorKind` (`human`, `agent`, `any`), `description`. **`«agentClass»`** : `perceptionRadius` (0,1 à 300), `perceptionFov` (1 à 360), `behavior` (machine),
-`languages` (`fipa-acl`). **`«xrMachine»`** : `status` (`declared`/`active`), `description`. **`«xrDomain»`** : `domainId`, `displayName`, `description`.
+`languages` (`fipa-acl`), et, depuis la phase 4 ([11](11-agents.md)), `mode` (`procedure`, `goal`, `wander`, `idle`), `locomotion` (`walk`, `teleport`), `speed` (0,2 à 6 m/s) et `description` — une valeur invalide est signalée dans le rapport et ignorée. **`«xrMachine»`** : `status` (`declared`/`active`), `description`. **`«xrDomain»`** : `domainId`, `displayName`, `description`.
 
 ### 2.3 Types, énumérations, multiplicités
 

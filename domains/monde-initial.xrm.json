@@ -432,7 +432,21 @@
       }
     ]
   },
-  "agents": [],
+  "agents": [
+    {
+      "id": "Chercheur",
+      "description": "Agent qui suit la procédure « TrouverLesCibles » comme un participant : il choisit une étape faisable, la réalise par les actions du protocole, puis enchaîne.",
+      "perception": {
+        "radius": 14,
+        "fov": 140
+      },
+      "goals": [],
+      "languages": ["fipa-acl"],
+      "mode": "procedure",
+      "locomotion": "walk",
+      "speed": 1.6
+    }
+  ],
   "generators": [
     {
       "id": "anneaux",

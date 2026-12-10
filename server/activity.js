@@ -218,6 +218,46 @@ export class ActivityEngine {
     return this.feasibleStep(found.st, actor);
   }
 
+  /**
+   * Les étapes ACTIVES des exécutions auxquelles un acteur participe, avec leur faisabilité POUR LUI (phase 4 : un agent choisit parmi elles).
+   * @returns {{run:string, procedure:string, step:string, role:string, action:string, on:string|null, description:string, feasible:object}[]}
+   */
+  activeStepsFor(actorRef) {
+    const actor = this.resolve(actorRef);
+    if (!actor) return [];
+    this.views.sync();
+    const out = [];
+    for (const run of this.runs.values()) {
+      if (run.status !== 'running' || !run.actors.has(actor.id)) continue;
+      const proc = this.procs.get(run.procedure);
+      for (const a of run.active.values()) {
+        const st = proc.steps.get(a.step);
+        out.push({ run: run.id, procedure: proc.id, step: st.id, role: st.role, action: st.actionText, on: st.on, description: st.description, feasible: this.feasibleStep(st, actor) });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * « Et si la propriété `property` de l'entité valait `value` ? » : évalue les POSTCONDITIONS d'une étape sur une copie de la vue de l'entité,
+   * sans rien modifier (l'évaluation est pure). C'est ainsi qu'un agent trouve la valeur qui accomplit une étape (poursuite de but).
+   * @returns {{ok:boolean, failed:string[]}}
+   */
+  simulatePost(step, actorRef, entityId, property, value, opts = {}) {
+    const found = this.stepOf(step, opts.procedure ?? null);
+    const actor = this.resolve(actorRef);
+    const obj = this.world.objects.get(entityId);
+    if (!found || !actor || !obj) return { ok: false, failed: ['étape, acteur ou objet inconnu'] };
+    this.views.sync();
+    const ev = { kind: 'user.param', entity: entityId, actor: { kind: actor.kind, id: actor.id }, property, key: property, value };
+    const ctx = this.context(actor, obj, ev);
+    const self = Object.create(null);
+    for (const k of Object.keys(ctx.self)) self[k] = ctx.self[k];
+    self[property] = value;
+    const r = this.evalList(found.st.post, { ...ctx, self }, `simulation ${found.st.id}`);
+    return { ok: r.ok, failed: r.failed.map((f) => f.src) };
+  }
+
   feasibleStep(st, actor) {
     const details = [];
     if (!actor.roles.includes(st.role)) details.push({ kind: 'role', role: st.role, text: `rôle « ${st.role} » requis` });

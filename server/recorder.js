@@ -24,6 +24,7 @@ export class Recorder {
     this.indexFile = path.join(dir, 'index.json');
     fs.mkdirSync(dir, { recursive: true });
     this.cur = null;                                  // enregistrement en cours
+    this.agentUids = new Set();                       // phase 4 : identifiants des agents ; leurs événements portent `actorKind: 'agent'`
   }
 
   get active() { return this.cur !== null; }
@@ -86,6 +87,7 @@ export class Recorder {
       c.lastScene.set(ev.id, ts);
     }
     if (ev.uid) c.users.add(ev.uid);
+    if (ev.uid && this.agentUids.has(ev.uid) && ev.actorKind === undefined) ev = { ...ev, actorKind: 'agent' };   // la marque « agent » : mêmes événements que les humains
     this.write({ ts, ...ev });
     c.events++;
     if (c.bytes > this.maxBytes) this.autoStop('max-size');

@@ -1,6 +1,6 @@
 # 06 — Un métamodèle d'environnement virtuel instanciable et adaptable (démarche MASCARET)
 
-> **Statut : les phases 0, 1, 1b, 2 et 3 sont réalisées** (voir § 10 à § 14, [07 — guide de modélisation](07-guide-modelisation-de-domaine.md), [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md), [09 — comportements et contraintes](09-comportements-et-contraintes.md) et [10 — activités et procédures](10-activites-et-procedures.md)) ; les phases 4 à 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
+> **Statut : les phases 0, 1, 1b, 2, 3 et 4 sont réalisées** (voir § 10 à § 15, [07 — guide de modélisation](07-guide-modelisation-de-domaine.md), [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md), [09 — comportements et contraintes](09-comportements-et-contraintes.md), [10 — activités et procédures](10-activites-et-procedures.md) et [11 — agents](11-agents.md)) ; les phases 5 et 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
 > l'application actuelle, et la liste des interfaces et fichiers à modifier. Il est rangé dans la sauvegarde `xr-multi-backup-2026-12-09`
 > comme demandé.
 >
@@ -389,14 +389,14 @@ sequenceDiagram
 | `server/domain.js` | chargement et indexation des M1 : héritage résolu, références vérifiées, instanciation de classes → objets |
 | `server/behavior.js` ✅ | **BehaviorEngine** : machines à états par entité, file d'événements, exécuteur d'actions — phase 2, § 13 |
 | `server/activity.js` ✅ | **ActivityEngine** : procédures, étapes, rôles, pré/post-conditions, journal d'exécution — phase 3, § 14 |
-| `server/agents.js` | **AgentRuntime** : agents côté serveur (§ 6.5) |
+| `server/agents.js` ✅ | **AgentRuntime** : agents côté serveur (§ 6.5) — phase 4, § 15 |
 | `server/generators.js` | générateurs d'environnement (`ring`, `grid`, `scatter`, `fromTemplate`) |
 | `server/actions.js` ✅ | registre des **comportements opaques** (liste blanche de fonctions nommées) — phase 2 |
 | `data/domains/*.xrm.json`, `data/scenes/*.xrs.json` | M1 et M0 (non versionnés par défaut, comme `data/`) |
 | `tools/derive-domain.mjs` | rétro-modélisation (§ 4, étapes 3–4) |
 | `tools/xmi-to-xrm.mjs` + `xmi-lib.mjs` + `xml-safe.mjs` ✅ | import d'un XMI UML → `.xrm.json` (phase 1b, § 12) |
 | `public/js/modeleditor.js` + panneau dans `admin.html` | éditeur de M1 dans l'interface d'administration |
-| `test/metamodel.test.mjs` ✅, `expr.test.mjs` ✅, `behavior.test.mjs` ✅, `equivalence.test.mjs` ✅, `activity.test.mjs` ✅, `activity-e2e.test.mjs` ✅, `agents.test.mjs` | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
+| `test/metamodel.test.mjs` ✅, `expr.test.mjs` ✅, `behavior.test.mjs` ✅, `equivalence.test.mjs` ✅, `activity.test.mjs` ✅, `activity-e2e.test.mjs` ✅, `agents.test.mjs` ✅, `agents-e2e.test.mjs` ✅ | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
 | `docs/07-…` | guide de modélisation de domaine |
 
 ### 6.2 Fichiers existants à modifier
@@ -519,7 +519,7 @@ Si vous me fournissez l'article de 2004, je mettrai à jour les paquetages `acti
 | **1b** ✅ | **profil UML (stéréotypes) + `tools/xmi-to-xrm.mjs`** : import d'un XMI Papyrus / Modelio / MASCARET → `.xrm.json`, avec rapport de ce qui n'a pas pu être converti | un M1 écrit dans un modeleur UML devient un domaine chargeable | M |
 | **2** ✅ | `expr.js` (contraintes) + `behavior.js` (machines) ; migration de la sélection | comportements éditables sans code ; la prise de contrôle devient un modèle | L |
 | **3** ✅ | `activity.js` : rôles, procédures, pré/post, HUD « tâche en cours », **journal et analyse par procédure** (priorité : expérimentation) | protocoles expérimentaux déclaratifs et mesurés (qui a trouvé quoi, en combien de temps, avec quels détours) | L |
-| **4** | `agents.js` : agents serveur, perception, communication (le socle d'interface existe depuis la phase 1) | participants virtuels guidés par le modèle, mêmes événements que les humains | L |
+| **4** ✅ | `agents.js` : agents serveur, perception, communication (le socle d'interface existe depuis la phase 1) | participants virtuels guidés par le modèle, mêmes événements que les humains | L |
 | **5** | `generators.js` ; éditeur graphique de modèle dans l'admin (**reporté** : le M1 est édité par fichiers et validé par schéma) | environnements générés ; édition confortable plus tard | M |
 | **6** *(optionnel)* | génération assistée, multi-domaines | | M |
 
@@ -748,3 +748,60 @@ l'enregistrement et alimente l'analyse. Il **observe sans jamais refuser** une a
 - **Casque (VR) : non vérifié.** La carte « Tâche en cours » en VR (`hud.js`, fixée à la caméra, `raycast` vide, hors des listes de cibles) n'a été vue ni dans un casque ni en mode WebXR émulé ; sa lisibilité et son emplacement (en haut à gauche) sont à juger sur matériel. À l'écran (navigateur intégré) : panneau et monitoring vérifiés sur des copies de données.
 - **Charge** : non mesurée (réévaluation des étapes actives à chaque action : O(exécutions × étapes actives × objets de la classe) ; bornée à 200 entités et 500 nœuds d'expression, faible pour une vingtaine de participants).
 - **Redémarrage** : aucune reprise (volontaire) ; une exécution en cours à l'arrêt du serveur n'a pas de `procedure.end` : l'analyse la marque `interrupted`.
+
+---
+
+## 15. Phase 4 : ce qui a été réalisé, et les écarts avec ce document
+
+**Des agents virtuels, réalisés comme des joueurs côté serveur.** Un agent (`AgentClass` du M1, instancié par `agents[]` de la scène ou par l'administration) entre dans `world.users` avec `actorKind: "agent"`, agit par les **mêmes messages** que les clients
+(`pose`, `hover`, `select`, `deselect`, `setParam`, `log`), traités par **la même fonction du serveur**, perçoit le monde dans un rayon et un champ de vue, suit une procédure (étape faisable), poursuit des buts simples, réagit par une machine à états,
+et dialogue en `request` / `inform`. **Sans `DOMAIN`, ou sans agent instancié : aucun agent, aucun message, aucun événement, aucune colonne en plus** (`test/agents-e2e.test.mjs` § 7, suites d'équivalence).
+Spécification complète : **[11 — agents](11-agents.md)**.
+
+### Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Moteur d'agents | `server/agents.js` (**nouveau**) | `AgentRuntime` : vie des agents (`spawn`, `remove`, `pause`, `start`), tick à 10 Hz **à budget** (6 décisions par tick, à tour de rôle, 8 ms), plans (`goto`, `turn`, `face`, `wait`, `act`), perception (`perceive`), mode `procedure` / `goal` / `wander` / `idle`, graine (`mulberry32`, `hash32`), trace, messages |
+| Joueur virtuel | `server/world.js`, `server/index.js` | `World.addAgent`, `inZone`, rôles supplémentaires d'agent (`rolesOf`) ; connexion **virtuelle** (`send` remet les messages directs à l'agent) ; `agentHost` : `join`, `act` (= `handleClientMessage`), `leave` ; pose d'un agent hors zone **refusée** ; message `agent` |
+| Machine d'agent | `server/behavior.js`, `server/actions.js` | `BehaviorEngine.host` / `unhost` / `hosts` : une entité **hébergée** (ni objet du monde ni diffusée) exécute la machine `behavior` ; demandes `intent` ; actions opaques `agentMode`, `agentGoto`, `agentSelect`, `agentDeselect`, `agentSay` |
+| Activités | `server/activity.js` | `activeStepsFor(acteur)` (étapes actives + faisabilité) et `simulatePost(...)` (postconditions sous hypothèse, évaluation pure) |
+| Métamodèle | `public/js/metamodel.js` | classe d'agent : `mode`, `locomotion`, `speed`, `description` ; scène : `agents[]` (`id`, `class`, `name`, `seed`, `role`, `at`, `autoStart`) et `seed`, erreurs précises ; **messages ACL** : `validateAclMessage` (vocabulaire blanc, bornes, refus des performatives inconnues) |
+| Enregistrement et analyse | `server/recorder.js`, `server/analysis.js` | `actorKind: "agent"` sur tout événement d'un agent (même format qu'un humain), `agent.msg`, `agent.state` ; `users[i].kind`, bloc `agents` (comparaison humains / agents par procédure : réussite, durée, détours, marche pendant l'exécution) ; colonne `actor_kind` seulement si des agents sans procédure |
+| Interfaces | `public/js/avatars.js`, `main.js`, `monitor.js`, `admin.js`, `admin.html`, `monitor.html` | avatar d'agent (pastille « AGENT », corps, antenne), messages d'agent dans le journal du joueur, section « Agents » du monitoring et tableau « Humains et agents » dans l'analyse, panneau « Agents » de l'administration (`a:agent`) |
+| Exemples | `domains/monde-initial.*` (classe `Chercheur` déclarée), `domains/monde-agents.*` (**nouveau** : 3 agents, 3 comportements) | `tools/derive-lib.mjs` déclare `Chercheur` ; `xmi-lib.mjs` porte `mode`, `locomotion`, `speed`, `description` en étiquettes de `«agentClass»` |
+| Tests | `agents.test.mjs` (**171**), `agents-e2e.test.mjs` (**57**) | voir `npm test` (14 suites) |
+
+### Décisions prises en cours de route (à valider)
+
+1. **Un agent est un joueur, pas un client du monde.** Ses actions passent par `handleClientMessage` (connexion virtuelle) : c'est ce qui garantit « mêmes règles » (propriétaire, droits, zone, débit, événements, enregistrement) sans réécrire ces règles. Le prix : le serveur
+   a une notion de connexion sans socket (`conn.virtual`) ; `send` lui remet les messages **directs** (objets) et ignore les diffusions (chaînes) ; `snapshot()` et la boucle des poses la connaissent.
+2. **Identifiants stables `ag-<id>`**, distincts de `u<n>` : les humains gardent leurs numéros, et une même scène donne les mêmes identifiants (reproductibilité, `scene.assignments` `agent:<id>`). Le genre « agent » n'est attribué **que** par `World.addAgent`.
+3. **La personne de l'agent est une entité « hébergée »** dans le `BehaviorEngine` (plutôt qu'un second moteur de machines) : la machine est celle du modèle, avec ses gardes et son annulation ; elle n'est pas diffusée aux clients.
+   Une machine **demande** par des actions opaques (`agentGoto`…) qui retournent des *intentions* ; elles ne sont exécutées que si le dispatch aboutit.
+4. **Le perçu borne l'action, la faisabilité vient du modèle.** `feasible` lit tout le monde (c'est le modèle) ; l'agent ne choisit que parmi ce qu'il **perçoit** (ou tient). Sinon il explore. L'écart avec un humain (qui cherche des yeux) est donc **mesurable**.
+5. **Valeur d'une propriété par simulation des postconditions** (`simulatePost`) : l'agent n'a pas de table de valeurs « correctes » ; il essaie les valeurs possibles de la propriété et garde celles pour lesquelles les `post` de l'étape deviennent vraies. Même mécanisme pour les buts.
+6. **Les buts sont minimaux** : une écriture de propriété qui rend tous les buts vrais pour un objet perçu. Un planificateur (séquences, buts multi-objets) demanderait des agrégats dans `expr.js` ; hors périmètre.
+7. **Pas de réparation.** Un agent qui perd l'objet qu'il tenait reste *bloqué* (étape infaisable) au lieu de le reprendre : c'est un résultat à mesurer, pas à masquer. Les agents se coordonnent seulement sur la cible visée (pas la même cible au même moment).
+8. **`role` d'un agent s'ajoute à `Participant`** (au lieu de le remplacer) : un agent avec un rôle `Robot` garde les droits des participants. Un rôle `actorKind: "human"` est refusé (scène et administration).
+9. **Zone navigable : refus par le serveur pour les agents seulement.** Pour un humain c'est son client qui borne la téléportation (le protocole d'avant n'a aucun contrôle de pose : le changer aurait modifié le comportement sans agent).
+10. **Graine** : `agents[].seed`, sinon `hash("<scene.seed>:<id>")` ; position de départ tirée dans la graine ; horloge et chronomètre injectables. La reproductibilité vise la **suite d'actions** (même avec l'horloge réelle), pas les instants exacts.
+11. **Modification de tests existants : aucune.** Le test d'aller-retour XMI de `monde-initial` a été **satisfait** en étendant l'import / export XMI aux nouveaux champs d'agent (étiquettes), pas en l'assouplissant. `domains/monde-initial.*` change (la classe `Chercheur` est déclarée) ; `test/metamodel.test.mjs` vérifie qu'il est à jour avec `derive-lib`.
+
+### Écarts avec ce document et avec le plan
+
+- **§ 3.2 / § 6.5** : les poses viennent bien du serveur et `avatars.js` affiche l'agent ; en revanche il n'a **pas de manettes** (`c: []`) : l'avatar est une tête avec un corps et une antenne, pas de rayon visible.
+- **§ 6.3 (e)** : le message `agent` est celui prévu (`performative`, `to`, `content`) ; `re` (identifiant de conversation) est **ajouté**, et le serveur répond `agentError` en cas de refus. L'expéditeur n'est jamais dans le message.
+- **`inform { property|state }`** : un `inform` **reçu** par un agent est transmis à sa machine (signal `message`) ; les agents émettent `inform { state … }` (`at`, `arrived`, `selected`, `refused`, `say`…) ; `inform { property }` est accepté par le vocabulaire mais aucun agent n'en émet.
+- **Agents dans l'import XMI** : `mode`, `locomotion`, `speed`, `description` sont portés par des étiquettes de `«agentClass»` ; `goals` et `behavior` l'étaient déjà (phase 1b).
+- **Procédures** : un agent ne démarre pas de procédure ; il participe à celles qui démarrent (administration, monitoring, API, `autoStart`).
+- **Rôles** : `Role.allowedActions` n'est toujours **pas appliqué** (voir § 14) ; seul `writableBy` l'est.
+
+### Ce qui n'est PAS fait / PAS vérifié
+
+- **Casque (VR) : non vérifié.** L'avatar d'agent (pastille, corps translucide, antenne) et l'affichage des messages d'agent en bulle n'ont été vus qu'**dans le navigateur de bureau intégré** (sur des copies de données) ; sa lisibilité à distance en VR est à juger sur matériel.
+- **Charge** : mesurée une fois, hors réseau (mini-hôte, Node, 200 objets, **20 agents** dont 7 « but » et 13 « procédure », 600 ticks, **sans** plafond de décisions) : durée d'un tick **médiane 1,6 ms, p95 9,4 ms, p99 14 ms, max 16 ms** (décisions, déplacements et poses compris). Avec le budget par défaut (6 décisions, 8 ms) la durée d'un tick est bornée à ≈ 8 ms + une décision ; non mesurée avec le serveur réseau complet ni sur un PC modeste / un casque autonome comme serveur.
+- **Masquage par le décor** : approximation par sphères (documentée) ; non comparée à un vrai lancer de rayon.
+- **Agents et procédures partagées** : fonctionne (exécution partagée ouverte aux agents) mais couvert seulement par les tests d'exécution individuelle de bout en bout.
+- **Pas de persistance** des agents (décision n° 5 du § 9) ; pas d'édition d'agent dans l'administration au-delà de l'ajout / pause / retrait ; pas de rechargement à chaud du modèle.
+- **Pas de LLM, d'apprentissage, de FIPA-SL, de plateforme multi-agents externe** (hors périmètre).

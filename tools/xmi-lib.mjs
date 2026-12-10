@@ -13,7 +13,7 @@
 import { parseXml, textOf, XmlError, LIMITS as XML_LIMITS } from './xml-safe.mjs';
 import {
   validateDomain, FORMAT_DOMAIN, FORMAT_SCENE, VERSION, M_LIMITS, PROPERTY_TYPES, EVENT_KINDS, ACTION_KINDS, ACTOR_KINDS, ROLE,
-  PROPERTY_DISPLAYS, LEGACY_PATHS, checkValue,
+  PROPERTY_DISPLAYS, LEGACY_PATHS, checkValue, AGENT_MODES, AGENT_LOCOMOTIONS,
 } from '../public/js/metamodel.js';
 import { SHAPES, CATEGORIES } from '../public/js/shared.js';
 
@@ -45,7 +45,7 @@ const normKey = (s) => String(s).toLowerCase().replace(/[\s_\-]/g, '');
 export const TAGS = {
   entityclass: ['displayName', 'description', 'machine', 'selectable', 'blocksRay', 'hoverable', 'morph', 'representation', 'shape', 'scale', 'category', 'color', 'model', 'stereotypes'],
   roleclass: ['actorKind', 'description'],
-  agentclass: ['perceptionRadius', 'perceptionFov', 'behavior', 'languages', 'description'],
+  agentclass: ['perceptionRadius', 'perceptionFov', 'behavior', 'languages', 'description', 'mode', 'locomotion', 'speed'],
   xrproperty: ['label', 'unit', 'type', 'min', 'max', 'writableBy', 'observable', 'display', 'legacyPath', 'valueLabels'],
   topologicalproperty: ['axis'],
   composition: [], physicallylinked: [],
@@ -714,6 +714,13 @@ function convertInner(input, opts, report) {
     if (mid) ag.behavior = mid;
     const langs = splitList(tagOf(app, 'languages'));
     if (langs) ag.languages = langs.filter((l) => l === 'fipa-acl');
+    // phase 4 : description, mode d'activité, déplacement, vitesse (étiquettes facultatives ; une valeur invalide est signalée et ignorée)
+    const adesc = tagOf(app, 'description');
+    if (adesc) ag.description = String(adesc).slice(0, M_LIMITS.text).replace(/[\u0000-\u001f\u007f<>]/g, ' ');
+    const amode = tagOf(app, 'mode'), aloc = tagOf(app, 'locomotion'), aspeed = parseNum(tagOf(app, 'speed'));
+    if (amode !== undefined) { if (AGENT_MODES.includes(amode)) ag.mode = amode; else report.warn('agent-mode', `agent « ${id} » : mode « ${String(amode).slice(0, 20)} » inconnu (${AGENT_MODES.join(', ')}) : ignoré`, id, lineOf(c)); }
+    if (aloc !== undefined) { if (AGENT_LOCOMOTIONS.includes(aloc)) ag.locomotion = aloc; else report.warn('agent-locomotion', `agent « ${id} » : locomotion « ${String(aloc).slice(0, 20)} » inconnue (${AGENT_LOCOMOTIONS.join(', ')}) : ignorée`, id, lineOf(c)); }
+    if (aspeed !== undefined) { if (aspeed >= 0.2 && aspeed <= 6) ag.speed = aspeed; else report.warn('agent-speed', `agent « ${id} » : speed hors de [0,2 ; 6] : ignorée`, id, lineOf(c)); }
     for (const rule of kids(c, 'ownedRule')) { const t = exprText(bodyOf(rule)); if (t) ag.goals.push(t); else if (t === null) report.warn('goal', `agent « ${id} » : but trop long : ignoré`, id, lineOf(rule)); }
     ag.goals = ag.goals.slice(0, M_LIMITS.constraints);
     if (kids(c, 'ownedAttribute').length) report.ignore('Attribute', 'propriétés d’un agent : le schéma des agents n’en a pas (phase 4)', id, lineOf(c));
@@ -935,7 +942,7 @@ export function domainToXmi(domainInput) {
     if (a.extends) w(3, `<generalization xmi:type="uml:Generalization" xmi:id="gen_agent_${a.id}" general="c_${a.extends}"/>`);
     a.goals.forEach((g, i) => rule(3, `goal_${a.id}_${i}`, `but${i + 1}`, g));
     w(2, '</packagedElement>');
-    app('agentClass', 'Class', `agent_${a.id}`, { perceptionRadius: a.perception.radius, perceptionFov: a.perception.fov, behavior: a.behavior, languages: a.languages.join(',') });
+    app('agentClass', 'Class', `agent_${a.id}`, { perceptionRadius: a.perception.radius, perceptionFov: a.perception.fov, behavior: a.behavior, languages: a.languages.join(','), description: a.description, mode: a.mode, locomotion: a.locomotion, speed: a.speed });
   }
   // machines à états
   for (const m of d.machines) {

@@ -317,6 +317,27 @@ export class World {
     return user;
   }
 
+  /**
+   * Un AGENT (phase 4) entre dans le monde par la même table de joueurs que les humains : `user.actorKind = 'agent'`. Son identifiant est fixé par
+   * le moteur d'agents (stable, distinct de « u<n> » : les humains gardent leurs numéros) ; il n'a ni jeton ni droit d'éditeur.
+   * Le genre `agent` n'est attribué QUE par cette méthode : aucun message d'un client ne peut le produire.
+   */
+  addAgent(user) {
+    if (!user?.id || this.users.has(user.id)) return null;
+    user.actorKind = 'agent';
+    user.token = null;
+    user.color = this.allocColor(null);
+    user.hash = null;
+    user.hover = [];
+    this.users.set(user.id, user);
+    return user;
+  }
+
+  /** La position (x, z) est-elle dans la zone navigable ? (les humains sont bornés par leur client ; les agents, par le serveur) */
+  inZone(x, z) {
+    return Number.isFinite(x) && Number.isFinite(z) && Math.hypot(x, z) <= this.settings.floorRadius;
+  }
+
   removeUser(id) {
     const released = [];
     for (const o of this.objects.values()) {
@@ -327,7 +348,7 @@ export class World {
   }
 
   publicUser(u) {
-    return { id: u.id, name: u.name, color: u.color, device: u.device };
+    return { id: u.id, name: u.name, color: u.color, device: u.device, ...(u.actorKind === 'agent' ? { agent: true } : {}) };
   }
 
   /** ex. exercice 3 — change la couleur d'un joueur (liste blanche = palette ; unicité arbitrée par le serveur). */
@@ -375,7 +396,11 @@ export class World {
   }
 
   /** Rôles d'un joueur connecté, tels que le modèle les nomme (voir metamodel.js : rolesForSession). */
-  rolesOf(u) { return rolesForSession({ iface: 'player', editor: this.isEditor(u) }); }
+  rolesOf(u) {
+    const roles = rolesForSession({ iface: 'player', editor: this.isEditor(u) });
+    if (u?.actorKind === 'agent') for (const r of u.extraRoles ?? []) if (!roles.includes(r)) roles.push(r);   // rôle supplémentaire d'un agent (scène : agents[].role)
+    return roles;
+  }
 
   /* ------------------------------------------------- paramètres d'expérimentation */
   /**

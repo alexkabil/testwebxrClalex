@@ -44,3 +44,20 @@ registerAction('toggle', ({ self, args }) => {
   if (!prop || typeof self[prop] !== 'boolean') throw new Error(`toggle : « property » doit nommer une propriété booléenne de l’entité (reçu : ${JSON.stringify(args.property)})`);
   return [{ kind: 'setProperty', property: prop, value: !self[prop] }];
 });
+
+/* ------------------------------------------------- intentions d'un AGENT (phase 4) */
+// La machine à états d'un agent (`AgentClass.behavior`) lui demande d'agir par ces actions : elles RETOURNENT une demande « intent » que le
+// BehaviorEngine transmet au moteur d'agents (server/agents.js) quand le dispatch aboutit. L'agent l'exécute avec les mêmes droits et les mêmes
+// règles qu'un joueur (rien n'est écrit directement dans le monde). Hors de la machine d'un agent, le moteur refuse la demande.
+const idOf = (v) => (v && typeof v === 'object' && typeof v.id === 'string' ? v.id : typeof v === 'string' ? v : null);
+const intent = (name, args = {}) => [{ kind: 'intent', name, args }];
+/** `agentMode` : { mode: 'procedure' | 'goal' | 'wander' | 'idle' } — change l'activité de l'agent. */
+registerAction('agentMode', ({ args }) => intent('mode', { mode: String(args.mode ?? '') }));
+/** `agentGoto` : { entity } (un objet ou un acteur) ou { x, z } — marche (ou se téléporte) vers la cible. */
+registerAction('agentGoto', ({ args }) => intent('goto', { entity: idOf(args.entity), x: typeof args.x === 'number' ? args.x : null, z: typeof args.z === 'number' ? args.z : null }));
+/** `agentSelect` : { entity } — le sélectionne (comme un joueur : le serveur peut refuser). */
+registerAction('agentSelect', ({ args }) => intent('select', { entity: idOf(args.entity) }));
+/** `agentDeselect` : { entity? } — lâche l'objet (ou tout ce qu'il tient). */
+registerAction('agentDeselect', ({ args }) => intent('deselect', { entity: idOf(args.entity) }));
+/** `agentSay` : { to, text } — informe un participant (message `agent` de performative « inform »). */
+registerAction('agentSay', ({ args }) => intent('say', { to: idOf(args.to), text: String(args.text ?? '').slice(0, 80) }));

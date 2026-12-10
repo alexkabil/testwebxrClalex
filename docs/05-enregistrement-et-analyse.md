@@ -151,3 +151,9 @@ Les CSV commencent par un BOM UTF-8 (Excel lit correctement les accents) et sont
 Avec un domaine qui déclare des procédures, l'enregistrement contient en plus un en-tête `{"type":"procedures"}` et les événements `procedure.start` / `procedure.end` / `step.start` / `step.end` / `step.ready` / `step.attempt` / `step.detour` / `step.blocked`, et l'analyse
 gagne une section `procedures` (réussite, durée totale et par étape, ordre réel des étapes, détours, blocages, par procédure, par acteur et par genre humain / agent), les fichiers `procedures.csv` et `steps.csv`, et des colonnes `proc_*` à la fin de `joueurs.csv`.
 **Sans procédure, rien de cela n'apparaît.** Formats : [10 — activités et procédures](10-activites-et-procedures.md) § 5 et § 6.
+
+## Agents (phase 4)
+
+Avec des agents virtuels (scène qui en instancie, ou ajout par l'administration), tout événement dont `uid` est un agent porte `actorKind: "agent"` — **même format que pour un humain**, une clé en plus (`join`, `pose`, `select`, `param`, `teleport`…) —, et deux événements propres apparaissent : `agent.msg`
+(message request / inform) et `agent.state` (état de la machine d'un agent). L'analyse ajoute `users[i].kind: "agent"` et un bloc `agents` qui **compare humains et agents** (par genre ; par procédure : réussite, durée, détours, marche pendant l'exécution) ;
+`joueurs.csv` gagne `actor_kind` **à la fin** s'il y a des agents sans procédure. **Sans agent, rien de cela n'apparaît.** Voir [11 — agents](11-agents.md) § 11.

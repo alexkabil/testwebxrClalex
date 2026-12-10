@@ -32,7 +32,7 @@ export function readBody(req, limit) {
  * }} ctx
  */
 export function createAdmin(ctx) {
-  const { world, store, slog, send, toPlayers, toAdmins, onScene = () => {}, activity = null } = ctx;
+  const { world, store, slog, send, toPlayers, toAdmins, onScene = () => {}, activity = null, agents = null } = ctx;
 
   const err = (conn, msg) => { if (conn) send(conn, { t: 'admin:error', msg }); slog('warn', 'admin', msg); };
   const changed = () => store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
@@ -42,7 +42,7 @@ export function createAdmin(ctx) {
   /** Messages envoyés à un administrateur qui vient de se connecter. */
   function initMessages() {
     return [
-      { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved, settings: world.settings, domain: world.domain.describe() },
+      { t: 'admin:init', objects: world.publicObjects(), maxObjects: MAX_OBJECTS, savedAt: store.lastSaved, settings: world.settings, domain: world.domain.describe(), ...(agents ? { agents: agents.overview() } : {}) },
       modelsMsg(),
     ];
   }
@@ -138,6 +138,31 @@ export function createAdmin(ctx) {
           const n = activity.stop(id);
           slog('info', 'admin', `Procédure ${id ? `« ${id} »` : '(toutes)'} arrêtée (${n} exécution(s))`);
         } else return err(conn, 'a:procedure : op « start » ou « stop » attendu');
+        break;
+      }
+      case 'a:agent': {
+        // agents (phase 4) : { op: 'add', class, name?, seed?, role? } | { op: 'start' | 'remove' | 'pause' | 'resume', id } — chaque agent entre par la porte des joueurs
+        if (!agents) return err(conn, 'aucun agent dans le domaine chargé');
+        const text = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, n) : '');
+        const id = text(msg.id, 60);
+        let r;
+        if (msg.op === 'add') {
+          r = agents.spawn({ class: text(msg.class, 40), name: text(msg.name, 20) || undefined, seed: Number.isInteger(msg.seed) && msg.seed >= 0 && msg.seed < 2 ** 31 ? msg.seed : undefined, role: text(msg.role, 40) || undefined, source: 'admin' });
+          if (!r.ok) return err(conn, `ajout d’agent refusé (${r.reason}${r.detail ? ` : ${r.detail}` : ''})`);
+          slog('info', 'admin', `Agent « ${r.agent.name} » ajouté (classe ${r.agent.cls.id}, mode ${r.agent.mode}, graine ${r.agent.seed})`);
+        } else if (msg.op === 'start') {
+          r = agents.start(id);
+          if (!r.ok) return err(conn, `démarrage d’agent refusé (${r.reason}${r.detail ? ` : ${r.detail}` : ''})`);
+          slog('info', 'admin', `Agent « ${r.agent.name} » démarré`);
+        } else if (msg.op === 'remove') {
+          const name = agents.agents.get(id)?.name ?? id;
+          if (!agents.remove(id)) return err(conn, 'agent inconnu');
+          slog('info', 'admin', `Agent « ${name} » retiré`);
+        } else if (msg.op === 'pause' || msg.op === 'resume') {
+          if (!agents.pause(id, msg.op === 'pause')) return err(conn, 'agent inconnu');
+          slog('info', 'admin', `Agent « ${id} » ${msg.op === 'pause' ? 'mis en pause' : 'relancé'}`);
+        } else return err(conn, 'a:agent : op « add », « start », « remove », « pause » ou « resume » attendu');
+        toAdmins({ t: 'admin:agents', ...agents.overview() });
         break;
       }
       case 'a:reset': {

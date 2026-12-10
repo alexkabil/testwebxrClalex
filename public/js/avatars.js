@@ -1,7 +1,8 @@
 // Avatars distants : tête, mains/rayons (dans la couleur de l'utilisateur), étiquette de nom.
 import * as THREE from 'three';
 
-function labelSprite(name, color) {
+/** `agent` : un AGENT virtuel (phase 4) porte une pastille « AGENT » sur son étiquette (et un corps, voir Avatar). */
+function labelSprite(name, color, agent = false) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 128;
   const g = c.getContext('2d');
@@ -12,7 +13,15 @@ function labelSprite(name, color) {
   g.fillStyle = '#fff';
   g.font = '600 52px system-ui, sans-serif';
   g.textBaseline = 'middle';
-  g.fillText(name, 104, 66, 380);
+  g.fillText(name, 104, 66, agent ? 250 : 380);
+  if (agent) {
+    g.fillStyle = color;
+    g.beginPath(); g.roundRect(354, 34, 138, 60, 20); g.fill();
+    g.fillStyle = '#0b0d14';
+    g.font = '700 38px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('AGENT', 423, 66, 120);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
@@ -39,8 +48,21 @@ class Avatar {
     this.head.add(visor);
     this.group.add(this.head);
 
-    this.label = labelSprite(user.name, user.color);
+    this.label = labelSprite(user.name, user.color, !!user.agent);
     this.group.add(this.label);
+    // un agent n'a pas de manettes : un corps (capsule translucide du sol à la tête) et une antenne le distinguent d'un humain, même de loin
+    if (user.agent) {
+      const bodyMat = new THREE.MeshStandardMaterial({ color: this.color, roughness: 0.6, transparent: true, opacity: 0.38, emissive: this.color, emissiveIntensity: 0.15 });
+      this.body = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.95, 6, 14), bodyMat);
+      this.group.add(this.body);
+      this.antenna = new THREE.Group();
+      this.antenna.add(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.16, 6), mat));
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 8), mat);
+      tip.position.y = 0.09;
+      this.antenna.add(tip);
+      this.group.add(this.antenna);
+      this.bodyMat = bodyMat;
+    }
 
     // Volume invisible donné au lancer de rayon des AUTRES joueurs : on peut pointer un joueur, et il arrête le rayon (on ne vise pas à
     // travers lui). Cylindre du sol à la tête, mis à jour dans update(). Marqué `userData.uid`.
@@ -61,6 +83,7 @@ class Avatar {
     this.color.set(hex);
     this.handMat.color.set(hex);
     this.handMat.emissive.set(hex);
+    this.bodyMat?.color.set(hex); this.bodyMat?.emissive.set(hex);
     this.rayMat.color.set(hex);
     for (const m of this.tipMats) m.color.set(hex);
   }
@@ -111,7 +134,11 @@ class Avatar {
     if (!this.hasPose) return;
     this.head.position.lerp(this.headTarget.p, k);
     this.head.quaternion.slerp(this.headTarget.q, k);
-    this.label.position.set(this.head.position.x, this.head.position.y + 0.3, this.head.position.z);
+    this.label.position.set(this.head.position.x, this.head.position.y + (this.antenna ? 0.45 : 0.3), this.head.position.z);
+    if (this.body) {
+      this.body.position.set(this.head.position.x, Math.max(0.5, this.head.position.y - 0.62), this.head.position.z);
+      this.antenna.position.set(this.head.position.x, this.head.position.y + 0.2, this.head.position.z);
+    }
     const top = this.head.position.y + 0.15;
     this.pick.position.set(this.head.position.x, top / 2, this.head.position.z);
     this.pick.scale.y = Math.max(0.3, top);
@@ -163,7 +190,7 @@ export class RemoteUsers {
     if (prev.name !== user.name || colorChanged) {   // l'étiquette contient le nom ET la pastille de couleur
       a.group.remove(a.label);
       a.label.material.map.dispose(); a.label.material.dispose();
-      a.label = labelSprite(user.name, user.color);
+      a.label = labelSprite(user.name, user.color, !!user.agent);
       a.group.add(a.label);
     }
   }

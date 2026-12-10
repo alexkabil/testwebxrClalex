@@ -62,8 +62,8 @@ function renderState() {
     s.users.map((u) => {
       const rttCls = u.rtt == null ? '' : u.rtt > 120 ? 'err' : u.rtt > 50 ? 'warn' : 'ok';
       const fpsCls = u.fps == null ? '' : u.fps < 30 ? 'err' : u.fps < 55 ? 'warn' : 'ok';
-      return `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b><br><small style="color:var(--dim)">${esc(u.id)} · ${dur(s.ts - u.connectedAt)}</small></td>
-        <td>${esc(u.mode.toUpperCase())}</td><td title="${esc(u.ua)}">${esc(u.ip)}</td>
+      return `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b>${u.agent ? ' <span class="kind agent">agent</span>' : ''}<br><small style="color:var(--dim)">${esc(u.id)} · ${dur(s.ts - u.connectedAt)}</small></td>
+        <td>${u.agent ? 'AGENT' : esc(u.mode.toUpperCase())}</td><td title="${esc(u.ua)}">${esc(u.ip)}</td>
         <td class="${rttCls}">${u.rtt ?? '–'} ms</td><td class="${fpsCls}">${u.fps ?? '–'}</td>
         <td>${u.msgIn}↓ ${u.msgOut}↑</td><td class="${u.errors ? 'err' : ''}">${u.errors}</td>
         <td>${u.sel.map((id) => esc(s.objects.find((o) => o.id === id)?.label ?? id)).join(', ') || '–'}</td></tr>`;
@@ -72,7 +72,26 @@ function renderState() {
   renderObjectChips();
   renderRec(s.recording);
   renderActivity(s.activity);
+  renderAgents(s.agents);
   drawMap();
+}
+
+/* ----------------------------------------------------------------- agents (phase 4) */
+let agentsHtml = '';
+const ASTATE = { idle: 'au repos', moving: 'se déplace', working: 'agit', blocked: 'bloqué', paused: 'en pause' };
+/** Les agents vivants : `agents` est absent de l'état tant qu'il n'y en a pas (la section reste cachée, comme avant). */
+function renderAgents(a) {
+  const box = $('agents');
+  if (!a) { box.hidden = true; return; }
+  box.hidden = false;
+  $('agents-badge').textContent = a.agents.length;
+  const html = `<table><thead><tr><th>Agent</th><th>Classe · mode</th><th>État</th><th>Étape</th><th>Machine</th><th class="num">Position</th><th class="num">Perçus</th><th class="num">Décisions · actions · refus</th><th class="num">Graine</th></tr></thead><tbody>${
+    a.agents.map((g) => `<tr><td><b>${esc(g.name)}</b> <span class="kind agent">agent</span><br><small style="color:var(--dim)">${esc(g.id)}${g.role ? ` · rôle ${esc(g.role)}` : ''}</small></td>
+      <td>${esc(g.class)}<br><small style="color:var(--dim)">${esc(g.mode)}</small></td><td class="${g.state === 'blocked' ? 'st-bad' : g.state === 'paused' ? 'st-wait' : ''}">${ASTATE[g.state] ?? esc(g.state)}</td>
+      <td>${g.step ? esc(g.step) : '–'}</td><td>${g.machine ? esc(g.machine) : '–'}</td><td class="num">${g.pos[0]} ; ${g.pos[1]}</td><td class="num">${g.perceived}</td>
+      <td class="num">${g.stats.decisions} · ${g.stats.acts} · ${g.stats.denied}</td><td class="num">${g.seed}</td></tr>`).join('')}</tbody></table>
+    <div class="recinfo">Ticks : ${a.stats.ticks} · décisions : ${a.stats.decisions} (reportées par le budget : ${a.stats.skipped}) · durée max d’un tick : ${a.stats.maxTickMs} ms · messages reçus : ${a.stats.messages}</div>`;
+  if (html !== agentsHtml) { agentsHtml = html; $('agents-list').innerHTML = html; }
 }
 
 /* ------------------------------------------------------------- procédures (phase 3) */
@@ -189,7 +208,8 @@ function drawMap() {
     g.fillStyle = u.color; g.shadowColor = u.color; g.shadowBlur = 14;
     g.beginPath(); g.moveTo(15, 0); g.lineTo(-10, 10); g.lineTo(-6, 0); g.lineTo(-10, -10); g.closePath(); g.fill();
     g.restore();
-    g.shadowBlur = 0; g.fillStyle = '#e8ecf6'; g.font = '600 17px system-ui'; g.fillText(u.name, x + 14, z - 12);
+    if (u.agent) { g.shadowBlur = 0; g.strokeStyle = u.color; g.lineWidth = 2; g.setLineDash([5, 4]); g.beginPath(); g.arc(x, z, 17, 0, 7); g.stroke(); g.setLineDash([]); }   // un agent : cercle en pointillés
+    g.shadowBlur = 0; g.fillStyle = '#e8ecf6'; g.font = '600 17px system-ui'; g.fillText(u.agent ? `${u.name} (agent)` : u.name, x + 14, z - 12);
   }
 }
 
@@ -298,7 +318,7 @@ async function showAnalysis(id) {
     <b>${esc(a.meta.name)}</b> — ${fmtDate(a.meta.startedAt)} · durée ${mmss(a.meta.durationSec)} · ${a.meta.events} événements · ${a.meta.users} joueur(s)${a.meta.endReason === 'interrupted' ? ' · <span style="color:var(--warn)">session interrompue</span>' : ''}
     <h3>Par joueur</h3>
     <table><thead><tr><th>Joueur</th><th class="num">Présence</th><th class="num">Marche (m)</th><th class="num">Téléport. (m · nb)</th><th class="num">Immobile</th><th class="num">Sélections (objets)</th><th class="num">Tenue : total · moy · max (s)</th><th class="num">Refus</th></tr></thead><tbody>${
-      a.users.map((u) => `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b> <small style="color:var(--dim)">${esc(u.id)}</small></td><td class="num">${mmss(u.connectedSec)}</td>
+      a.users.map((u) => `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b>${u.kind === 'agent' ? ' <span class="kind agent">agent</span>' : ''} <small style="color:var(--dim)">${esc(u.id)}</small></td><td class="num">${mmss(u.connectedSec)}</td>
         <td class="num">${f1(u.distance.walkedM)}</td><td class="num">${f1(u.distance.teleportM)} · ${u.distance.teleports}</td>
         <td class="num">${f1(u.idle.idleSec)} s (${pct(u.idle.idleRatio)})<br><small style="color:var(--dim)">${u.idle.periods} période(s), max ${f1(u.idle.longestSec)} s</small></td>
         <td class="num">${u.selection.count} (${u.selection.distinctObjects})</td>
@@ -311,8 +331,23 @@ async function showAnalysis(id) {
       a.users.flatMap((u) => u.selection.sessions.map((s) => ({ u, s }))).sort((x, y) => x.s.startTs - y.s.startTs).map(({ u, s }) =>
         `<tr><td>${esc(u.name)}</td><td>${esc(s.label)}</td><td>${hhmmss(s.startTs)}</td><td class="num">${f1(s.sec)}</td><td>${{ deselect: 'désélection', leave: 'départ du joueur', end: 'fin de l’enregistrement' }[s.closedBy] ?? s.closedBy}</td></tr>`).join('')}</tbody></table>` : '<div class="hint">Aucune sélection.</div>'}
     ${procAnalysisHtml(a, f1, pct)}
+    ${agentAnalysisHtml(a, f1)}
     <div class="hint">La marche est mesurée par pas d’une seconde (précision ≈ ±1 m sur une session courte) ; les téléportations sont comptées à part. « Immobile » : moins de 15 cm par seconde pendant au moins 2 s ; tourner la tête ne compte pas comme un mouvement.</div>
   </div>`;
+}
+
+/** Humains et agents comparés (phase 4) : vide sans agent. */
+function agentAnalysisHtml(a, f1) {
+  const A = a.agents;
+  if (!A) return '';
+  const D = (s) => (s?.n ? `${f1(s.mean)} (${f1(s.min)}–${f1(s.max)})` : '–');
+  const kinds = Object.entries(A.byKind);
+  return `<h3>Humains et agents</h3>
+    <table><thead><tr><th>Genre</th><th class="num">Participants</th><th class="num">Marche (m)</th><th class="num">Téléportations</th><th class="num">Sélections</th><th class="num">Refus</th><th class="num">Immobile (s)</th></tr></thead><tbody>${
+      kinds.map(([k, v]) => `<tr><td>${k === 'agent' ? 'agents' : 'humains'}</td><td class="num">${v.users}</td><td class="num">${f1(v.walkedM)}</td><td class="num">${v.teleports}</td><td class="num">${v.selections}</td><td class="num">${v.denied}</td><td class="num">${f1(v.idleSec)}</td></tr>`).join('')}</tbody></table>
+    ${A.comparison.length ? `<table><thead><tr><th>Procédure</th><th>Genre</th><th class="num">Exécutions</th><th class="num">Réussites</th><th class="num">Durée d’une réussite (moy. min–max, s)</th><th class="num">Détours</th><th class="num">Marche pendant l’exécution (m)</th></tr></thead><tbody>${
+      A.comparison.flatMap((r) => ['human', 'agent'].filter((k) => r[k]).map((k) => `<tr><td><b>${esc(r.procedure)}</b></td><td>${k === 'agent' ? 'agents' : 'humains'}</td><td class="num">${r[k].runs}</td><td class="num">${r[k].success}</td><td class="num">${D(r[k].durationSec)}</td><td class="num">${r[k].detours}</td><td class="num">${D(r[k].walkedM)}</td></tr>`)).join('')}</tbody></table>
+    <div class="hint">Même procédure, mêmes règles : un agent est un joueur virtuel. L’écart de durée moyenne (agents − humains) : ${A.comparison.map((r) => `${esc(r.procedure)} ${r.deltaMeanSec == null ? '–' : `${r.deltaMeanSec > 0 ? '+' : ''}${f1(r.deltaMeanSec)} s`}`).join(' · ')}.</div>` : ''}`;
 }
 
 /** Tableaux d'analyse des procédures (vide sans procédure : l'affichage d'avant ne change pas). */

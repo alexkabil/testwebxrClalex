@@ -19,6 +19,7 @@ const state = {
   decor: (() => { try { return localStorage.getItem('xr-admin-decor') || 'outline'; } catch { return 'outline'; } })(),   // objets non sélectionnables sur le plan : contour / masqué
   alias: new Map(), expectAdd: 0, aliasNext: null,
   objects: new Map(), models: [], players: [], selId: null, maxObjects: 200,
+  agents: null,                                                          // agents (phase 4) : { classes, declared, agents, stats } — absent si le domaine n'en déclare pas
   domain: { id: null, active: false, classes: {}, instantiable: [] },   // le modèle de domaine (classes, propriétés) : reçu dans « admin:init »
   filter: 'all', search: '', tab: 'object', snap: true, selectNext: false, connected: false,
 };
@@ -106,6 +107,7 @@ function onMessage(m) {
     case 'admin:init':
       state.settings = m.settings ?? state.settings; syncSettings();
       state.domain = m.domain ?? state.domain; fillClassSelect();
+      state.agents = m.agents ?? null; renderAgents();
       state.objects = new Map(m.objects.map((o) => [o.id, o]));
       state.maxObjects = m.maxObjects;
       if (m.savedAt) setSaved(`✓ Sauvegardé ${hms(m.savedAt)}`, 'ok'); else setSaved('scène d’origine (pas encore sauvegardée)');
@@ -135,10 +137,12 @@ function onMessage(m) {
       state.settings = m.settings; if (mine) state.settings.panel = mine;
       syncSettings(); requestRender(); break;
     }
+    case 'admin:agents': state.agents = m; renderAgents(); break;
     case 'admin:saved': setSaved(`✓ Sauvegardé ${hms(m.at)}`, 'ok'); break;
     case 'admin:error': toast(m.msg, 'err', 7000); break;
     case 'state':
       state.players = m.users; renderPlayers();
+      if (state.agents) { state.agents = { ...state.agents, agents: m.agents?.agents ?? [], stats: m.agents?.stats ?? state.agents.stats }; renderAgents(); }
       for (const lite of m.objects) { const o = state.objects.get(lite.id); if (o) o.sel = lite.sel; }
       requestRender();
       break;
@@ -555,10 +559,32 @@ function renderPlayers() {
   if (!el) return;
   const html = state.players.map((u) => `<div class="m"><span class="dot" style="background:${esc(u.color)}"></span>
       <span class="n" title="${esc(u.id)} — double-clic : centrer le plan" data-center="${esc(u.id)}">${esc(u.name)}</span><span class="badge">${esc(u.mode)}</span>
-      <button data-grant="${esc(u.id)}" data-on="${u.canEdit ? 1 : 0}" class="${u.canEdit ? 'primary' : ''}" title="Droit d’utiliser le pupitre 3D (ajout / retrait d’objets) dans la scène">Éditeur${u.canEdit ? ' ✓' : ''}</button></div>`).join('')
+      ${u.agent ? '<span class="badge" style="color:#c9a8ff;border-color:#4b3a78">agent</span>' : `<button data-grant="${esc(u.id)}" data-on="${u.canEdit ? 1 : 0}" class="${u.canEdit ? 'primary' : ''}" title="Droit d’utiliser le pupitre 3D (ajout / retrait d’objets) dans la scène">Éditeur${u.canEdit ? ' ✓' : ''}</button>`}</div>`).join('')
     || '<div class="empty" style="padding:12px">Aucun joueur connecté</div>';
   if (html !== lastPlayersHtml) { lastPlayersHtml = html; el.innerHTML = html; }
   $('#pcount').textContent = state.players.length;
+}
+
+/* ------------------------------------------------------------------------ agents (phase 4) */
+let lastAgentsHtml = '';
+const AGENT_STATE = { idle: 'au repos', moving: 'se déplace', working: 'agit', blocked: 'bloqué', paused: 'en pause' };
+/** Panneau « Agents » : classes d'agent du modèle, agents de la scène à démarrer, agents vivants (pause, retrait). Caché si le domaine n'en déclare pas. */
+function renderAgents() {
+  const box = $('#agents-box');
+  if (!box) return;
+  const A = state.agents;
+  box.hidden = !A || !A.classes?.length;
+  if (box.hidden) return;
+  const sel = $('#agent-class');
+  const want = A.classes.map((c) => c.id).join();
+  if (sel.dataset.have !== want) { sel.dataset.have = want; sel.innerHTML = A.classes.map((c) => `<option value="${esc(c.id)}" title="${esc(c.description)}">${esc(c.id)}</option>`).join(''); }
+  const waiting = (A.declared ?? []).filter((d) => !d.running);
+  const html = `${A.agents.map((g) => `<div class="m"><span class="n" title="${esc(g.id)} · classe ${esc(g.class)} · mode ${esc(g.mode)} · graine ${g.seed}">${esc(g.name)}</span><span class="badge">${esc(AGENT_STATE[g.state] ?? g.state)}</span>
+      <button data-apause="${esc(g.id)}" data-on="${g.paused ? 1 : 0}" title="${g.paused ? 'Relancer' : 'Mettre en pause'}">${g.paused ? '▶' : '⏸'}</button><button data-aremove="${esc(g.id)}" class="danger" title="Retirer l’agent du monde">✕</button></div>`).join('')}${
+    waiting.map((d) => `<div class="m"><span class="n" title="Agent déclaré par la scène (autoStart: false)">${esc(d.id)} <small style="color:var(--dim)">${esc(d.class)}</small></span><button data-astart="${esc(d.id)}" class="primary">Démarrer</button></div>`).join('')}`
+    || '<div class="empty" style="padding:12px">Aucun agent</div>';
+  if (html !== lastAgentsHtml) { lastAgentsHtml = html; $('#agents').innerHTML = html; }
+  $('#acount').textContent = A.agents.length;
 }
 
 /** Centre le plan sur un objet (double-clic dans la liste) en réduisant le zoom si l'objet est très grand. */
@@ -1219,6 +1245,13 @@ bindUi();
   $('#players').onclick = (e) => {
     const g = e.target.closest('[data-grant]');
     if (g) send({ t: 'a:grant', uid: g.dataset.grant, canEdit: g.dataset.on !== '1' });
+  };
+  $('#btn-agent').onclick = () => send({ t: 'a:agent', op: 'add', class: $('#agent-class').value, name: $('#agent-name').value.trim() || undefined });
+  $('#agents').onclick = (e) => {
+    const p = e.target.closest('[data-apause]'), r = e.target.closest('[data-aremove]'), s = e.target.closest('[data-astart]');
+    if (p) send({ t: 'a:agent', op: p.dataset.on === '1' ? 'resume' : 'pause', id: p.dataset.apause });
+    else if (r) send({ t: 'a:agent', op: 'remove', id: r.dataset.aremove });
+    else if (s) send({ t: 'a:agent', op: 'start', id: s.dataset.astart });
   };
   $('#players').ondblclick = (e) => {
     const c = e.target.closest('[data-center]'); const u = c && state.players.find((x) => x.id === c.dataset.center);

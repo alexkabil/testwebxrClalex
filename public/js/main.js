@@ -343,6 +343,15 @@ net
   })
   // phase 2 (facultatif) : messages INFORMATIFS du moteur de comportements. Le client fonctionne sans eux (rien n'en dépend) : « sel » et « deny » restent la référence.
   .on('estate', (m) => { entityStates.set(m.id, m); })
+  // message d'un AGENT (≈ FIPA-ACL, phase 4) : journal à l'écran, bulle en VR. Aucun client n'a besoin de ce message pour jouer.
+  .on('agent', (m) => {
+    const c = m.content ?? {};
+    const text = c.state === 'say' ? c.reason : [c.state, c.entity, c.reason, c.x !== undefined ? `(${c.x} ; ${c.z})` : ''].filter((x) => x !== undefined && x !== '').join(' ');
+    const who = m.from?.name ?? m.from?.id ?? 'agent';
+    log('info', 'agent', `${who} : ${text}`, { send: false });
+    if (renderer.xr.isPresenting) hud.toast('info', `${who} : ${text}`);
+  })
+  .on('agentError', (m) => { log('warn', 'agent', `message à un agent refusé : ${m.reason}${m.detail ? ` (${m.detail})` : ''}`, { send: false }); })
   .on('notify', (m) => { if (m.text) log(m.level === 'warn' ? 'warn' : m.level === 'debug' ? 'debug' : 'info', 'interaction', m.text, { send: false }); })
   // phase 3 (facultatif) : « Tâche en cours ». Le client fonctionne sans ces messages (rien n'en dépend) ; ils n'arrivent que si le domaine déclare des procédures.
   .on('step', (m) => onStep(m))

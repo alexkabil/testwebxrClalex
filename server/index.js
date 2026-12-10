@@ -8,7 +8,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { ensureCert, lanAddresses } from './cert.js';
 import { World, PALETTE, SHAPES, ADMIN_ACTOR } from './world.js';
-import { rolesForSession } from '../public/js/metamodel.js';
+import { rolesForSession, validateAclMessage } from '../public/js/metamodel.js';
 import { Store } from './store.js';
 import { createAdmin } from './admin.js';
 import { Recorder, createRecApi } from './recorder.js';
@@ -16,6 +16,7 @@ import { readBody } from './admin.js';
 import { Domain, DomainError, loadDomainFiles, sceneFileFor, resolveDomainPath } from './domain.js';
 import { BehaviorEngine } from './behavior.js';
 import { ActivityEngine } from './activity.js';
+import { AgentRuntime } from './agents.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -112,6 +113,12 @@ function onBehaviorChanges(changes) {
   const estates = new Map();
   let dirty = false;
   for (const c of changes) {
+    if (c.type === 'intent') continue;   // demande d'une machine d'agent à son agent : lue par le moteur d'agents
+    if ((c.type === 'state' || c.type === 'presentation' || c.type === 'property') && behavior.hosts(c.entity)) {
+      // la machine d'un agent n'est pas une entité de la scène : rien n'est diffusé aux clients, on journalise seulement le changement d'état
+      if (c.type === 'state') rec.record({ e: 'agent.state', uid: c.entity, machine: c.machine, from: c.from, to: c.to });
+      continue;
+    }
     if (c.type === 'state') {
       const st = behavior.stateOf(c.entity);
       estates.set(c.entity, { t: 'estate', id: c.entity, machine: c.machine, state: c.to, ...(st?.presentation && Object.keys(st.presentation).length ? { presentation: st.presentation } : {}) });
@@ -180,7 +187,36 @@ if (activity) {
   });
 }
 
+/* ------------------------------------------------------------ agents (phase 4) */
+/**
+ * Un agent est un JOUEUR VIRTUEL : il entre par la même table de joueurs, agit par les MÊMES messages que les clients (`act` = handleClientMessage :
+ * mêmes droits, mêmes limites, mêmes moteurs, mêmes enregistrements) et ne dispose d'aucun chemin privilégié. Voir server/agents.js et docs/11-agents.md.
+ */
+const agentHost = {
+  join(user) {
+    const u = world.addAgent(user);
+    if (!u) return null;
+    rec.agentUids.add(u.id);                          // l'enregistrement marque tout événement de cet identifiant (actorKind: 'agent')
+    broadcast({ t: 'join', user: world.publicUser(u) }, u.id);
+    rec.record({ e: 'join', uid: u.id, name: u.name, color: u.color, device: u.device });
+    slog('info', 'net', `${u.name} (agent) entre dans le monde — couleur ${u.color}`, u, { pub: true });
+    if (activity) track(() => activity.actorJoined(world.actorOf(u.id)));   // procédures à démarrage automatique
+    return u;
+  },
+  act(agent, msg) { handleClientMessage(agent.conn, msg); },
+  leave(agent) { handleClose(agent.conn); rec.agentUids.delete(agent.id); },
+  send(userId, msg) { const u = world.users.get(userId); if (u) send(u.conn, msg); },
+  record(ev) { rec.record(ev); },
+  log(level, msg, user) { slog(level, 'agent', msg, user); },
+};
 const COLORS = { debug: '\x1b[90m', info: '\x1b[36m', warn: '\x1b[33m', error: '\x1b[31m' };
+let agents = null;
+if (domain.active && views && domain.model.agents.length) {
+  const rt = new AgentRuntime({ world, domain, views, behavior, activity, host: agentHost });
+  if (rt.active) agents = rt;
+}
+/** Un incident du moteur d'agents ne doit JAMAIS gêner le jeu. */
+function trackAgents(fn) { try { return fn(); } catch (err) { slog('error', 'agent', `${err.stack || err}`); return undefined; } }
 
 /**
  * @param {'debug'|'info'|'warn'|'error'} level
@@ -215,7 +251,10 @@ function slog(level, cat, msg, user, opts = {}) {
 
 /* ---------------------------------------------------------------- réseau */
 function send(conn, obj) {
-  if (!conn || conn.ws.readyState !== 1) return;
+  if (!conn) return;
+  // un agent n'a pas de socket : les messages DIRECTS (objets : deny, step, notify…) lui sont remis, les diffusions (déjà sérialisées) ne l'intéressent pas
+  if (conn.virtual) { if (typeof obj !== 'string') conn.onMessage?.(obj); return; }
+  if (conn.ws.readyState !== 1) return;
   const s = typeof obj === 'string' ? obj : JSON.stringify(obj);
   conn.ws.send(s);
   stats.out++; stats.totalOut++;
@@ -261,6 +300,7 @@ function snapshot() {
     sel: [...world.objects.values()].filter((o) => o.sel === u.id).map((o) => o.id),
     connectedAt: u.connectedAt, msgIn: u.conn.msgIn, msgOut: u.conn.msgOut, errors: u.errors,
     canEdit: world.isEditor(u), hover: u.hover,
+    ...(u.actorKind === 'agent' ? { agent: true, agentId: u.agentId } : {}),
   }));
   return {
     t: 'state', ts: Date.now(), uptime: Date.now() - startedAt,
@@ -273,6 +313,7 @@ function snapshot() {
     settings: world.settings,
     recording: rec.status(),
     ...(activity ? { activity: activity.overview() } : {}),   // procédures en cours (phase 3) : seulement si le domaine en déclare
+    ...(agents?.count ? { agents: agents.overview({ light: true }) } : {}),   // agents vivants (phase 4) : seulement s'il y en a
   };
 }
 
@@ -320,6 +361,12 @@ function handleClientMessage(conn, msg) {
     case 'pose': {
       const c = Array.isArray(msg.c) ? msg.c.slice(0, 2) : [];
       if (!finiteArr(msg.h, 7) || !c.every((x) => finiteArr(x, 8))) return;
+      // un humain est borné par son client (téléportation) ; un AGENT l'est par le serveur : jamais hors de la zone navigable
+      if (user.actorKind === 'agent' && !world.inZone(msg.h[0], msg.h[2])) {
+        send(conn, { t: 'deny', id: null, reason: 'out-of-zone', owner: null });
+        rec.record({ e: 'deny', uid: user.id, obj: null, reason: 'out-of-zone', action: 'pose' });
+        return;
+      }
       user.pose = { h: msg.h, c };
       user.poseDirty = true;
       if (rec.active) rec.record({ e: 'pose', uid: user.id, ...headInfo(msg.h) });   // échantillonné à 5 Hz par l'enregistreur
@@ -466,6 +513,19 @@ function handleClientMessage(conn, msg) {
       }
       break;
     }
+    case 'agent': {
+      // message ≈ FIPA-ACL à un agent : request / inform, contenu JSON borné d'un vocabulaire blanc ; l'expéditeur est CELUI DE LA CONNEXION
+      if (!takeToken(user, 'agentBucket', 6, 1)) return send(conn, { t: 'agentError', reason: 'rate-limit', to: null });
+      const v = validateAclMessage(msg);
+      if (!v.ok) {
+        send(conn, { t: 'agentError', reason: v.reason, ...(v.detail ? { detail: v.detail } : {}), to: typeof msg.to === 'string' ? msg.to.slice(0, 40) : null });
+        slog('warn', 'agent', `Message d'agent refusé (${v.reason}${v.detail ? ` : ${v.detail}` : ''})`, user, { to: user });
+        break;
+      }
+      const r = agents ? agents.deliver(user, v.msg) : { ok: false, reason: 'no-agents' };
+      if (!r.ok) send(conn, { t: 'agentError', reason: r.reason, to: v.msg.to });
+      break;
+    }
     case 'ping':
       send(conn, { t: 'pong', ts: msg.ts, st: Date.now() });
       break;
@@ -550,7 +610,7 @@ function originOk(req) {
 }
 
 const admin = createAdmin({
-  world, store, slog, send, activity,
+  world, store, slog, send, activity, agents,
   onScene: (ev) => rec.record({ e: 'scene', ...ev }),
   toPlayers: (m) => toPlayers(m),
   toAdmins: (m) => toAdmins(m),
@@ -712,6 +772,7 @@ setInterval(() => {
   const dirty = [...world.users.values()].filter((u) => u.poseDirty);
   if (!dirty.length) return;
   for (const target of world.users.values()) {
+    if (target.actorKind === 'agent') continue;   // un agent n'a pas de client : il lit le monde directement
     const u = {};
     let any = false;
     for (const d of dirty) if (d.id !== target.id) { u[d.id] = d.pose; any = true; }
@@ -721,6 +782,8 @@ setInterval(() => {
 }, 1000 / POSE_HZ);
 
 if (activity) setInterval(() => track(() => activity.tick()), 1000);   // délais limites, étapes bloquées, faisabilité
+
+if (agents) setInterval(() => trackAgents(() => agents.tick()), 100);   // agents : marche, poses, décisions (budget par tick)
 
 if (behavior?.usesTime) setInterval(() => behavior.tick(), 250);   // événement « time » : seulement si une machine active en a besoin
 
@@ -744,6 +807,7 @@ setInterval(() => {
 }, 15000);
 
 /* ------------------------------------------------------------------ start */
+if (agents) trackAgents(() => agents.startScene());   // les agents de la scène (autoStart) entrent AVANT toute connexion : tout ce dont handleClientMessage a besoin est défini plus haut
 const lan = lanAddresses();
 const { key, cert, reused } = await ensureCert(path.join(ROOT, 'certs'), lan.map((l) => l.address));
 const httpsServer = https.createServer({ key, cert }, requestHandler);
@@ -769,6 +833,10 @@ httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
   if (activity) {
     slog('info', 'server', `Procédures : ${[...activity.procs.values()].map((x) => `${x.id} (${x.mode}${x.autoStart ? ', démarrage automatique' : ''})`).join(', ')}`);
     for (const w of activity.warnings) slog('warn', 'server', `Procédures : ${w}`);
+  }
+  if (agents && (agents.count || agents.declared.length)) {   // rien dans le journal tant qu'aucun agent n'est déclaré par la scène (comportement d'avant)
+    slog('info', 'server', `Agents : classe(s) ${[...agents.classes.keys()].join(', ')} ; ${agents.count} agent(s) démarré(s) ${[...agents.agents.values()].map((a) => `${a.name} [${a.cls.id}, mode ${a.mode}, graine ${a.seed}]`).join(', ')}`);
+    for (const w of agents.warnings) slog('warn', 'server', `Agents : ${w}`);
   }
   for (const note of world.notes.slice(0, 10)) slog('warn', 'server', note);
   if (domain.active) for (const o of world.objects.values()) if (o.model && !store.models.has(o.model)) slog('warn', 'server', `${o.id} (${o.label}) : le modèle ${o.model} est absent de la bibliothèque`);

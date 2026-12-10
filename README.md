@@ -127,7 +127,7 @@ Le serveur n'accepte que du **glTF binaire (.glb)**, format autonome et vérifia
 - Autres formats (.obj, .gltf, .dae, .blend…) : les exporter en .glb depuis le logiciel d'origine. L'export/import **JSON de scène** (objets + modèles + tous leurs paramètres) reste le moyen de sauvegarder / transférer une scène complète.
 - Exemple de fichier : `test/fixtures/scene-exemple.fbx` (trois cubes avec paramètres dans leurs noms).
 
-## Modèle de domaine (MASCARET) — phases 0, 1, 1b, 2 et 3
+## Modèle de domaine (MASCARET) — phases 0, 1, 1b, 2, 3 et 4
 
 Le monde est décrit par un **modèle de domaine** (M1, `.xrm.json` : classes, propriétés typées, rôles) et une **scène** (M0, `.xrs.json` : les instances). Un outil
 (`npm run derive`) en déduit un du monde actuel et prouve qu'ils le reconstruisent **exactement**. Depuis la phase 1, le **serveur peut le charger** :
@@ -189,6 +189,24 @@ pointage ni la téléportation. L'**enregistrement** reçoit `procedure.start` /
 durée totale et par étape, **ordre réel** des étapes, **détours**, **blocages** ; nouveaux fichiers `procedures.csv` et `steps.csv`, colonnes `proc_*` ajoutées à la fin de `joueurs.csv`. **Sans `DOMAIN` (ou sans procédure) :
 rien de tout cela n'existe — enregistrements, analyse et CSV sont ceux d'avant** (`test/activity-e2e.test.mjs`). Détails : [docs/10](docs/10-activites-et-procedures.md).
 
+### Agents virtuels — phase 4
+
+Le domaine peut déclarer des **classes d'agent** (`agents[]` : perception, mode, machine à états, buts, langages) et la scène (`agents[]`, `seed`) en **instancier**. Un agent est un **joueur virtuel côté serveur** (`server/agents.js`) :
+il entre par la même table de joueurs que les humains, a un nom, une couleur, un avatar (pastille « AGENT », corps, antenne) et agit par **les mêmes messages** (`pose`, `hover`, `select`, `setParam`…) traités par **la même fonction du serveur** —
+mêmes droits (`writableBy`), mêmes limites de débit, même zone navigable, mêmes moteurs, mêmes enregistrements : **aucun chemin privilégié**. Il **perçoit** le monde dans un rayon et un champ de vue (pas tout le monde), **suit une procédure**
+(il choisit une étape *faisable* et la réalise comme un joueur), peut **poursuivre un but** simple, **réagit** par une machine à états, et **dialogue** par des messages `request` / `inform` (≈ FIPA-ACL, vocabulaire blanc, contenus bornés).
+Ses décisions sont **reproductibles** (graine de la scène / de l'agent) et **bornées** (budget par tick). Objectif : **comparer humains et agents** sur la même procédure.
+
+```powershell
+$env:DOMAIN = "domains/monde-agents.xrm.json"; npm start     # la scène instancie « Robbie » (suit TrouverLesCibles) ; « Verif » et « Veilleur » attendent
+# administration (http://localhost:8080/admin) : panneau « Agents » → + Agent, Démarrer, ⏸ / ▶, ✕ ; monitoring : section « Agents » ; ▶ Démarrer la procédure dans « Procédures »
+```
+
+Un client peut parler à un agent : `{ "t": "agent", "performative": "request", "to": "chercheur1", "content": { "action": "tell", "what": "position" } }` → réponse `{ t: "agent", performative: "inform", from: { kind: "agent", … }, content: { state: "at", x, z } }`.
+Actions demandables : `moveTo`, `select`, `deselect`, `tell`. Tout autre message (autre performative, contenu trop gros ou trop profond, clé ou action inconnue) est **refusé** (`agentError`) ; l'expéditeur est toujours celui de la connexion : **un client ne peut pas se faire passer pour un agent**.
+L'**enregistrement** marque tout événement d'agent (`actorKind: "agent"`, même format qu'un humain) et l'**analyse** compare humains et agents (réussite, durée, détours, marche pendant l'exécution : `analysis.agents`). **Sans agent :
+aucun message, aucun événement, aucune colonne en plus** (`test/agents-e2e.test.mjs`). Détails, protocole et limites (pas de LLM, pas de planification, masquage approximatif) : [docs/11](docs/11-agents.md).
+
 Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et statut : [docs/06](docs/06-metamodele-mascaret.md).
 
 ## Tests
@@ -197,8 +215,8 @@ Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et stat
 npm test
 ```
 
-Douze suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
-de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie), **expressions** (analyseur, évaluateur à budget, expressions hostiles, validation dans le modèle), **comportements** (moteur de machines à états : gardes, cascades bornées, annulation, actions opaques, agents) **équivalence** (le même scénario de protocole rejoué sans `DOMAIN` et avec la machine de sélection active : messages et enregistrement identiques), **activités** (moteur de procédures : faisabilité, avancement, détours, blocages, exécutions individuelles / partagées, acteurs agents, expressions hostiles, analyse par procédure) et **activités de bout en bout** (serveur éphémère, joueurs simulés qui exécutent `TrouverLesCibles`, API, monitoring, durées / détours / réussites dans l'analyse et les CSV ; puis sans `DOMAIN` : rien n'a changé).
+Quatorze suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
+de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie), **expressions** (analyseur, évaluateur à budget, expressions hostiles, validation dans le modèle), **comportements** (moteur de machines à états : gardes, cascades bornées, annulation, actions opaques, agents) **équivalence** (le même scénario de protocole rejoué sans `DOMAIN` et avec la machine de sélection active : messages et enregistrement identiques), **activités** (moteur de procédures : faisabilité, avancement, détours, blocages, exécutions individuelles / partagées, acteurs agents, expressions hostiles, analyse par procédure) **activités de bout en bout** (serveur éphémère, joueurs simulés qui exécutent `TrouverLesCibles`, API, monitoring, durées / détours / réussites dans l'analyse et les CSV ; puis sans `DOMAIN` : rien n'a changé), **agents** (schéma de scène, messages ACL dont les messages hostiles, perception bornée, choix d'une étape faisable, droits et zone, reproductibilité par graine, budget par tick, machine à états réactive, poursuite de but, analyse humains / agents) et **agents de bout en bout** (serveur éphémère : un agent ajouté par l'administration et un humain simulé exécutent la même procédure — deux exécutions distinctes, `actor.kind` correct —, messages hostiles et usurpation, zone navigable, deux serveurs avec la même graine ; puis sans agent : rien n'a changé).
 
 ## Architecture
 
@@ -208,7 +226,8 @@ server/
   world.js   objets, utilisateurs, palette de couleurs, règles de sélection, validation des propriétés par classe (autorité serveur)
   domain.js  chargement et validation du domaine (M1 + M0), classes résolues, autorisations (writableBy)
   activity.js  ActivityEngine : procédures (étapes, rôles, pré / postconditions, faisabilité), exécutions individuelles ou partagées, journal pour l'analyse
-  behavior.js  BehaviorEngine : exécute les machines à états actives du domaine (événements, gardes, actions, cascades bornées, annulation)
+  behavior.js  BehaviorEngine : exécute les machines à états actives du domaine (événements, gardes, actions, cascades bornées, annulation) ; héberge la machine d'un agent
+  agents.js    AgentRuntime : agents virtuels (joueurs côté serveur) : perception, procédure / but / machine, messages request / inform, graine, budget par tick
   actions.js   registre des actions OPAQUES (fonctions nommées, enregistrées à l'avance : jamais de code reçu)
   cert.js    certificat auto-signé avec les IP locales en SAN
   admin.js   messages d'administration, import de modèles, export/import de scène
@@ -218,7 +237,7 @@ tools/
   derive-domain.mjs, derive-lib.mjs   rétro-modélisation du monde actuel (M1 + M0) et boucle de vérification
   xmi-to-xrm.mjs, xmi-lib.mjs         import / export XMI (UML 2.x, profil XR-VEM) et rapport de conversion
   xml-safe.mjs                        analyseur XML borné (sans DTD ni entité), seule porte d'entrée de fichiers XML
-domains/                              exemple versionné : monde-initial.xrm.json / .xrs.json
+domains/                              exemples versionnés : monde-initial.xrm.json / .xrs.json, monde-agents.* (trois agents)
 public/
   index.html, js/main.js       rendu three.js, sessions WebXR VR/AR, boucle
   js/controls.js               locomotion + interaction (XR et clavier/souris)
@@ -236,7 +255,7 @@ public/
 ```
 
 Protocole JSON (WebSocket `/ws`) : client → `hello`, `pose` (15 Hz), `select`, `deselect`, `log`, `mode`,
-`rename`, `hover`, `point` (joueur pointé), `setParam` (une propriété de la classe de l'objet tenu), `setColor`, `addObject` (une forme, ou `classId` avec un domaine) / `removeObject` (éditeurs), `ping`/`stats` ; serveur → `welcome` (avec `domain` : les classes, et `roles`), `join`, `leave`, `user`, `poses`, `sel` (avec `prev` en cas de prise), `estate` et `notify` (informatifs, avec une machine active), `hover`, `pointed`, `perm`, `colorRejected`, `deny`, `event`, `pong`.
+`rename`, `hover`, `point` (joueur pointé), `setParam` (une propriété de la classe de l'objet tenu), `setColor`, `addObject` (une forme, ou `classId` avec un domaine) / `removeObject` (éditeurs), `agent` (message request / inform à un agent), `ping`/`stats` ; serveur → `welcome` (avec `domain` : les classes, et `roles`), `join`, `leave`, `user`, `poses`, `sel` (avec `prev` en cas de prise), `estate` et `notify` (informatifs, avec une machine active), `hover`, `pointed`, `perm`, `colorRejected`, `deny`, `event`, `pong`, et — seulement avec des agents — `agent` (réponse d'un agent), `agentError`, `join` / `welcome.users` avec `agent: true`.
 Un client natif (Unity, Godot, OpenXR C++) peut parler le même protocole.
 
 ## À propos d'OpenXR

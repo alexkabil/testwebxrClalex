@@ -153,6 +153,7 @@ export class BehaviorEngine {
     this.instances = new Map();     // id d'entité → { obj, classId, machines: Map(id machine → { state, since }), presentation }
     this.views = new Map();         // id d'entité → { obj, classId, view }
     this.actors = new Map();        // acteurs non connectés (agents) déjà vus : id → { kind, id, name, roles }
+    this.hosted = new Map();        // phase 4 : entités HÉBERGÉES hors du monde (la « personne » d'un agent) : id → objet ; leur machine s'exécute comme les autres
     this.listeners = [];
     this.diagListeners = [];
     this.diagnostics = [];
@@ -181,8 +182,8 @@ export class BehaviorEngine {
   /** Met les instances en accord avec le monde (objets ajoutés, retirés, remplacés, classe changée). Appelé avant chaque dispatch. */
   sync() {
     const w = this.world.objects;
-    for (const id of this.instances.keys()) if (!w.has(id)) this.instances.delete(id);
-    for (const id of this.views.keys()) if (!w.has(id)) this.views.delete(id);
+    for (const id of this.instances.keys()) if (!w.has(id) && !this.hosted.has(id)) this.instances.delete(id);
+    for (const id of this.views.keys()) if (!w.has(id) && !this.hosted.has(id)) this.views.delete(id);
     for (const [id, o] of w) {
       const cur = this.instances.get(id);
       if (cur && cur.obj === o && cur.classId === (o.classId ?? null)) continue;
@@ -192,6 +193,21 @@ export class BehaviorEngine {
       this.instances.set(id, { obj: o, classId: o.classId ?? null, machines: new Map([[cm.id, { state: cm.initial, since: this.now() }]]), presentation: {} });
     }
   }
+
+  /**
+   * Héberge une entité qui n'est PAS un objet du monde (phase 4 : la personne d'un agent, `obj` = { id, label, p, s, classId?, exp?, sel: null… }) :
+   * la machine `machineId` s'exécute pour elle comme pour un objet (signaux, `time`, gardes, actions). Elle n'est jamais diffusée aux clients.
+   * @returns {boolean} faux si la machine n'existe pas ou n'est pas active
+   */
+  host(obj, machineId) {
+    const cm = this.machines.get(machineId);
+    if (!cm || !obj?.id || this.world.objects.has(obj.id)) return false;
+    this.hosted.set(obj.id, obj);
+    this.instances.set(obj.id, { obj, classId: obj.classId ?? null, machines: new Map([[cm.id, { state: cm.initial, since: this.now() }]]), presentation: {}, hosted: true });
+    return true;
+  }
+  unhost(id) { this.hosted.delete(id); this.instances.delete(id); this.views.delete(id); }
+  hosts(id) { return this.hosted.has(id); }
 
   /** L'entité est-elle pilotée par une machine qui traite cet événement ? (Sinon le serveur applique ses règles d'avant.) */
   handles(entityId, kind) {
@@ -217,6 +233,7 @@ export class BehaviorEngine {
     this.sync();
     const out = {};
     for (const [id, inst] of this.instances) {
+      if (inst.hosted) continue;   // la machine d'un agent n'est pas une entité de la scène : les clients ne la voient pas
       const [machine, ms] = inst.machines.entries().next().value ?? [];
       if (machine) out[id] = { machine, state: ms.state, ...(Object.keys(inst.presentation).length ? { presentation: { ...inst.presentation } } : {}) };
     }
@@ -520,6 +537,13 @@ export class BehaviorEngine {
         const o = rq.entity ? this.viewOf(this.world.objects.get(rq.entity)) : ctx.self;
         if (!o) throw new Abort('action-failed', `action opaque « ${a.args.name.value} » : entité inconnue`);
         this.writeProperty(o, String(rq.property), rq.value, run, e, a.path);
+      } else if (rq.kind === 'intent') {
+        // phase 4 : la machine d'un AGENT lui demande une action (aller, sélectionner, dire…). Elle n'est transmise que si le dispatch aboutit :
+        // le moteur d'agents lit les changements de type « intent » (onChange). Hors d'une entité hébergée, la demande est refusée.
+        if (!inst.hosted) throw new Abort('action-failed', `action opaque « ${a.args.name.value} » : seule la machine d’un agent peut demander une intention`);
+        const it = { name: String(rq.name ?? '').slice(0, 20) };
+        for (const k of Object.keys(isObj(rq.args) ? rq.args : {}).slice(0, 6)) { const v = rq.args[k]; if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) it[k] = typeof v === 'string' ? v.slice(0, 80) : v; }
+        run.changes.push({ type: 'intent', entity: inst.obj.id, intent: it });
       } else if (rq.kind === 'notify') this.pushNotify((Array.isArray(rq.to) ? rq.to : []).filter((x) => typeof x === 'string'), String(rq.text ?? '').slice(0, 200), rq.level ?? 'info', inst.obj.id, run);
       else if (rq.kind === 'sendSignal') {
         const id = rq.to ?? inst.obj.id;

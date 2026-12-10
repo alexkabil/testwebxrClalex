@@ -57,6 +57,9 @@ export const WORLD_FIELDS = ['selectionMode', 'floorRadius', 'colorMix', 'time',
 export const ACTOR_KINDS = ['human', 'agent'];
 /** Exécution d'une procédure : `individual` (une exécution par participant, le défaut : mesurer chacun) ou `shared` (une seule, collective). */
 export const PROCEDURE_MODES = ['individual', 'shared'];
+/** Agents (phase 4). Mode d'activité d'un agent : suivre sa procédure, poursuivre ses buts, errer, ou rester immobile. Déplacement : marche (vitesse bornée) ou téléportation. */
+export const AGENT_MODES = ['procedure', 'goal', 'wander', 'idle'];
+export const AGENT_LOCOMOTIONS = ['walk', 'teleport'];
 export const GENERATOR_KINDS = ['ring', 'grid', 'scatter'];
 export const REPRESENTATION_KINDS = ['primitive', 'model'];
 /** Présentation d'une propriété dans les interfaces générées (info-bulle 3D, inspecteur) : `stars` = ★★☆☆☆ (entier borné). */
@@ -81,6 +84,83 @@ export const INSTANCE_ID = /^obj-\d{1,9}$/;
 /** Un acteur est un HUMAIN ou un AGENT : le modèle ne suppose jamais « acteur = humain » (décision de conception n° 2). */
 export const actorRef = (kind, id) => ({ kind: ACTOR_KINDS.includes(kind) ? kind : 'human', id: String(id ?? '').slice(0, 60) });
 export const isActorRef = (a) => !!a && typeof a === 'object' && ACTOR_KINDS.includes(a.kind) && typeof a.id === 'string' && a.id.length > 0;
+
+/* -------------------------------------------- messages d'agents (≈ FIPA-ACL minimal, phase 4) */
+/**
+ * Un message `agent` : { performative: 'request' | 'inform', to, content, re? }. Le contenu est un JSON BORNÉ d'un VOCABULAIRE BLANC : toute autre
+ * performative (propose, cfp, subscribe…), toute clé ou action inconnue, tout contenu trop gros ou trop profond est refusé. L'expéditeur n'y figure
+ * jamais : le serveur le déduit de la connexion (un client ne peut pas se faire passer pour un agent). Voir docs/11-agents.md.
+ *   request { action: 'moveTo', entity | (x, z) } · { action: 'select', entity } · { action: 'deselect', entity? } · { action: 'tell', what? }
+ *   inform  { state | property } avec entity?, reason?, value?, x?, z?, step?, seen?, mode?
+ */
+export const ACL_PERFORMATIVES = ['request', 'inform'];
+export const ACL_REQUEST_ACTIONS = { moveTo: ['entity', 'x', 'z'], select: ['entity'], deselect: ['entity'], tell: ['what'] };
+export const ACL_TELL = ['position', 'state', 'step', 'seen'];
+export const ACL_INFORM_KEYS = ['state', 'entity', 'reason', 'property', 'value', 'x', 'z', 'step', 'seen', 'mode'];
+export const ACL_LIMITS = { json: 600, depth: 3, nodes: 24, text: 80, coord: 1000 };
+const ACL_ENTITY = /^[A-Za-z0-9_-]{1,40}$/;
+const ACL_RECEIVER = /^[A-Za-z][A-Za-z0-9_-]{0,59}$/;
+
+/** @returns {{ok:true, msg:{performative:string,to:string,content:object,re?:string}}|{ok:false, reason:string, detail?:string}} */
+export function validateAclMessage(raw) {
+  const bad = (reason, detail) => ({ ok: false, reason, ...(detail ? { detail } : {}) });
+  if (!isObj(raw)) return bad('invalid');
+  if (!ACL_PERFORMATIVES.includes(raw.performative)) return bad('unknown-performative', `attendu : ${ACL_PERFORMATIVES.join(' ou ')}`);
+  if (typeof raw.to !== 'string' || !ACL_RECEIVER.test(raw.to)) return bad('invalid-receiver');
+  if (!isObj(raw.content)) return bad('invalid-content', 'objet attendu');
+  // taille et profondeur d'abord, sur la structure reçue (jamais d'évaluation de texte)
+  let nodes = 0;
+  const stack = [[raw.content, 1]];
+  while (stack.length) {
+    const [v, d] = stack.pop();
+    if (++nodes > ACL_LIMITS.nodes) return bad('content-too-large', `plus de ${ACL_LIMITS.nodes} éléments`);
+    if (v !== null && typeof v === 'object') {
+      if (d > ACL_LIMITS.depth) return bad('content-too-deep', `plus de ${ACL_LIMITS.depth} niveaux`);
+      for (const x of Object.values(v)) stack.push([x, d + 1]);
+    }
+  }
+  let json;
+  try { json = JSON.stringify(raw.content); } catch { return bad('invalid-content'); }
+  if (json.length > ACL_LIMITS.json) return bad('content-too-large', `plus de ${ACL_LIMITS.json} caractères`);
+  const c = raw.content;
+  const out = {};
+  const num = (k) => typeof c[k] === 'number' && Number.isFinite(c[k]) && Math.abs(c[k]) <= ACL_LIMITS.coord;
+  const text = (k, max = ACL_LIMITS.text) => typeof c[k] === 'string' && c[k].length > 0 && c[k].length <= max && !/[\u0000-\u001f\u007f<>]/.test(c[k]);
+  const take = (k, ok, what) => { if (c[k] === undefined) return null; if (!ok) return bad('invalid-content', `${k} : ${what}`); out[k] = c[k]; return null; };
+  let e;
+  if (raw.performative === 'request') {
+    if (typeof c.action !== 'string' || !Object.hasOwn(ACL_REQUEST_ACTIONS, c.action)) return bad('unknown-action', `attendu : ${Object.keys(ACL_REQUEST_ACTIONS).join(', ')}`);
+    const allowed = ['action', ...ACL_REQUEST_ACTIONS[c.action]];
+    const extra = Object.keys(c).find((k) => !allowed.includes(k));
+    if (extra !== undefined) return bad('invalid-content', `clé « ${String(extra).slice(0, 20)} » inconnue pour l’action ${c.action}`);
+    out.action = c.action;
+    if ((e = take('entity', typeof c.entity === 'string' && ACL_ENTITY.test(c.entity), 'identifiant attendu'))) return e;
+    if ((e = take('x', num('x'), 'nombre attendu'))) return e;
+    if ((e = take('z', num('z'), 'nombre attendu'))) return e;
+    if ((e = take('what', ACL_TELL.includes(c.what), `attendu : ${ACL_TELL.join(', ')}`))) return e;
+    if (c.action === 'moveTo' && !(out.entity !== undefined || (out.x !== undefined && out.z !== undefined))) return bad('invalid-content', 'moveTo : « entity » ou « x » et « z » attendus');
+    if (c.action === 'select' && out.entity === undefined) return bad('invalid-content', 'select : « entity » attendu');
+    if (c.action === 'moveTo' && out.entity !== undefined && (out.x !== undefined || out.z !== undefined)) return bad('invalid-content', 'moveTo : « entity » OU « x » et « z »');
+  } else {
+    const extra = Object.keys(c).find((k) => !ACL_INFORM_KEYS.includes(k));
+    if (extra !== undefined) return bad('invalid-content', `clé « ${String(extra).slice(0, 20)} » inconnue pour inform`);
+    if (c.state === undefined && c.property === undefined) return bad('invalid-content', 'inform : « state » ou « property » attendu');
+    if ((e = take('state', text('state', 40), 'texte de 40 caractères au plus'))) return e;
+    if ((e = take('reason', text('reason'), 'texte de 80 caractères au plus'))) return e;
+    if ((e = take('mode', text('mode', 20), 'texte de 20 caractères au plus'))) return e;
+    if ((e = take('step', text('step', 40), 'texte de 40 caractères au plus'))) return e;
+    if ((e = take('property', typeof c.property === 'string' && ID.test(c.property), 'identifiant de propriété attendu'))) return e;
+    if ((e = take('entity', typeof c.entity === 'string' && ACL_ENTITY.test(c.entity), 'identifiant attendu'))) return e;
+    if ((e = take('x', num('x'), 'nombre attendu'))) return e;
+    if ((e = take('z', num('z'), 'nombre attendu'))) return e;
+    if ((e = take('seen', Number.isInteger(c.seen) && c.seen >= 0 && c.seen <= 1000, 'entier attendu'))) return e;
+    if ((e = take('value', c.value === null || typeof c.value === 'boolean' || num('value') || text('value'), 'valeur simple attendue (texte, nombre, booléen ou null)'))) return e;
+    if (out.property !== undefined && out.entity === undefined) return bad('invalid-content', 'inform { property } : « entity » attendu');
+  }
+  const msg = { performative: raw.performative, to: raw.to, content: out };
+  if (raw.re !== undefined) { if (typeof raw.re !== 'string' || !/^[A-Za-z0-9_-]{1,24}$/.test(raw.re)) return bad('invalid', 're : identifiant de 24 caractères au plus attendu'); msg.re = raw.re; }
+  return { ok: true, msg };
+}
 
 /* ------------------------------------------------------- action d'une étape */
 /**
@@ -607,8 +687,13 @@ export function validateDomain(input) {
 
   d.agents = readList(input.agents, M_LIMITS.agents, 'agents', r, (a, p) => {
     if (!isObj(a)) { r.err(p, 'doit être un objet'); return null; }
-    warnUnknown(a, ['id', 'extends', 'perception', 'goals', 'behavior', 'languages'], p, r);
+    warnUnknown(a, ['id', 'extends', 'perception', 'goals', 'behavior', 'languages', 'description', 'mode', 'speed', 'locomotion'], p, r);
     const ag = { id: readId(a.id, `${p}.id`, r), extends: readId(a.extends, `${p}.extends`, r, { required: false }), perception: { radius: 10, fov: 120 } };
+    // phase 4 : champs facultatifs, ajoutés SEULEMENT quand le document les donne (un domaine d'avant se relit à l'identique)
+    if (a.description !== undefined) ag.description = readText(a.description, `${p}.description`, r);
+    if (a.mode !== undefined) { if (AGENT_MODES.includes(a.mode)) ag.mode = a.mode; else r.err(`${p}.mode`, `attendu : ${AGENT_MODES.join(', ')}`); }
+    if (a.locomotion !== undefined) { if (AGENT_LOCOMOTIONS.includes(a.locomotion)) ag.locomotion = a.locomotion; else r.err(`${p}.locomotion`, `attendu : ${AGENT_LOCOMOTIONS.join(', ')}`); }
+    if (a.speed !== undefined) { if (typeof a.speed === 'number' && a.speed >= 0.2 && a.speed <= 6) ag.speed = a.speed; else r.err(`${p}.speed`, 'vitesse de marche entre 0,2 et 6 m/s attendue'); }
     if (ag.extends && !byId.has(ag.extends)) r.err(`${p}.extends`, `classe parente inconnue : « ${ag.extends} »`);
     if (a.perception !== undefined) {
       if (!isObj(a.perception)) r.err(`${p}.perception`, 'doit être un objet');
@@ -796,7 +881,7 @@ const num3 = (v, path, r, def) => {
 export function validateScene(input, domain = null) {
   const r = new Report();
   if (!isObj(input)) { r.err('', 'la scène doit être un objet JSON'); return { ok: false, errors: r.errors, warnings: r.warnings, scene: null }; }
-  warnUnknown(input, ['format', 'version', 'domain', 'name', 'meta', 'settings', 'generate', 'instances', 'assignments'], '', r);
+  warnUnknown(input, ['format', 'version', 'domain', 'name', 'meta', 'settings', 'generate', 'instances', 'assignments', 'agents', 'seed'], '', r);
   if (input.format !== FORMAT_SCENE) r.err('format', `attendu : « ${FORMAT_SCENE} »`);
   if (input.version !== VERSION) r.err('version', `version ${VERSION} attendue (reçu : ${JSON.stringify(input.version)})`);
   const s = { format: FORMAT_SCENE, version: VERSION, domain: readId(input.domain, 'domain', r), name: readText(input.name, 'name', r, { max: 80 }) };
@@ -863,6 +948,31 @@ export function validateScene(input, domain = null) {
     if (out.role && domain && !domain.organisation.roles.some((x) => x.id === out.role)) r.err(`${p}.role`, `rôle inconnu : « ${out.role} »`);
     return out;
   }).filter(Boolean);
+
+  // phase 4 — graine de la scène et agents à instancier ; ajoutés SEULEMENT quand le document les donne (une scène d'avant se relit à l'identique)
+  if (input.seed !== undefined) { if (Number.isInteger(input.seed) && input.seed >= 0 && input.seed < 2 ** 31) s.seed = input.seed; else r.err('seed', 'entier positif attendu (graine des décisions des agents)'); }
+  if (input.agents !== undefined) {
+    s.agents = readList(input.agents, M_LIMITS.agents, 'agents', r, (a, p) => {
+      if (!isObj(a)) { r.err(p, 'doit être un objet'); return null; }
+      warnUnknown(a, ['id', 'class', 'name', 'seed', 'role', 'at', 'autoStart'], p, r);
+      const ag = { id: readId(a.id, `${p}.id`, r), class: readId(a.class, `${p}.class`, r), autoStart: readBool(a.autoStart, `${p}.autoStart`, r, true) };
+      if (ag.class && domain && !domain.agents.some((x) => x.id === ag.class)) r.err(`${p}.class`, `classe d'agent inconnue : « ${ag.class} »${domain.agents.length ? ` (connues : ${domain.agents.map((x) => x.id).join(', ')})` : ' (le domaine ne déclare aucun agent : « agents » du modèle)'}`);
+      if (a.name !== undefined) { const t = readText(a.name, `${p}.name`, r, { max: 20 }); if (t.trim()) ag.name = t.trim(); }
+      if (a.seed !== undefined) { if (Number.isInteger(a.seed) && a.seed >= 0 && a.seed < 2 ** 31) ag.seed = a.seed; else r.err(`${p}.seed`, 'entier positif attendu'); }
+      if (a.role !== undefined && a.role !== null) {
+        ag.role = readId(a.role, `${p}.role`, r);
+        const def = ag.role && domain ? domain.organisation.roles.find((x) => x.id === ag.role) : null;
+        if (ag.role && domain && !def) r.err(`${p}.role`, `rôle inconnu : « ${ag.role} »`);
+        else if (def && def.actorKind === 'human') r.err(`${p}.role`, `le rôle « ${ag.role} » est réservé aux humains (actorKind: "human") : un agent ne peut pas le tenir`);
+      }
+      if (a.at !== undefined) {
+        if (!Array.isArray(a.at) || a.at.length !== 2 || !a.at.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1000)) r.err(`${p}.at`, 'attendu : [x, z] (deux nombres, en mètres)');
+        else ag.at = a.at.slice();
+      }
+      return ag;
+    }).filter(Boolean);
+    noDuplicates(s.agents, 'id', 'agents', r);
+  }
 
   const ok = r.errors.length === 0;
   return { ok, errors: r.errors, warnings: r.warnings, scene: ok ? s : null };
