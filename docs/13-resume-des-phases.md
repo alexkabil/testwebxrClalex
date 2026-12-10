@@ -85,7 +85,7 @@ La progression est celle de MASCARET : structure (VEHA, phases 0–1) → compor
 
 1. **Persistance (décision n° 5)** : avec un domaine chargé, `world.json` est relu s'il existe (la scène éditée survit au redémarrage, comme avant). Pour repartir de l'état initial du domaine, il faut supprimer ce fichier.
    La décision visait l'état d'*exécution* (machines, procédures), qui n'est bien pas persisté. Une option `DOMAIN_RESET` a été évoquée, pas faite.
-2. **Droits des propriétés** : `writableBy` remplace l'ancienne règle « seules found / level / tag », mais la règle « il faut tenir l'objet » reste en plus. `Role.allowedActions` n'est toujours pas appliqué.
+2. **Droits des propriétés** : `writableBy` remplace l'ancienne règle « seules found / level / tag », mais la règle « il faut tenir l'objet » reste en plus. `Role.allowedActions` n'était pas appliqué à l'époque : **il l'est depuis le lot 2** ([16](16-droits-par-role.md)).
 3. **Exemple `TrouverLesCibles`** : l'esquisse du document 06 bouclait sans fin ; une tâche mesurable doit finir. Elle devient `Chercher → Evaluer → Etiqueter`, une cible par exécution.
 4. **Expressions** : `self.p.y` n'existe pas (une position est une liste : `self.p[1]` ou `self.y`) ; `not a = b` signifie `not (a = b)`.
 5. **Tests existants modifiés** : deux tests de la phase 1b (phase 2, expressions invalides à l'origine) et une assertion sur la liste des racines d'expressions (phase 5, ajout de `other`). Les autres sont intacts.
@@ -101,4 +101,4 @@ La progression est celle de MASCARET : structure (VEHA, phases 0–1) → compor
 
 ## 6. Pour la suite
 
-Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6 optionnelle, non lancée), application de `Role.allowedActions`, vérification en casque et sur plusieurs machines.
+Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6 optionnelle, non lancée), ~~application de `Role.allowedActions`~~ (fait au lot 2, [16](16-droits-par-role.md)), vérification en casque et sur plusieurs machines.

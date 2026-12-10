@@ -12,7 +12,7 @@
 import { World } from '../server/world.js';
 import { defaultExp } from '../public/js/shared.js';
 import {
-  FORMAT_DOMAIN, FORMAT_SCENE, VERSION, validateDomain, validateScene, buildWorld, baseRepresentation, merge, instanceToObject,
+  FORMAT_DOMAIN, FORMAT_SCENE, VERSION, validateDomain, validateScene, buildWorld, baseRepresentation, merge, instanceToObject, standardRoles,
 } from '../public/js/metamodel.js';
 import { runGenerator } from '../server/generators.js';
 
@@ -101,12 +101,7 @@ export function selectionMachine() {
 
 export function organisationTemplate() {
   return {
-    roles: [
-      { id: 'Participant', actorKind: 'any', allowedActions: ['select', 'deselect', 'setParam'], description: 'Joueur connecté (humain ou, plus tard, agent).' },
-      { id: 'Editeur', actorKind: 'human', allowedActions: ['addObject', 'removeObject'], description: 'Joueur autorisé à utiliser le pupitre 3D (droit donné par l\'administrateur).' },
-      { id: 'Admin', actorKind: 'human', allowedActions: ['a:set', 'a:add', 'a:remove', 'a:settings', 'a:grant'], description: 'Interface d\'administration.' },
-      { id: 'Moniteur', actorKind: 'human', allowedActions: ['observe', 'record'], description: 'Interface de monitoring (lecture seule + enregistrement).' },
-    ],
+    roles: standardRoles(),   // lot 2 : les listes d’actions COMPLÈTES des interfaces d’origine (public/js/metamodel.js) : un domaine dérivé n’en perd aucune
     procedures: [{
       id: 'TrouverLesCibles',
       description: 'Trouver une cible : la tenir, la déclarer « trouvée », puis lui donner une étiquette (protocole expérimental de l’application d’origine).',

@@ -438,7 +438,7 @@ check(procsKept.domain.organisation.procedures.length === 0, 'les procédures ne
 
 const rich = {
   format: 'xr-vem-domain', version: 1, id: 'riche', name: 'Domaine riche', description: 'Tous les concepts du profil : "guillemets" & esperluette.',
-  organisation: { roles: [{ id: 'Eleve', actorKind: 'human', allowedActions: ['observer', 'setProperty:note'], description: 'Un élève' }, { id: 'Prof', actorKind: 'any', allowedActions: [] }, { id: 'Robot', actorKind: 'agent', allowedActions: ['move'] }], procedures: [] },
+  organisation: { roles: [{ id: 'Eleve', actorKind: 'human', allowedActions: ['select', 'setParam'], description: 'Un élève' }, { id: 'Prof', actorKind: 'any', allowedActions: [] }, { id: 'Robot', actorKind: 'agent', allowedActions: ['hover'] }], procedures: [] },
   machines: [
     { id: 'Cycle', initial: 'A', status: 'active', description: 'Machine d’essai & test', states: [{ name: 'A', onEnter: [{ kind: 'notify', text: 'bonjour "monde" & co', to: 'self' }, { kind: 'setProperty', target: 'self.n', value: 3 }], onExit: [{ kind: 'setPresentation', halo: null, flag: true }] }, { name: 'B' }, { name: 'C' }],
       transitions: [{ from: 'A', to: 'B', on: 'user.select', guard: 'self.n < 3 and self.x > 1 or event.name = \'a&b\'', effect: [{ kind: 'sendSignal', name: 'go' }] }, { from: 'B', to: 'C', on: 'time' }, { from: 'C', to: 'A', on: 'signal', guard: 'event.name = \'go\'', effect: [{ kind: 'opaque', name: 'Calibrer' }] }, { from: 'A', to: 'A', on: 'property.changed' }] },

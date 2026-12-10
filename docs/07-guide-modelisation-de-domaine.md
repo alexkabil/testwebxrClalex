@@ -181,7 +181,7 @@ Chaise__class=Lentille__selectable=0__temperature=31__etat=Alerte
 ## 11. Limites connues de la phase 1
 
 - Pas de rechargement à chaud : redémarrer le serveur après avoir modifié un `.xrm.json` / `.xrs.json`.
-- `constraints`, agents, générateurs : **validés, non exécutés** (phases 4 et 5) ; gardes et machines : exécutées (phase 2) ; procédures, `pre`, `post` : suivies par le moteur d'activités (phase 3, [10](10-activites-et-procedures.md)). `Role.allowedActions` n'est pas appliqué.
+- `constraints`, agents, générateurs : **validés, non exécutés** (phases 4 et 5) ; gardes et machines : exécutées (phase 2) ; procédures, `pre`, `post` : suivies par le moteur d'activités (phase 3, [10](10-activites-et-procedures.md)). `Role.allowedActions` est **appliqué** depuis le lot 2 : liste vide ou absente = tout permis, liste non vide = seulement ces actions ([16](16-droits-par-role.md)).
 - `tools/derive-domain.mjs` ne rétro-modélise que les trois propriétés historiques (pas `values`).
 - Un domaine à beaucoup de classes (le `world.json` du développeur en donnerait 19) rend le pupitre paginé et la liste de l'en-tête longue.
 - Les interfaces générées ont été vérifiées dans un navigateur de bureau (clics souris), pas dans un casque.

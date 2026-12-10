@@ -602,7 +602,7 @@ les objets sont de classe implicite *Legacy*, `world.json` n'a aucun champ de pl
 
 ### Ce qui n'est PAS fait (et pourquoi)
 
-- `Role.allowedActions` (`addObject`, `setParam`…) n'est pas appliqué : le droit du pupitre reste `World.isEditor` (phase 3, avec les procédures).
+- `Role.allowedActions` (`addObject`, `setParam`…) n'est pas appliqué : le droit du pupitre reste `World.isEditor` (phase 3, avec les procédures). *(Appliqué depuis le lot 2 : § 20 et [16](16-droits-par-role.md).)*
 - Les contraintes de classe (`constraints`) et les gardes restent des textes non évalués (phase 2). Les machines, procédures, agents et générateurs sont validés, pas exécutés.
 - Pas d'édition de modèle dans l'administration (le M1 s'écrit à la main, § 9 n° 3) ; pas de rechargement à chaud : il faut redémarrer le serveur.
 - Les propriétés `string` / `color` / `ref` s'affichent dans l'info-bulle sans pouvoir y être modifiées (pas de clavier en VR) ; elles se modifient dans l'inspecteur.
@@ -736,7 +736,7 @@ l'enregistrement et alimente l'analyse. Il **observe sans jamais refuser** une a
 ### Écarts avec ce document et avec le plan
 
 - **L'exemple `TrouverLesCibles` a changé** : le § 3.5 (esquisse) bouclait `Evaluer → Chercher` sans fin ; une tâche *mesurable* doit finir. Elle est maintenant `Chercher → Evaluer → Etiqueter`, **une cible par exécution** (relancer pour une autre). Chercher « N cibles » dans une seule exécution demanderait une fonction d'agrégation dans `expr.js` (non prévue : pas de lambda). Elle ne démarre pas toute seule (`autoStart: false`) pour que l'équivalence avec le monde sans procédure reste exacte.
-- **`Role.allowedActions` n'est toujours pas appliqué**, et la **règle du propriétaire de `setParam`** reste dans `World.setParam` : ce serait de l'*enforcement*, hors périmètre.
+- **`Role.allowedActions` n'est toujours pas appliqué** *(il l'est depuis le lot 2, § 20)*, et la **règle du propriétaire de `setParam`** reste dans `World.setParam` : ce serait de l'*enforcement*, hors périmètre.
 - **Les actions de l'administrateur ne sont pas observées** : seuls les joueurs (et, plus tard, les agents) font avancer les étapes ; le rôle `Admin` / `Moniteur` existe pour `feasible` et les affectations. `startStep` / `completeStep` (actions de machine) restent non exécutables.
 - **Admin : pas d'interface** pour démarrer / arrêter (le message `a:procedure` existe ; l'interface est dans le monitoring).
 - **Les préconditions de procédure** (`preconditions`) sont évaluées au démarrage (refus motivé) ; les `postconditions` après chaque étape.
@@ -795,7 +795,7 @@ Spécification complète : **[11 — agents](11-agents.md)**.
 - **`inform { property|state }`** : un `inform` **reçu** par un agent est transmis à sa machine (signal `message`) ; les agents émettent `inform { state … }` (`at`, `arrived`, `selected`, `refused`, `say`…) ; `inform { property }` est accepté par le vocabulaire mais aucun agent n'en émet.
 - **Agents dans l'import XMI** : `mode`, `locomotion`, `speed`, `description` sont portés par des étiquettes de `«agentClass»` ; `goals` et `behavior` l'étaient déjà (phase 1b).
 - **Procédures** : un agent ne démarre pas de procédure ; il participe à celles qui démarrent (administration, monitoring, API, `autoStart`).
-- **Rôles** : `Role.allowedActions` n'est toujours **pas appliqué** (voir § 14) ; seul `writableBy` l'est.
+- **Rôles** : `Role.allowedActions` n'est toujours **pas appliqué** (voir § 14) ; seul `writableBy` l'est. *(Appliqué depuis le lot 2, § 20.)*
 
 ### Ce qui n'est PAS fait / PAS vérifié
 
@@ -871,7 +871,7 @@ Spécification complète : **[12 — générateurs](12-generateurs.md)**.
 | 5 | générateurs déterministes, contraintes de placement, panneau d'administration, outil | rien d'ajouté sans `generate[]` ; empreinte de référence |
 
 Constantes du chantier : **M1 / M0 en fichiers** (pas d'éditeur graphique), **tout ce qui vient d'un fichier ou du réseau est relu et borné** (jamais `eval`), **état d'exécution non persisté**, **reproductibilité par graine** (générateurs, agents), **16 suites de test** chaînées dans `npm test`.
-Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6, optionnelle), `Role.allowedActions` appliqué, vérification en casque et sur plusieurs machines.
+Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6, optionnelle), ~~`Role.allowedActions` appliqué~~ (fait au lot 2, § 20), vérification en casque et sur plusieurs machines.
 
 ---
 
@@ -915,7 +915,7 @@ des dossiers configurés ; l'administration les désigne **par identifiant, jama
 ### 18.3 Ce qui n'est PAS fait (et pourquoi)
 
 - **Restauration d'une sauvegarde depuis l'interface** : la sauvegarde existe, pas le bouton (procédure manuelle, docs/14 § 5).
-- **Éditeur graphique du M1, multi-domaines (plusieurs mondes ou imports), génération assistée par modèle de langage, `Role.allowedActions`, nouvelles actions 3D** : hors périmètre du lot.
+- **Éditeur graphique du M1, multi-domaines (plusieurs mondes ou imports), génération assistée par modèle de langage, `Role.allowedActions` (fait au lot 2), nouvelles actions 3D** : hors périmètre du lot.
 - **Migration des agents / procédures** à travers un changement : tout repart de zéro (décision n° 5).
 - **Surveillance des fichiers** (rechargement automatique quand un fichier change) : le rechargement est demandé par l'administrateur.
 
@@ -966,3 +966,47 @@ Appareil lisible par les expressions (`actor.device`), `Role.deviceKinds`, impor
 - **Casque, iPhone, iPad, tablette Android réels** : jamais. Les règles de détection sont testées sur des agents utilisateurs plausibles écrits à la main ; vérifié en vrai sur le navigateur de bureau (`computer`) et sur l'émulation mobile du navigateur intégré (agent Android, points de contact, pointeur grossier → `smartphone`). La session VR n'a pas été **entrée** : le message `mode vr` a été simulé (monitoring : « VR », « casque XR »).
 - **Détection d'un casque d'un modèle inconnu** (règle 6) : jamais vue.
 - **Charge** : aucune mesure (le calcul `byDevice` découpe chaque joueur en périodes ; non mesuré sur un très long enregistrement).
+
+---
+
+## 20. Lot 2 : réalisé et écarts (application de `Role.allowedActions`)
+
+**La liste d'actions d'un rôle, jusqu'ici déclarée et validée, est appliquée par le serveur à tout acteur** (joueurs, agents, administration, monitoring). Spécification complète : **[16 — les droits par rôle](16-droits-par-role.md)**.
+Décision de l'utilisateur : liste **absente ou vide = tout est permis** (les modèles existants, ceux d'XMI et le monde sans domaine continuent de fonctionner) ; liste **non vide = seulement ces actions**.
+Les 20 suites précédentes passent ; **deux attentes de test ont changé** (§ 20.2, n° 9) ; 2 suites s'ajoutent (22).
+
+### 20.1 Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Vocabulaire fermé, règle, matrice | `public/js/metamodel.js` | `PLAYER_ACTIONS`, `ADMIN_ACTIONS`, `MONITOR_ACTIONS`, `CONTROLLED_ACTIONS`, `UNCONTROLLED_MESSAGES`, `NEVER_REFUSED` ; `allowedActionsOf`, `canDo`, `mayDo`, `actionsOf` ; `roleMatrix(domain)` (pure) ; `standardRoles()` ; avertissement de validation sur un nom inconnu |
+| Serveur | `server/domain.js`, `server/world.js` | `Domain.mayDo / actionsOf / restrictedRoles` ; `World.mayDo / actionsOf / withAssignments / whoMatches` (rôles de session **+ affectations de scène**) ; `MONITOR_ACTOR`, `HTTP_MONITOR_ACTOR` |
+| Application | `server/index.js`, `server/admin.js` | `authorize` / `forbid` : un seul chemin pour joueurs **et agents** (`handleClientMessage`) ; administration (messages `a:*`, routes `/api/admin/models` et `/api/admin/scene`) ; monitoring (`observe` : WebSocket « monitor » et `/api/state` ; `record` : `/api/rec` ; `a:procedure` : `/api/proc`) ; `deny` `forbidden` + `action`, journal, événement `deny`, seau à jetons ; ligne « Droits » au démarrage et au changement de domaine |
+| Client | `public/js/main.js`, `controls.js` | `actions` dans `welcome`, `domainChanged`, `perm` ; pupitre caché, info-bulle en lecture seule, sélection / survol / pointage / couleur / pseudo non envoyés |
+| Outils | `tools/roles.mjs`, `tools/derive-lib.mjs`, `tools/xmi-lib.mjs` | `npm run roles` ; listes d'actions **complètes** dans les rôles standard (rétro-modélisation et XMI) |
+| Domaines | `domains/*.xrm.json` | rôles régénérés avec les listes complètes |
+| Tests | `permissions.test.mjs` (**70**), `permissions-e2e.test.mjs` (**65**) | voir `npm test` (22 suites) |
+
+### 20.2 Décisions prises en cours de route (à valider)
+
+1. **Nom hors vocabulaire : avertissement, pas erreur.** Une erreur rendrait inchargeables les modèles et XMI existants (`observer`, `Chercher`, `setProperty:note`). Revers : une liste **non vide sans aucune action connue** interdit tout à ce rôle ; un second avertissement le dit.
+2. **Un rôle non défini par le modèle n'est pas restreint** (cohérent avec `effectiveRoles`) ; **un acteur sans aucun rôle effectif ne peut rien** (échec fermé, comme `writableBy`). À valider.
+3. **Les affectations de scène (`assignments`) comptent** pour les droits : la règle `whoMatches` a été déplacée du moteur d'activités vers `World` (le moteur la délègue).
+4. **Anti-verrouillage : seul `a:domain` est « jamais refusé »** (au rôle `Admin`) ; l'interface d'administration observe toujours (sa WebSocket n'est pas soumise à `observe`). Les routes HTTP du monitoring ne distinguent pas monitoring et administration : droits = **union Moniteur + Admin**.
+5. **Familles d'administration ajoutées** à la liste de la consigne : `a:duplicate`, `a:reset`, `a:model`, `a:scene` (le code traite ces messages / routes ; `a:modelDelete` est la famille `a:model`). Lecture seule (export, listes) : non contrôlée.
+6. **Ordre des refus** : `forbidden` d'abord pour les messages de joueur ; pour `addObject` / `removeObject`, `not-editor` **d'abord** (sinon tout joueur ordinaire recevrait `forbidden` au lieu de `not-editor` : comportement observable modifié).
+7. **`actions` : clé absente = tout.** Sans domaine ou avec un rôle sans restriction, `welcome` / `perm` sont **identiques** à ceux d'avant (pas de champ `actions: null`).
+8. **Listes d'origine complétées** (`standardRoles()`) : `Participant` gagne `hover`, `point`, `setColor`, `rename`, `agent` ; `Admin` toutes les familles ; sinon appliquer les anciennes listes aurait retiré ces actions aux joueurs. **Les domaines dérivés avant le lot 2 gardent l'ancienne liste et seraient restreints** (docs/16 § 3, migration).
+9. **Deux tests existants modifiés.** (a) `xmi.test.mjs`, domaine « riche » de l'aller-retour : ses actions libres (`observer`, `setProperty:note`, `move`) provoquaient maintenant des avertissements alors que le test exige « aucun avertissement » ; elles sont remplacées par des noms du vocabulaire (`select`, `setParam`, `hover`). Le comportement testé (aller-retour exact) est inchangé ; le nouvel avertissement est vérifié dans `permissions.test.mjs`. (b) `agents-e2e.test.mjs`, « sans agent : les messages n'ont aucune trace d'agent » (recherche de la chaîne `"agent"` dans les messages reçus) : le message de bienvenue porte désormais `actions`, dont l'élément `agent` est un nom du vocabulaire des droits (envoyer un message à un agent), pas une trace d'agent ; le test écarte le champ `actions` avant de chercher.
+10. **Seau à jetons sur le compte rendu** des refus (journal, enregistrement) : le refus lui-même n'est jamais limité.
+11. Fichiers existants modifiés : `index.js`, `admin.js`, `world.js`, `domain.js`, `activity.js` (délégation de `whoMatches`), `agents-e2e.test.mjs`, `xmi.test.mjs`, `metamodel.js`, `main.js`, `controls.js`, `derive-lib.mjs`, `xmi-lib.mjs`, `package.json`, `domains/*.xrm.json`.
+
+### 20.3 Ce qui n'est PAS fait (hors périmètre)
+
+Droits dépendant de l'appareil (`Role.deviceKinds`), enforcement bloquant des procédures, éditeur graphique du modèle, banc d'essai (lot 3, qui s'appuiera sur `roleMatrix`), droits par objet ou par classe autres que `writableBy`.
+
+### 20.4 Non vérifié
+
+- **Casque (VR)** : jamais. Navigateur intégré (bureau), serveur sur une copie de `data/` et une bibliothèque de domaines temporaire, **par l'état du client** (`window.__xr`), pas par capture d'image : joueur éditeur dont le rôle n'a que `removeObject` → `panel.visible = false` ; `Participant` sans `setParam` → info-bulle de l'objet tenu **non interactive** (lecture seule) ; changement de domaine à chaud vers un domaine complet → pupitre visible et info-bulle interactive ; `Participant` sans `select` → rien n'est envoyé au clic, et un `select` forgé est refusé `forbidden` (journal du serveur). La gâchette des manettes passe par le même `toggleObject` mais n'a pas été essayée ; l'aspect visuel de l'info-bulle en lecture seule n'a pas été regardé.
+- **Charge** : le contrôle est une recherche dans une courte liste par message (jamais mesurée sous charge réelle ; `hover` à 15 Hz × joueurs × agents).
+- **Interface d'administration** (écran) : le serveur renvoie `admin:error` et `deny` ; l'écran n'a pas été regardé avec un rôle `Admin` restreint.

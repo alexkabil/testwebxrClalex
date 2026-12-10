@@ -3,7 +3,7 @@
 Ce dossier garde la trace des développements **volontairement non faits pour l'instant**, avec de quoi les reprendre sans repartir de zéro. Il complète
 [docs/13-resume-des-phases.md](../docs/13-resume-des-phases.md) (ce qui est fait) et [docs/06-metamodele-mascaret.md](../docs/06-metamodele-mascaret.md) (la conception).
 
-Dernière mise à jour : 2026-12-10 (lot A réalisé).
+Dernière mise à jour : 2026-12-10 (lots A et 2 réalisés).
 
 ## 1. Repoussés sur décision de l'utilisateur
 
@@ -14,7 +14,7 @@ Dernière mise à jour : 2026-12-10 (lot A réalisé).
 
 ## 2. Décisions prises (à ne pas rediscuter sans raison)
 
-- **`Role.allowedActions`** : liste **absente ou vide = tout est permis** (les modèles existants et ceux importés d'XMI continuent de fonctionner) ; une liste **non vide** n'autorise que ces actions.
+- **`Role.allowedActions`** (appliqué, lot 2) : liste **absente ou vide = tout est permis** (les modèles existants et ceux importés d'XMI continuent de fonctionner) ; une liste **non vide** n'autorise que ces actions ; un acteur cumule ses rôles (union) ; `a:domain` n'est jamais refusé à l'administrateur.
 - **Pas de génération assistée par modèle de langage pour l'instant.** Si elle revient, commencer par l'outillage sans appel d'API.
 - **Pas de plusieurs mondes simultanés pour l'instant.** Le changement de domaine à chaud (lot 1) couvre le besoin de tester plusieurs environnements l'un après l'autre.
 - Constantes du chantier MASCARET : M1 / M0 en **fichiers** ; tout ce qui vient d'un fichier ou du réseau est relu et borné (jamais `eval`) ; état d'exécution non persisté ; reproductibilité par graine.
@@ -24,9 +24,9 @@ Dernière mise à jour : 2026-12-10 (lot A réalisé).
 | Lot | Contenu | État |
 |---|---|---|
 | 1 | Rechargement à chaud des domaines et bibliothèque de domaines (`lot-1-rechargement`) | en cours |
-| 2 | Application de `Role.allowedActions` (absent / vide = tout permis) | prévu |
+| 2 | Application de `Role.allowedActions` (absent / vide = tout permis ; liste non vide = seulement ces actions), pour joueurs, agents, administration et monitoring — `lot-2-droits` | **réalisé** ([docs/16](../docs/16-droits-par-role.md), docs/06 § 20) ; jamais vu dans un casque ; domaines dérivés avant le lot : à régénérer |
 | A | **Stéréotype utilisateur-système, étape 1** : vocabulaire d'appareil (`computer`, `smartphone`, `tablet`, `xr-headset`, `other`), détection côté client, normalisation côté serveur, enregistrement et analyse par appareil et par mode (casques non distingués ; aucun comportement modifié) — [détail](stereotype-utilisateur-systeme.md) | **réalisé** sur `lot-a-appareil` (docs/15, docs/06 § 19) ; casque / iPhone / iPad réels jamais essayés |
-| 3 | **Banc d'essai de domaine** avec un rôle *métaadmin* : charger un environnement avec toutes ses couches (rôles, objets, comportements, procédures, agents, générateurs), le vérifier couche par couche et le jouer « en tant que » un rôle donné | prévu, après les lots 1, A et 2 |
+| 3 | **Banc d'essai de domaine** avec un rôle *métaadmin* : charger un environnement avec toutes ses couches (rôles, objets, comportements, procédures, agents, générateurs), le vérifier couche par couche et le jouer « en tant que » un rôle donné | prévu ; les lots 1, A et 2 sont faits (il s'appuiera sur `roleMatrix` et `mayDo`) |
 
 ## 4. À décider (pas encore tranché)
 
@@ -37,6 +37,7 @@ Dernière mise à jour : 2026-12-10 (lot A réalisé).
 | **Imports multi-domaines** | un domaine doit-il pouvoir en réutiliser un autre ? | M à L : espaces de noms, collisions d'identifiants, migration de `classId`. `imports` est accepté aujourd'hui mais non résolu. |
 | **Nouvelles actions 3D** (`move`, `spawn`, `despawn`, `playClip`) | nécessaires pour des comportements riches (le tiroir de l'article glisse) ? | Refusées aujourd'hui dans une machine active. |
 | **Contraintes de classe évaluées** (`constraints`) | à brancher sur le moteur ? | Analysées, jamais évaluées ; utiles au banc d'essai du lot 3. |
+| **Droits dépendant de l'appareil** (`Role.deviceKinds`, `allowedActions` par classe d'appareil) | à décider avec l'étape 2 du stéréotype d'appareil | Le lot 2 ne tient compte que du rôle. |
 | **Enforcement des procédures** | refuser les actions hors procédure ? | Aujourd'hui le moteur observe sans jamais refuser. |
 | **`DOMAIN_RESET`** | option pour repartir de l'état initial du domaine | Partiellement traitée par le lot 1. |
 | **`fromTemplate`** (générateurs) | non réalisé | Faible priorité. |
@@ -44,6 +45,7 @@ Dernière mise à jour : 2026-12-10 (lot A réalisé).
 ## 5. Non vérifié (dette de vérification)
 
 - Casque VR : aucune phase n'a été vue dans un casque (navigateur de bureau seulement). Lot A : la détection d'appareil n'a été vue que sur ordinateur et en émulation mobile du navigateur intégré ; jamais sur un casque, un iPhone, un iPad ni une tablette Android réels.
+- Lot 2 (droits par rôle) : l'interface (pupitre caché, info-bulle en lecture seule, sélection non envoyée) n'a été vue que dans le navigateur de bureau ; jamais en casque, ni l'écran d'administration avec un rôle `Admin` restreint ; coût du contrôle sous charge non mesuré.
 - Import XMI : jamais lu un vrai export Papyrus / Modelio ; le profil dépend du modeleur choisi.
 - Déterminisme des générateurs et des agents : empreinte de référence calculée sur Windows / Node 26, jamais comparée à un autre système.
 - Charge : agents mesurés une fois hors réseau (20 agents) ; rien sur un PC modeste ni avec le serveur complet.

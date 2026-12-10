@@ -169,7 +169,7 @@ qui manque. Le journal et l'analyse conservent `actor.kind`, et `byKind` compare
 ## 9. Limites
 
 - Une cible par exécution dans l'exemple ; compter « N cibles » demanderait une fonction d'agrégation dans `expr.js`.
-- Observation seulement : pas de refus d'une action hors procédure, `Role.allowedActions` non appliqué, règle du propriétaire de `setParam` inchangée.
+- Observation seulement : pas de refus d'une action hors procédure, `Role.allowedActions` appliqué depuis le lot 2 (hors procédures : [16](16-droits-par-role.md)), règle du propriétaire de `setParam` inchangée.
 - Les actions de l'administration ne sont pas observées ; les changements faits par les machines ne font pas avancer d'étape.
 - État d'exécution non persisté (redémarrage = repartir de zéro) ; pas d'édition de procédure dans l'administration (le M1 s'écrit par fichiers).
 - Import XMI : les `Activity` UML ne sont pas converties.

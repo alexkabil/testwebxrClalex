@@ -63,7 +63,7 @@ des espaces ni des `_`** (`entityClass`, `EntityClass` et `entity_class` sont le
 | *(machine à états UML)* | `StateMachine` | `StateMachine` (`machines[]`) | rattachée à la classe (§ 3.3) |
 | `«xrMachine»` | `StateMachine` | `status`, `description` de la machine | |
 | *(OpaqueBehavior)* | `OpaqueBehavior` | `Action` | « comportement opaque » : action `opaque` si le corps n'est pas reconnu |
-| `«roleClass»` | `Class` **ou** `Interface` | `Role` (`organisation.roles[]`) | opérations → `allowedActions` |
+| `«roleClass»` | `Class` **ou** `Interface` | `Role` (`organisation.roles[]`) | opérations → `allowedActions` (vocabulaire fermé, [16](16-droits-par-role.md) ; un nom inconnu est signalé par un avertissement ; liste vide = rôle sans restriction) |
 | `«agentClass»` | `Class` | `AgentClass` (`agents[]`) | n'est **pas** en plus une classe d'entité |
 | `«xrDomain»` | `Model` | `id`, `name`, `description` du domaine | facultatif |
 | *(contraintes OCL / VRX-OCL)* | `Constraint` (`ownedRule`) | `constraints[]` d'une classe, `goals[]` d'un agent | **texte** ; analysé par `validateDomain` depuis la phase 2 (erreur de syntaxe = domaine refusé ; les contraintes ne sont pas encore évaluées) |

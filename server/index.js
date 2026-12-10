@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { ensureCert, lanAddresses } from './cert.js';
-import { World, PALETTE, SHAPES, ADMIN_ACTOR } from './world.js';
-import { rolesForSession, validateAclMessage } from '../public/js/metamodel.js';
+import { World, PALETTE, SHAPES, ADMIN_ACTOR, MONITOR_ACTOR, HTTP_MONITOR_ACTOR } from './world.js';
+import { rolesForSession, validateAclMessage, PLAYER_ACTIONS } from '../public/js/metamodel.js';
 import { Store } from './store.js';
 import { createAdmin } from './admin.js';
 import { Recorder, createRecApi } from './recorder.js';
@@ -159,7 +159,7 @@ function modelRequest(kind, user, id) {
 function presentActors() {
   const out = [...world.users.keys()].map((id) => world.actorOf(id));
   if (admins.size) out.push(ADMIN_ACTOR);
-  if ([...monitors].some((c) => !c.isAdmin)) out.push({ kind: 'human', id: 'monitor', roles: rolesForSession({ iface: 'monitor' }) });
+  if ([...monitors].some((c) => !c.isAdmin)) out.push(MONITOR_ACTOR);
   return out;
 }
 /** Un incident du moteur d'activités ne doit JAMAIS gêner le jeu : on le journalise. */
@@ -294,6 +294,24 @@ function takeToken(user, key, burst, perSec) {
   return true;
 }
 
+/* ------------------------------------------------------- droits d'agir (lot 2 : Role.allowedActions) */
+/** Le champ `actions` des messages welcome / domainChanged : la liste des actions permises au joueur ; ABSENT quand tout est permis (sans domaine, ou rôle sans restriction : messages identiques à ceux d'avant). */
+function actionsField(u) { const a = world.actionsOf(world.actorOf(u.id)); return a ? { actions: a } : {}; }
+
+/**
+ * Refus « forbidden » : réponse `deny` (avec l'action), avertissement dans le journal, événement `deny` dans l'enregistrement — comme les autres refus.
+ * Un client obstiné (hover à 15 Hz…) n'inonde NI le journal NI l'enregistrement (seau à jetons) ; le refus, lui, est toujours appliqué.
+ */
+function forbid(actor, action, { user = null, conn = null, id = null } = {}) {
+  if (conn) send(conn, { t: 'deny', id, reason: 'forbidden', action, owner: null });
+  if (user && !takeToken(user, 'denyBucket', 10, 1)) return false;
+  slog('warn', 'interaction', `Action « ${action} » refusée (forbidden) : les rôles ${actor.roles?.join(', ') || '(aucun)'} ne la permettent pas`, user, user ? { to: user } : {});
+  rec.record({ e: 'deny', uid: actor.id, obj: id, reason: 'forbidden', action });
+  return false;
+}
+/** L'acteur peut-il faire cette action ? Sinon : refus journalisé et enregistré. UNE fonction pour les joueurs, les agents, le monitoring (l'administration : admin.js, même règle). */
+const authorize = (actor, action, opts) => world.mayDo(actor, action) || forbid(actor, action, opts);
+
 function snapshot() {
   const users = [...world.users.values()].map((u) => ({
     ...world.publicUser(u),
@@ -352,6 +370,7 @@ function handleClientMessage(conn, msg) {
       ...(behavior ? { states: behavior.snapshotStates() } : {}),   // état des machines (informatif ; le client peut l'ignorer)
       domain: world.domain.describe(),        // les classes (propriétés, droits) : l'info-bulle et le pupitre en sont générés
       roles: world.rolesOf(u),                // mes rôles dans le modèle (Participant, Editeur)
+      ...actionsField(u),                     // lot 2 : mes actions effectives (Role.allowedActions) — clé ABSENTE = toutes, [] = aucune ; confort d'interface, le serveur reste l'autorité
       palette: PALETTE,                       // couleurs proposées dans le menu (la liste appartient au serveur)
       canEdit: world.isEditor(u),             // droit « éditeur » : pupitre 3D d'ajout / retrait d'objets
       hovers: Object.fromEntries([...world.users.values()].filter((x) => x.id !== u.id && x.hover.length).map((x) => [x.id, x.hover])),
@@ -364,6 +383,12 @@ function handleClientMessage(conn, msg) {
     return;
   }
   if (!user) return;
+
+  // lot 2 : `Role.allowedActions`. Même chemin pour les joueurs ET les agents. Sans domaine : tout est permis (aucun coût). Les messages d'infrastructure
+  // (hello, pose, log, ping, stats, mode) ne sont jamais contrôlés ; addObject / removeObject le sont plus bas, APRÈS le droit « éditeur » (ordre des refus d'avant conservé).
+  if (world.domain.active && PLAYER_ACTIONS.includes(msg.t) && msg.t !== 'addObject' && msg.t !== 'removeObject') {
+    if (!authorize(world.actorOf(user.id), msg.t, { user, conn, id: typeof msg.id === 'string' ? clean(msg.id, 40) || null : null })) return;
+  }
 
   switch (msg.t) {
     case 'pose': {
@@ -442,6 +467,7 @@ function handleClientMessage(conn, msg) {
       // pupitre 3D : réservé aux « éditeurs » (droit donné par l'administrateur) ; limité en débit
       const deny = (reason) => { send(conn, { t: 'deny', id: msg.id ?? null, reason, owner: null }); slog('warn', 'interaction', `${msg.t === 'addObject' ? 'Ajout' : 'Retrait'} d'objet refusé (${reason})`, user, { to: user }); };
       if (!world.isEditor(user)) return deny('not-editor');
+      if (world.domain.active && !authorize(world.actorOf(user.id), msg.t, { user, conn, id: typeof msg.id === 'string' ? clean(msg.id, 40) || null : null })) return;   // lot 2
       if (!takeToken(user, 'editBucket', 8, 2)) return deny('rate-limit');
       if (msg.t === 'addObject') {
         const p = msg.p;
@@ -629,6 +655,7 @@ const admin = createAdmin({
   get agents() { return agents; },
   domainHost: () => domainHost,
   onScene: (ev) => rec.record({ e: 'scene', ...ev }),
+  onDeny: (ev) => rec.record({ e: 'deny', ...ev }),
   toPlayers: (m) => toPlayers(m),
   toAdmins: (m) => toAdmins(m),
 });
@@ -637,6 +664,14 @@ const admin = createAdmin({
 // Bibliothèque : DOMAINS_DIR (liste de dossiers séparés par « ; » sous Windows, « : » ailleurs ; défaut : domains/ du projet), plus DATA_DIR/derived s'il existe.
 const domainDirs = [...(process.env.DOMAINS_DIR ? process.env.DOMAINS_DIR.split(path.delimiter).filter(Boolean) : ['domains']).map((d) => path.resolve(ROOT, d)), path.join(DATA_DIR, 'derived')];
 const domainLibrary = new DomainLibrary({ dirs: [...new Set(domainDirs)] });
+
+/** Journal : les rôles dont le modèle RESTREINT les actions (allowedActions non vide) ; tout rôle absent de cette liste est sans restriction. */
+function logRights(dom) {
+  if (!dom.active) return;
+  const rs = dom.restrictedRoles();
+  if (!rs.length) { slog('info', 'server', 'Droits : aucun rôle restreint (allowedActions vides : tout est permis)'); return; }
+  slog('info', 'server', `Droits (allowedActions) : ${rs.map((r) => `${r.id} limité à ${r.count} action(s)${r.known < r.count ? ` dont ${r.count - r.known} inconnue(s)` : ''}`).join(', ')} ; les autres rôles sont sans restriction`);
+}
 
 /** Prévient tout le monde qu'un nouveau domaine est en service : chaque joueur reçoit ses classes, ses objets, ses rôles ; les administrateurs, une vue neuve. */
 function announceDomainChange(info) {
@@ -647,10 +682,11 @@ function announceDomainChange(info) {
   };
   for (const u of world.users.values()) {
     if (u.conn.virtual) continue;   // un agent n'a pas de client ; ceux du nouveau domaine entrent après cette annonce
-    send(u.conn, { ...base, roles: world.rolesOf(u), canEdit: world.isEditor(u) });
+    send(u.conn, { ...base, roles: world.rolesOf(u), canEdit: world.isEditor(u), ...actionsField(u) });
   }
   for (const m of admin.initMessages()) toAdmins(m);
   toAdmins({ t: 'admin:domain', op: 'changed', current: domainHost.status(), info: { op: info.op, state: info.state, from: info.from?.id ?? null, to: info.to?.id ?? null, backup: info.backup, objects: info.objects, stopped: info.stopped } });
+  logRights(world.domain);
   slog('info', 'server', `Domaine en service : ${world.domain.active ? `« ${world.domain.id} » (${world.domain.classes.size} classes, ${world.objects.size} objets)` : `aucun — monde d’origine (${world.objects.size} objets)`}`, null, { pub: true });
 }
 /** Après l'annonce : les agents de la scène entrent, les procédures à démarrage automatique démarrent pour les joueurs déjà présents. */
@@ -698,6 +734,12 @@ function serveFile(res, file) {
   });
 }
 
+/** Réponse HTTP d'un refus « forbidden » (le journal et l'enregistrement ont déjà reçu le refus : voir authorize). */
+function forbiddenJson(res, action) {
+  res.writeHead(403, { 'content-type': MIME['.json'], 'cache-control': 'no-store' });
+  res.end(JSON.stringify({ ok: false, reason: 'forbidden', action }));
+}
+
 function requestHandler(req, res) {
   const url = new URL(req.url, 'http://x');
   let p;
@@ -712,6 +754,7 @@ function requestHandler(req, res) {
     // même règle que le monitoring : machine serveur seulement (sauf ALLOW_REMOTE_MONITOR), et jamais depuis un autre site web
     if ((!ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) || !originOk(req)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Enregistrement réservé à la machine serveur.'); }
     if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'xr-monitor') { res.writeHead(400); return res.end('en-tête X-Requested-With: xr-monitor manquant'); }
+    if (req.method !== 'GET' && !authorize(HTTP_MONITOR_ACTOR, 'record')) return forbiddenJson(res, 'record');   // lot 2 : démarrer / arrêter / supprimer un enregistrement
     recApi(req, res, url).then((done) => { if (!done) { res.writeHead(404); res.end('404'); } });
     return;
   }
@@ -719,6 +762,7 @@ function requestHandler(req, res) {
     // procédures (phase 3) : mêmes règles que l'enregistrement (machine serveur, jamais depuis un autre site web)
     if ((!ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) || !originOk(req)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Procédures réservées à la machine serveur.'); }
     if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'xr-monitor') { res.writeHead(400); return res.end('en-tête X-Requested-With: xr-monitor manquant'); }
+    if (req.method !== 'GET' && !authorize(HTTP_MONITOR_ACTOR, 'a:procedure')) return forbiddenJson(res, 'a:procedure');   // lot 2 : démarrer / arrêter une procédure depuis le monitoring
     procApi(req, res, p).catch((err) => { slog('error', 'activity', `API ${p} : ${err.message}`); if (!res.headersSent) res.writeHead(500, { 'content-type': MIME['.json'] }); res.end(JSON.stringify({ ok: false, error: err.message })); });
     return;
   }
@@ -744,6 +788,7 @@ function requestHandler(req, res) {
     return res.end(buf);
   }
   if (p === '/api/state') {
+    if (!authorize(HTTP_MONITOR_ACTOR, 'observe')) return forbiddenJson(res, 'observe');   // lot 2
     res.writeHead(200, { 'content-type': MIME['.json'], 'cache-control': 'no-store' });
     return res.end(JSON.stringify({ ...snapshot(), logs: logs.slice(-200) }));
   }
@@ -778,6 +823,8 @@ function onUpgrade(req, socket, head) {
   if (isMonitor && !originOk(req)) return refuse();   // anti « WebSocket inter-sites »
   if (isAdmin && !adminAllowed(req, url)) return refuse();
   if (role === 'monitor' && !ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) return refuse();
+  // lot 2 : « observe » (vue de monitoring) ; l'administration, elle, observe toujours (la vue fait partie de l'interface d'administration)
+  if (role === 'monitor' && !authorize(MONITOR_ACTOR, 'observe')) return refuse();
   wss.handleUpgrade(req, socket, head, (ws) => {
     const conn = {
       ws, isMonitor, isAdmin, user: null, alive: true, msgIn: 0, msgOut: 0,
@@ -877,6 +924,7 @@ httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
   if (domain.active) {
     slog('info', 'server', `Domaine « ${domain.id} » chargé (${domain.instantiable().length} classes instanciables) : ${domain.source.model}`);
     for (const w of domain.warnings) slog('warn', 'server', `Modèle : ${w.file} — ${w.path} : ${w.msg}`);
+    logRights(domain);
     slog('info', 'server', behavior ? `Comportements : machine(s) active(s) ${[...behavior.machines.keys()].join(', ')} — la sélection est exécutée par le modèle` : 'Comportements : aucune machine active — règles de sélection intégrées');
     if (resetBackup) slog('info', 'server', `DOMAIN_RESET=1 : le monde repart de l’état initial du domaine ; l’ancien world.json est sauvegardé dans backups/${resetBackup}`);
     else if (savedWorld && savedWorld.domain !== domain.id) slog('warn', 'server', `world.json n’a pas été écrit pour ce domaine (${savedWorld.domain ?? 'aucun'}) : ses objets sans classe connue sont de classe Legacy ; relancez avec DOMAIN_RESET=1 (ou changez de domaine dans l’administration, avec l’état « scène ») pour repartir de la scène du domaine`);

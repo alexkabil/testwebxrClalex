@@ -200,6 +200,87 @@ export function effectiveRoles(actor, roleDefs = null) {
 /** `Property.writableBy` : la propriété est modifiable par au moins un des rôles. Liste vide : personne (propriété en lecture seule). */
 export const canWriteProp = (prop, roles) => Array.isArray(prop?.writableBy) && prop.writableBy.some((r) => roles.includes(r));
 
+/* ----------------------------------------------- actions contrôlables : Role.allowedActions (lot 2) */
+// Vocabulaire FERMÉ des actions qu'un rôle peut autoriser. Une action = un message du protocole (joueurs, agents) ou une famille d'administration /
+// de monitoring ; les noms sont ceux du protocole (`msg.t`), sauf pour l'administration (préfixe « a: ») et le monitoring (observe, record).
+/** Messages d'un joueur (humain OU agent : même chemin, `handleClientMessage`). `agent` = message à un agent (FIPA-ACL), pas l'action d'un agent. */
+export const PLAYER_ACTIONS = ['select', 'deselect', 'hover', 'point', 'setParam', 'setColor', 'rename', 'addObject', 'removeObject', 'agent'];
+/** Familles d'administration (interface d'administration : messages `a:*` et routes HTTP `/api/admin/*`). `a:model` = import / suppression de modèles 3D, `a:scene` = import de scène. */
+export const ADMIN_ACTIONS = ['a:add', 'a:set', 'a:remove', 'a:duplicate', 'a:settings', 'a:grant', 'a:reset', 'a:model', 'a:scene', 'a:procedure', 'a:agent', 'a:generate', 'a:domain'];
+/** Monitoring : `observe` = ouvrir la vue de monitoring (WebSocket « monitor »), `record` = démarrer / arrêter / supprimer un enregistrement. */
+export const MONITOR_ACTIONS = ['observe', 'record'];
+export const CONTROLLED_ACTIONS = [...PLAYER_ACTIONS, ...ADMIN_ACTIONS, ...MONITOR_ACTIONS];
+/** Messages d'INFRASTRUCTURE : jamais contrôlés (sans eux, plus de connexion, de position ni de journal). `mode` = changement de mode d'affichage (bureau / VR / AR). */
+export const UNCONTROLLED_MESSAGES = ['hello', 'pose', 'log', 'ping', 'stats', 'mode'];
+/**
+ * Anti-verrouillage : ces actions ne sont JAMAIS refusées à un acteur qui tient le rôle indiqué, quoi que dise le modèle. `a:domain` (lot 1 :
+ * charger / recharger / retirer un domaine) est la porte de sortie d'une erreur de modèle : un administrateur ne doit jamais s'enfermer dehors.
+ */
+export const NEVER_REFUSED = Object.freeze({ 'a:domain': [ROLE.ADMIN] });
+
+/** Les rôles et actions des interfaces d'origine, complets : un domaine dérivé du monde d'origine (derive-lib, XMI par défaut) n'en perd AUCUNE. */
+export function standardRoles() {
+  return [
+    { id: ROLE.PARTICIPANT, actorKind: 'any', allowedActions: ['select', 'deselect', 'hover', 'point', 'setParam', 'setColor', 'rename', 'agent'], description: 'Joueur connecté (humain ou agent).' },
+    { id: ROLE.EDITOR, actorKind: 'human', allowedActions: ['addObject', 'removeObject'], description: 'Joueur autorisé à utiliser le pupitre 3D (droit donné par l’administrateur).' },
+    { id: ROLE.ADMIN, actorKind: 'human', allowedActions: [...ADMIN_ACTIONS], description: 'Interface d’administration.' },
+    { id: ROLE.MONITOR, actorKind: 'human', allowedActions: ['observe', 'record'], description: 'Interface de monitoring (lecture seule + enregistrement).' },
+  ];
+}
+
+/**
+ * Actions permises par un ensemble de rôles EFFECTIFS. `null` = TOUT (aucune restriction) ; sinon l'ensemble (éventuellement vide) des actions permises.
+ * Règles (décidées) : par rôle, `allowedActions` absente ou vide = sans restriction ; non vide = seulement ces actions. Un acteur a plusieurs rôles :
+ * UNION de leurs actions ; un seul rôle sans restriction suffit pour tout permettre. Un rôle que le modèle ne définit pas n'est pas restreint
+ * (même règle que `effectiveRoles`). Sans définitions de rôles (`roleDefs` null : classe implicite Legacy) : tout est permis. Aucun rôle effectif : rien.
+ */
+export function allowedActionsOf(roles, roleDefs = null) {
+  if (!roleDefs) return null;
+  const set = new Set();
+  for (const id of roles) {
+    const d = roleDefs.find((x) => x.id === id);
+    if (!d || !Array.isArray(d.allowedActions) || !d.allowedActions.length) return null;
+    for (const a of d.allowedActions) set.add(a);
+  }
+  return set;
+}
+/** `allowed` (résultat d'allowedActionsOf, ou liste reçue du serveur : `null` = tout, `[]` = rien) permet-il cette action ? Une action d'infrastructure est toujours permise. */
+export const canDo = (allowed, action) => UNCONTROLLED_MESSAGES.includes(action) || allowed === null || allowed === undefined || (allowed instanceof Set ? allowed.has(action) : allowed.includes(action));
+/** L'acteur peut-il faire cette action ? (Source unique : serveur, navigateur, outils.) @param {{kind:string,id:string,roles?:string[]}} actor */
+export function mayDo(actor, action, roleDefs = null) {
+  if (UNCONTROLLED_MESSAGES.includes(action)) return true;
+  if (!roleDefs) return true;
+  const roles = effectiveRoles(actor, roleDefs);
+  if (NEVER_REFUSED[action]?.some((r) => roles.includes(r))) return true;
+  return canDo(allowedActionsOf(roles, roleDefs), action);
+}
+/** Liste des actions effectives d'un acteur, telle qu'envoyée aux clients : `null` = tout, sinon un tableau (vide = rien). */
+export function actionsOf(actor, roleDefs = null) {
+  if (!roleDefs) return null;
+  const roles = effectiveRoles(actor, roleDefs);
+  const set = allowedActionsOf(roles, roleDefs);
+  if (set === null) return null;
+  for (const [action, who] of Object.entries(NEVER_REFUSED)) if (who.some((r) => roles.includes(r))) set.add(action);
+  return [...set].sort();
+}
+
+/**
+ * Matrice des droits d'un domaine (banc d'essai, `npm run roles`) : rôle × action. PURE. `domain` = un domaine validé (ou son `organisation`).
+ * Chaque rôle : { id, actorKind, restricted (liste non vide), allowed ('all' | actions connues permises), unknown (noms hors vocabulaire), can: { action: bool } }.
+ * @returns {{ actions:string[], groups:object, roles:object[], neverRefused:object }}
+ */
+export function roleMatrix(domain) {
+  const defs = domain?.organisation?.roles ?? domain?.roles ?? [];
+  const roles = defs.map((r) => {
+    const list = Array.isArray(r.allowedActions) ? r.allowedActions : [];
+    const restricted = list.length > 0;
+    const can = {};
+    for (const a of CONTROLLED_ACTIONS) can[a] = !restricted || list.includes(a) || !!NEVER_REFUSED[a]?.includes(r.id);
+    return { id: r.id, actorKind: r.actorKind ?? 'any', restricted, allowed: restricted ? CONTROLLED_ACTIONS.filter((a) => can[a]) : 'all', unknown: list.filter((a) => !CONTROLLED_ACTIONS.includes(a)), can };
+  });
+  return { actions: [...CONTROLLED_ACTIONS], groups: { player: [...PLAYER_ACTIONS], admin: [...ADMIN_ACTIONS], monitor: [...MONITOR_ACTIONS] }, roles, neverRefused: Object.fromEntries(Object.entries(NEVER_REFUSED).map(([a, w]) => [a, [...w]])) };
+}
+
 /* ----------------------------------------------------------------- outils */
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -578,6 +659,10 @@ function readOrganisation(x, path, r) {
     const role = { id: readId(ro.id, `${p}.id`, r), actorKind: 'any', allowedActions: [] };
     if (ro.actorKind !== undefined) { if (ACTOR_KINDS.includes(ro.actorKind) || ro.actorKind === 'any') role.actorKind = ro.actorKind; else r.err(`${p}.actorKind`, `attendu : ${[...ACTOR_KINDS, 'any'].join(', ')}`); }
     role.allowedActions = readList(ro.allowedActions, M_LIMITS.listed, `${p}.allowedActions`, r, (a, pa) => readText(a, pa, r, { max: 60, required: true })).filter(Boolean);
+    // lot 2 : un nom hors du vocabulaire fermé n'est PAS une erreur (les modèles et les XMI existants nomment leurs actions librement) mais un AVERTISSEMENT :
+    // le serveur ne l'applique à rien, et une liste sans aucune action connue interdit tout à ce rôle (liste non vide = seules ces actions)
+    role.allowedActions.forEach((a, j) => { if (!CONTROLLED_ACTIONS.includes(a)) r.warn(`${p}.allowedActions[${j}]`, `action inconnue : « ${a} » (ignorée ; vocabulaire : ${CONTROLLED_ACTIONS.join(', ')})`); });
+    if (role.allowedActions.length && !role.allowedActions.some((a) => CONTROLLED_ACTIONS.includes(a))) r.warn(`${p}.allowedActions`, `aucune action connue : le rôle « ${role.id} » ne pourra rien faire (une liste non vide n'autorise que ses actions ; videz-la pour ne rien restreindre)`);
     if (ro.description !== undefined) role.description = readText(ro.description, `${p}.description`, r);
     return role;
   }).filter(Boolean);

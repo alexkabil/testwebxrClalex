@@ -293,20 +293,34 @@
       {
         "id": "Participant",
         "actorKind": "any",
-        "allowedActions": ["select","deselect","setParam"],
-        "description": "Joueur connecté (humain ou, plus tard, agent)."
+        "allowedActions": ["select","deselect","hover","point","setParam","setColor","rename","agent"],
+        "description": "Joueur connecté (humain ou agent)."
       },
       {
         "id": "Editeur",
         "actorKind": "human",
         "allowedActions": ["addObject","removeObject"],
-        "description": "Joueur autorisé à utiliser le pupitre 3D (droit donné par l'administrateur)."
+        "description": "Joueur autorisé à utiliser le pupitre 3D (droit donné par l’administrateur)."
       },
       {
         "id": "Admin",
         "actorKind": "human",
-        "allowedActions": ["a:set","a:add","a:remove","a:settings","a:grant"],
-        "description": "Interface d'administration."
+        "allowedActions": [
+          "a:add",
+          "a:set",
+          "a:remove",
+          "a:duplicate",
+          "a:settings",
+          "a:grant",
+          "a:reset",
+          "a:model",
+          "a:scene",
+          "a:procedure",
+          "a:agent",
+          "a:generate",
+          "a:domain"
+        ],
+        "description": "Interface d’administration."
       },
       {
         "id": "Moniteur",

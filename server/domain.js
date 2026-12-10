@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  validateDomain, validateScene, resolveClass, instantiate, buildWorld, legacyClass, describeClass, effectiveRoles, canWriteProp,
+  validateDomain, validateScene, resolveClass, instantiate, buildWorld, legacyClass, describeClass, effectiveRoles, canWriteProp, mayDo, actionsOf, CONTROLLED_ACTIONS,
 } from '../public/js/metamodel.js';
 import { LEGACY_CLASS, defaultObject, sanitizeObject } from '../public/js/shared.js';
 import { validateGeneratorDecl, expandScene, expandedScene, describeGenerators } from './generators.js';
@@ -84,6 +84,22 @@ export class Domain {
 
   /** `Property.writableBy`, appliqué : l'acteur tient-il au moins un des rôles autorisés (compte tenu de leur genre humain / agent) ? */
   mayWrite(actor, prop) { return canWriteProp(prop, this.rolesOf(actor)); }
+
+  /**
+   * `Role.allowedActions`, appliqué (lot 2) : l'acteur (humain OU agent) peut-il faire cette action ? UNE seule fonction pour les joueurs, les agents,
+   * l'administration et le monitoring. Liste absente ou vide = tout ; non vide = ces actions ; union entre les rôles de l'acteur ; sans domaine : tout.
+   * Les messages d'infrastructure (hello, pose, log, ping, stats, mode) ne sont jamais contrôlés ; `a:domain` n'est jamais refusé à un administrateur.
+   * S'AJOUTE à `writableBy` (droit sur une propriété) et à la règle du propriétaire de `setParam` (world.js) : elles restent.
+   */
+  mayDo(actor, action) { return mayDo(actor, action, this.roleDefs); }
+
+  /** Actions effectives d'un acteur pour les clients : `null` = tout, sinon la liste (vide = rien). */
+  actionsOf(actor) { return actionsOf(actor, this.roleDefs); }
+
+  /** Les rôles restreints du domaine (liste non vide), pour le journal de démarrage : [{ id, count, known }]. */
+  restrictedRoles() {
+    return (this.roleDefs ?? []).filter((r) => r.allowedActions.length).map((r) => ({ id: r.id, count: r.allowedActions.length, known: r.allowedActions.filter((a) => CONTROLLED_ACTIONS.includes(a)).length }));
+  }
 
   /* ---------------------------------------------------------------- vue client */
   /** Ce que les clients reçoivent (welcome, admin:init) : propriétés et interaction de chaque classe, jamais la représentation. */

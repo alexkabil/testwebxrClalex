@@ -307,7 +307,7 @@ try {
   await sleep(300);
   const recId = (await api('POST', '/api/rec/stop')).json.id;
   const rawN = await rawOf(recId);
-  check(rawN.some((r) => r.e === 'select') && !rawN.some((r) => 'actorKind' in r || r.e === 'agent.msg' || r.e === 'agent.state') && !JSON.stringify(z.msgs).includes('"agent"') && !(await api('GET', `/api/rec/${recId}/analysis`)).json.agents, 'sans agent : l’enregistrement n’a ni actorKind ni événement d’agent, l’analyse n’a pas de bloc « agents », les messages n’ont aucune trace d’agent');
+  check(rawN.some((r) => r.e === 'select') && !rawN.some((r) => 'actorKind' in r || r.e === 'agent.msg' || r.e === 'agent.state') && !JSON.stringify(z.msgs.map(({ actions, ...m }) => m)).includes('"agent"') && !(await api('GET', `/api/rec/${recId}/analysis`)).json.agents, 'sans agent : l’enregistrement n’a ni actorKind ni événement d’agent, l’analyse n’a pas de bloc « agents », les messages n’ont aucune trace d’agent');
   z.close();
 } catch (err) {
   failures++; total++;

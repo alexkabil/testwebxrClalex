@@ -9,6 +9,12 @@ import { statusOfResult } from './domainhost.js';
 
 const MAX_SCENE_BYTES = 60 * 1024 * 1024;
 
+/** Message d'administration → action contrôlée par `Role.allowedActions` (lot 2). Un message absent de cette table n'est pas contrôlé (il est rejeté plus bas : message inconnu). */
+const ADMIN_ACTION_OF = {
+  'a:add': 'a:add', 'a:set': 'a:set', 'a:remove': 'a:remove', 'a:duplicate': 'a:duplicate', 'a:settings': 'a:settings', 'a:grant': 'a:grant', 'a:reset': 'a:reset',
+  'a:modelDelete': 'a:model', 'a:procedure': 'a:procedure', 'a:agent': 'a:agent', 'a:generate': 'a:generate', 'a:domain': 'a:domain',
+};
+
 /** Lit le corps d'une requête avec une limite stricte (la connexion est coupée au-delà). */
 export function readBody(req, limit) {
   return new Promise((resolve, reject) => {
@@ -35,11 +41,20 @@ export function readBody(req, limit) {
  * }} ctx
  */
 export function createAdmin(ctx) {
-  const { world, store, slog, send, toPlayers, toAdmins, onScene = () => {} } = ctx;
+  const { world, store, slog, send, toPlayers, toAdmins, onScene = () => {}, onDeny = () => {} } = ctx;
   // les moteurs (procédures, agents) changent avec le domaine (lot 1) : ctx les expose par des accesseurs, lus à chaque message
   const host = () => ctx.domainHost?.() ?? null;
 
   const err = (conn, msg) => { if (conn) send(conn, { t: 'admin:error', msg }); slog('warn', 'admin', msg); };
+  /**
+   * Droit d'agir (lot 2) : l'administration est l'acteur ADMIN_ACTOR (rôle « Admin ») ; `a:domain` n'est jamais refusé (anti-verrouillage, voir metamodel.js).
+   * Refus : `deny` (reason « forbidden » + action), message d'erreur lisible pour l'interface, avertissement dans le journal et événement dans l'enregistrement.
+   */
+  const may = (action) => world.mayDo(ADMIN_ACTOR, action);
+  const forbid = (action) => {
+    slog('warn', 'admin', `Action « ${action} » refusée (forbidden) : le rôle Admin du domaine ne la permet pas`);
+    onDeny({ uid: ADMIN_ACTOR.id, obj: null, reason: 'forbidden', action });
+  };
   const changed = () => store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
   const modelsMsg = () => ({ t: 'admin:models', models: store.listModels() });
   const modelInUse = (id) => [...world.objects.values()].some((o) => o.model === id);
@@ -60,6 +75,13 @@ export function createAdmin(ctx) {
 
   function handleMessage(conn, msg) {
     const activity = ctx.activity, agents = ctx.agents;
+    const action = ADMIN_ACTION_OF[msg.t];
+    if (action && !may(action)) {
+      forbid(action);
+      send(conn, { t: 'deny', id: null, reason: 'forbidden', action, owner: null });
+      send(conn, { t: 'admin:error', msg: `action « ${action} » refusée : le rôle Admin du domaine ne la permet pas (allowedActions)` });
+      return;
+    }
     switch (msg.t) {
       case 'a:add': {
         if (msg.obj?.kind === 'model' && !store.models.has(msg.obj.model)) return err(conn, 'ajout refusé : modèle inconnu');
@@ -110,7 +132,8 @@ export function createAdmin(ctx) {
         if (!u) return err(conn, 'joueur inconnu');
         const r = world.setEditor(msg.uid, !!msg.canEdit);
         if (!r.ok) return err(conn, 'droit impossible (limite de 50 éditeurs ?)');
-        send(u.conn, { t: 'perm', canEdit: world.isEditor(u), roles: world.rolesOf(u) });
+        const acts = world.actionsOf(world.actorOf(u.id));   // lot 2 : actions effectives (clé absente = toutes)
+        send(u.conn, { t: 'perm', canEdit: world.isEditor(u), roles: world.rolesOf(u), ...(acts ? { actions: acts } : {}) });
         slog('info', 'admin', `${u.name} ${world.isEditor(u) ? 'devient' : 'n’est plus'} éditeur`);
         changed();
         break;
@@ -299,6 +322,9 @@ export function createAdmin(ctx) {
   /** @returns {Promise<boolean>} true si la requête a été traitée */
   async function handleHttp(req, res, url) {
     const p = url.pathname;
+    // lot 2 : les routes qui MODIFIENT (import / suppression de modèles 3D, import de scène) sont les actions a:model et a:scene ; `a:domain` n'est jamais refusé
+    const mutating = req.method !== 'GET' ? (p.startsWith('/api/admin/models') ? 'a:model' : p === '/api/admin/scene' ? 'a:scene' : null) : null;
+    if (mutating && !may(mutating)) { forbid(mutating); return json(res, 403, { ok: false, reason: 'forbidden', action: mutating, error: `action « ${mutating} » refusée (allowedActions du rôle Admin)` }), true; }
     try {
       if (p === '/api/admin/models' && req.method === 'POST') {
         const buf = await readBody(req, MAX_MODEL_BYTES);

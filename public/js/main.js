@@ -8,7 +8,7 @@ import { Controls } from './controls.js';
 import { XRHud } from './hud.js';
 import { XRMenu } from './menu.js';
 import { createPanel3D, SHAPE_ITEMS } from './panel3d.js';
-import { canWriteProp, getPropValue, setPropValue } from './metamodel.js';
+import { canWriteProp, canDo, getPropValue, setPropValue } from './metamodel.js';
 import { LEGACY_CLASS, classIdOf } from './shared.js';
 import { Sfx } from './audio.js';
 import { Tooltip } from './tooltip.js';
@@ -67,7 +67,17 @@ const controls = new Controls({ renderer, scene, camera, rig, objects, net, canv
 const hud = new XRHud(camera);
 controls.userColor = (uid) => users.users.get(uid)?.color;
 
-const me = { id: null, name: '', color: '#888888', mode: 'desktop', palette: [], canEdit: false, roles: ['Participant'] };
+const me = { id: null, name: '', color: '#888888', mode: 'desktop', palette: [], canEdit: false, roles: ['Participant'], actions: null };
+// lot 2 : `Role.allowedActions` — mes actions effectives, envoyées par le serveur (null = toutes, [] = aucune ; un serveur ancien n'en envoie pas : toutes).
+// Ce n'est qu'un CONFORT d'interface (ne pas proposer ce qui sera refusé) : le serveur reste l'autorité et refuse « forbidden » ce qu'il n'autorise pas.
+const can = (action) => canDo(me.actions, action);
+/** Envoie une demande si mes actions l'autorisent ; sinon rien n'est envoyé et le joueur est prévenu (même retour qu'un refus du serveur). */
+function sendAction(msg) {
+  if (can(msg.t)) { net.send(msg); return true; }
+  controls.denied(); sfx.play('deny');
+  log('warn', 'interaction', `Action « ${msg.t} » non autorisée pour vos rôles`, { send: false });
+  return false;
+}
 let settings = null;   // réglages de la scène (dernier état reçu du serveur)
 /** État des machines à états des objets { id: { machine, state, presentation? } } : informatif, mis à jour par « welcome » et « estate ». */
 const entityStates = new Map();
@@ -121,7 +131,7 @@ const colorsOfOthers = () => new Set([...users.users.values()].filter((u) => u.i
 function setName(name) {
   nameInput.value = name;
   store.set('xr-name', name);
-  net.send({ t: 'rename', name });   // le serveur répond par `user` : c'est LUI qui fait foi
+  sendAction({ t: 'rename', name });   // le serveur répond par `user` : c'est LUI qui fait foi
 }
 function cycleName(dir) {
   const list = [...new Set([homeName, ...NAME_PRESETS].filter(Boolean))];
@@ -136,7 +146,7 @@ const menu = new XRMenu({
   isTaken: (hex) => colorsOfOthers().has(hex),
   changeSpeed: (d) => controls.setSpeed(controls.speed + d),
   cycleName,
-  pickColor: (hex) => net.send({ t: 'setColor', color: hex }),   // demande : on attend la confirmation du serveur
+  pickColor: (hex) => sendAction({ t: 'setColor', color: hex }),   // demande : on attend la confirmation du serveur
   sound: () => sfx.enabled,
   blink: () => fade.enabled,
   toggleSound: () => { sfx.enabled = !sfx.enabled; savePrefs(); syncPrefs(); if (sfx.enabled) sfx.play('ui'); },
@@ -179,10 +189,10 @@ function buildSwatches() {
     const b = document.createElement('button');
     b.className = `sw${hex === me.color ? ' current' : ''}`;
     b.style.background = hex;
-    b.disabled = taken.has(hex);
+    b.disabled = taken.has(hex) || !can('setColor');
     b.title = b.disabled ? 'Déjà prise' : hex;
     b.setAttribute('aria-label', `Couleur ${hex}${b.disabled ? ' (prise)' : ''}`);
-    b.addEventListener('click', () => net.send({ t: 'setColor', color: hex }));
+    b.addEventListener('click', () => sendAction({ t: 'setColor', color: hex }));
     return b;
   }));
   menu.dirty = true;
@@ -219,14 +229,15 @@ function spawnPointInFront() {
 }
 const panel = createPanel3D(scene, {
   // une DEMANDE : le serveur vérifie le droit. Avec un domaine on demande une CLASSE, sans domaine une forme.
-  onAdd: (key) => { sfx.play('add'); net.send({ t: 'addObject', ...(domain.active ? { classId: key } : { shape: key }), p: spawnPointInFront() }); },
+  onAdd: (key) => { sfx.play('add'); sendAction({ t: 'addObject', ...(domain.active ? { classId: key } : { shape: key }), p: spawnPointInFront() }); },
   onRemoveMine: () => {
     const mine = [...objects.items.values()].filter((it) => it.sel === me.id);
     if (!mine.length) { log('info', 'interaction', 'Rien à retirer : sélectionnez d’abord un objet', { send: false }); return; }
-    for (const it of mine) net.send({ t: 'removeObject', id: it.def.id });
+    for (const it of mine) sendAction({ t: 'removeObject', id: it.def.id });
   },
 });
 controls.ui = panel;
+controls.can = can;   // lot 2 : sélection, survol et pointage ne partent pas si mes rôles ne les permettent pas
 const updateCount = () => panel.setCount(objects.items.size, 200);
 /** Les boutons « Ajouter » : générés depuis le domaine (une classe instanciable = un bouton), sinon une forme = un bouton. */
 function buildPanelItems() {
@@ -234,7 +245,7 @@ function buildPanelItems() {
 }
 function refreshPanel() {
   const p = settings?.panel;
-  panel.show(!!(me.canEdit && p?.enabled), p?.x ?? 0, p?.z ?? 0, p?.h ?? 1.12);
+  panel.show(!!(me.canEdit && can('addObject') && p?.enabled), p?.x ?? 0, p?.z ?? 0, p?.h ?? 1.12);   // lot 2 : sans addObject, pas de pupitre (un éditeur qui n'aurait que removeObject n'a aucune interface : le serveur l'autoriserait)
   updateCount();
 }
 
@@ -246,7 +257,7 @@ nameInput.value = store.get('xr-name') || '';
 nameInput.addEventListener('change', () => {
   const name = nameInput.value.trim().slice(0, 20);
   store.set('xr-name', name);
-  if (name) net.send({ t: 'rename', name });
+  if (name) sendAction({ t: 'rename', name });
 });
 
 const REASONS = { forbidden: 'non autorisé', 'unknown-class': 'classe inconnue', 'abstract-class': 'classe abstraite', 'not-editor': 'réservé aux éditeurs', 'rate-limit': 'trop vite', invalid: 'valeur invalide', 'out-of-bounds': 'hors de la zone', 'too-many': 'trop d’objets', 'unknown-object': 'objet inconnu', 'not-selectable': 'non sélectionnable', busy: 'déjà sélectionné', 'not-owner': 'pas à vous', 'not-selected': 'non sélectionné', 'already-selected': 'déjà à vous' };
@@ -285,7 +296,7 @@ function renderTask() {
 
 net
   .on('welcome', (m) => {
-    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'] });
+    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null });
     if (m.domain) domain = m.domain;
     entityStates.clear();
     tasks.clear(); renderTask();
@@ -311,7 +322,7 @@ net
   // lot 1 : le serveur a changé de domaine À CHAUD. On reste connecté : seul ce qui dépend du domaine est reconstruit (classes pour l'info-bulle et le
   // pupitre 3D, objets, états des machines, rôles, « Tâche en cours »). Les joueurs présents (users) ne changent pas : le serveur envoie join / leave pour les agents.
   .on('domainChanged', (m) => {
-    Object.assign(me, { canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'] });
+    Object.assign(me, { canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null });
     if (m.domain) domain = m.domain;
     entityStates.clear();
     for (const [id, st] of Object.entries(m.states ?? {})) entityStates.set(id, st);
@@ -337,7 +348,7 @@ net
   .on('poses', (m) => users.poses(m.u))
   .on('hover', (m) => objects.setHoverOf(m.uid, m.ids))             // un autre joueur pointe ces objets : couleurs mélangées
   .on('perm', (m) => {                                               // l'administrateur donne / retire le droit « éditeur »
-    me.canEdit = !!m.canEdit; if (m.roles) me.roles = m.roles; refreshPanel();
+    me.canEdit = !!m.canEdit; if (m.roles) me.roles = m.roles; me.actions = m.actions ?? null; refreshPanel(); if (focusId) tooltip.hide();
     log('info', 'net', me.canEdit ? 'Vous pouvez ajouter / retirer des objets (pupitre 3D)' : 'Droit d’édition retiré', { send: false });
   })
   .on('colorRejected', (m) => {
@@ -507,14 +518,14 @@ function updateTooltip() {
       lines: others.length ? others.slice(0, 1) : [{ text: 'tenu par vous', color: me.color }],
       // panneau d'édition GÉNÉRÉ : les propriétés de la classe de l'objet que mes rôles m'autorisent à écrire (Property.writableBy)
       edit: (() => {
-        const props = classOf(held.def).properties.filter((p) => canWriteProp(p, me.roles));
+        const props = can('setParam') ? classOf(held.def).properties.filter((p) => canWriteProp(p, me.roles)) : [];   // lot 2 : sans « setParam », l'info-bulle est en lecture seule
         const byName = new Map(props.map((p) => [p.name, p]));
         return {
           props,
           get: () => Object.fromEntries(props.map((p) => [p.name, getPropValue(held.def, p)])),
           set: (name, value) => {
             setPropValue(held.def, byName.get(name), value);            // effet immédiat chez moi ; le serveur valide et diffuse (l'écho remplace)
-            net.send({ t: 'setParam', id: held.id, key: name, value });
+            sendAction({ t: 'setParam', id: held.id, key: name, value });
           },
         };
       })(),

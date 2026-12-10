@@ -103,23 +103,7 @@ export class ActivityEngine {
   static knownWho(w) { return ['any-player', 'any-agent', 'editor', 'admin', 'monitor'].includes(w) || /^(user|agent|name):.+$/.test(w); }
 
   /** Une affectation `who` s'applique-t-elle à cet acteur ? */
-  whoMatches(who, actor) {
-    const u = this.world.users.get(actor.id);
-    switch (who) {
-      case 'any-player': return actor.kind === 'human' && !!u;
-      case 'any-agent': return actor.kind === 'agent';
-      case 'editor': return !!u && this.world.isEditor(u);
-      case 'admin': return actor.kind === 'human' && actor.id === 'admin';
-      case 'monitor': return actor.kind === 'human' && actor.id === 'monitor';
-      default: {
-        const m = /^(user|agent|name):(.+)$/.exec(who);
-        if (!m) return false;
-        if (m[1] === 'user') return actor.id === m[2];
-        if (m[1] === 'agent') return actor.kind === 'agent' && actor.id === m[2];
-        return !!u && u.name === m[2];
-      }
-    }
-  }
+  whoMatches(who, actor) { return this.world.whoMatches(who, actor); }   // la règle vit dans World (aussi utilisée par les droits d'agir, lot 2)
 
   /** Acteur complet : ses rôles de session (World.actorOf, ou ceux de la référence) + ceux de `scene.assignments`, filtrés par genre (humain / agent). */
   resolve(ref) {

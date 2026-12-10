@@ -87,6 +87,13 @@ const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** L'administrateur agit comme un acteur humain de rôle « Admin » (interfaces d'autorisation : ActorRef + rôles). */
 export const ADMIN_ACTOR = Object.freeze({ ...actorRef('human', 'admin'), roles: Object.freeze(rolesForSession({ iface: 'admin' })) });
+/** L'interface de monitoring (WebSocket « monitor ») : rôle « Moniteur ». */
+export const MONITOR_ACTOR = Object.freeze({ ...actorRef('human', 'monitor'), roles: Object.freeze(rolesForSession({ iface: 'monitor' })) });
+/**
+ * L'appelant des routes HTTP du monitoring (`/api/rec`, `/api/proc`) : la page de monitoring OU l'administration, indiscernables (même machine, mêmes
+ * garde-fous). Ses droits sont donc l'UNION des rôles « Moniteur » et « Admin » (lot 2).
+ */
+export const HTTP_MONITOR_ACTOR = Object.freeze({ ...actorRef('human', 'monitor'), roles: Object.freeze([...rolesForSession({ iface: 'monitor' }), ...rolesForSession({ iface: 'admin' })]) });
 
 export class World {
   /** @param {{domain?: Domain}} [opts] `domain` : le modèle chargé (M1 + M0) ; absent = comportement d'avant, classe implicite « Legacy » */
@@ -440,6 +447,41 @@ export class World {
     const u = this.users.get(userId);
     return { ...actorRef(u?.actorKind ?? 'human', userId), roles: u ? this.rolesOf(u) : [] };
   }
+
+  /**
+   * Une affectation `who` de la scène (M0, `assignments`) s'applique-t-elle à cet acteur ? Formes : any-player, any-agent, editor, admin, monitor,
+   * user:<id>, agent:<id>, name:<pseudo>. Utilisée par le moteur d'activités (rôles d'une étape) ET par les droits d'agir (lot 2).
+   */
+  whoMatches(who, actor) {
+    const u = this.users.get(actor.id);
+    switch (who) {
+      case 'any-player': return actor.kind === 'human' && !!u;
+      case 'any-agent': return actor.kind === 'agent';
+      case 'editor': return !!u && this.isEditor(u);
+      case 'admin': return actor.kind === 'human' && actor.id === 'admin';
+      case 'monitor': return actor.kind === 'human' && actor.id === 'monitor';
+      default: {
+        const m = /^(user|agent|name):(.+)$/.exec(who);
+        if (!m) return false;
+        if (m[1] === 'user') return actor.id === m[2];
+        if (m[1] === 'agent') return actor.kind === 'agent' && actor.id === m[2];
+        return !!u && u.name === m[2];
+      }
+    }
+  }
+
+  /** L'acteur avec TOUS ses rôles : ceux de sa session (actorOf, ou ceux de la référence) PLUS les affectations de la scène du domaine. */
+  withAssignments(actor) {
+    const roles = [...(actor.roles ?? [])];
+    for (const a of this.domain.scene?.assignments ?? []) if (!roles.includes(a.role) && this.whoMatches(String(a.who), actor)) roles.push(a.role);
+    return { ...actor, roles };
+  }
+
+  /** `Role.allowedActions` (lot 2) : l'acteur — joueur, agent ou interface — peut-il faire cette action ? Rôles de session + affectations de la scène ; voir Domain.mayDo. */
+  mayDo(actor, action) { return !this.domain.active || this.domain.mayDo(this.withAssignments(actor), action); }
+
+  /** Les actions effectives d'un acteur, pour les clients : `null` = toutes, sinon la liste (vide = aucune). */
+  actionsOf(actor) { return this.domain.active ? this.domain.actionsOf(this.withAssignments(actor)) : null; }
 
   /** Rôles d'un joueur connecté, tels que le modèle les nomme (voir metamodel.js : rolesForSession). */
   rolesOf(u) {

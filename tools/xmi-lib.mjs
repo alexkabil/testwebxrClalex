@@ -13,19 +13,14 @@
 import { parseXml, textOf, XmlError, LIMITS as XML_LIMITS } from './xml-safe.mjs';
 import {
   validateDomain, FORMAT_DOMAIN, FORMAT_SCENE, VERSION, M_LIMITS, PROPERTY_TYPES, EVENT_KINDS, ACTION_KINDS, ACTOR_KINDS, ROLE,
-  PROPERTY_DISPLAYS, LEGACY_PATHS, checkValue, AGENT_MODES, AGENT_LOCOMOTIONS,
+  PROPERTY_DISPLAYS, LEGACY_PATHS, checkValue, AGENT_MODES, AGENT_LOCOMOTIONS, standardRoles,
 } from '../public/js/metamodel.js';
 import { SHAPES, CATEGORIES } from '../public/js/shared.js';
 
 export const PROFILE_NS = 'http://xr-multi.local/profile/xr-vem/1.0';
 const UML_NS = 'http://www.eclipse.org/uml2/5.0.0/UML';
 const XMI_NS_OUT = 'http://www.omg.org/spec/XMI/20131001';
-export const STANDARD_ROLES = [
-  { id: ROLE.PARTICIPANT, actorKind: 'any', allowedActions: ['select', 'deselect', 'setParam'], description: 'Joueur connecté (humain ou, plus tard, agent).' },
-  { id: ROLE.EDITOR, actorKind: 'human', allowedActions: ['addObject', 'removeObject'], description: 'Joueur autorisé à utiliser le pupitre 3D.' },
-  { id: ROLE.ADMIN, actorKind: 'human', allowedActions: ['a:set', 'a:add', 'a:remove', 'a:settings', 'a:grant'], description: 'Interface d’administration.' },
-  { id: ROLE.MONITOR, actorKind: 'human', allowedActions: ['observe', 'record'], description: 'Interface de monitoring (lecture seule + enregistrement).' },
-];
+export const STANDARD_ROLES = standardRoles();   // lot 2 : listes d’actions complètes (public/js/metamodel.js), partagées avec la rétro-modélisation
 
 /** Les stéréotypes du profil XR-VEM (clé normalisée : minuscules, sans espaces ni `_`), avec le métaclasse UML visé. */
 export const STEREOTYPES = {

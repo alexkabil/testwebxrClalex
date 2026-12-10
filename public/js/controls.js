@@ -28,6 +28,7 @@ export class Controls {
   constructor({ renderer, scene, camera, rig, objects, net, canvas }) {
     Object.assign(this, { renderer, scene, camera, rig, objects, net, canvas });
     this.me = { id: null, color: '#ffffff' };
+    this.can = () => true;   // lot 2 : `(action) => bool`, branché par main.js (actions effectives du joueur) ; confort : le serveur reste l'autorité
     this.raycaster = new THREE.Raycaster();
     this.raycaster.far = 40;
     this.hoverIds = new Set();      // objets pointés par MOI (envoyés au serveur : les autres joueurs les voient)
@@ -212,7 +213,9 @@ export class Controls {
   toggleObject(id) {
     const it = this.objects.items.get(id);
     if (!it) return;
-    this.net.send({ t: it.sel === this.me.id ? 'deselect' : 'select', id });
+    const t = it.sel === this.me.id ? 'deselect' : 'select';
+    if (!this.can(t)) { this.denied(); this.sfx?.play('deny'); return; }   // lot 2 : action non permise à mes rôles : rien n'est envoyé
+    this.net.send({ t, id });
   }
 
   /** Téléportation : derrière un court fondu au noir (confort) ; la position est modifiée AU MILIEU du fondu. */
@@ -340,6 +343,7 @@ export class Controls {
     const key = ids.join('|');
     if (key === this.lastHoverSent) return;
     this.lastHoverSent = key;
+    if (!this.can('hover')) return;   // lot 2
     this.net.send({ t: 'hover', ids });
   }
 
@@ -370,6 +374,7 @@ export class Controls {
   reportPoint() {
     if (this.pointedUser === this.lastPointSent) return;
     this.lastPointSent = this.pointedUser;
+    if (!this.can('point')) return;   // lot 2
     this.net.send({ t: 'point', uid: this.pointedUser });
   }
 
