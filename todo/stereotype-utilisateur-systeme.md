@@ -1,0 +1,94 @@
+# Stéréotype « utilisateur-système » (appareil : ordinateur, smartphone, casque XR, autre)
+
+**Statut : proposition validée en partie le 2026-12-10, rien n'est implémenté.** Décisions de l'utilisateur : (1) on commence par l'**étape 1** du § 5 ;
+(2) **on ne distingue pas les casques** entre eux (pas de casque autonome / relié à un PC, pas de modèle Quest / Pico : un seul `xr-headset`) ; (3) l'appareil est **à la fois un attribut et un rôle**, introduits **par étapes**
+(attribut lisible par les expressions d'abord, `Role.deviceKinds` ensuite). But : pouvoir **discriminer les interactions et les comportements** selon le système que l'utilisateur tient en main
+(navigateur sur ordinateur, smartphone, casque XR, autre à ajouter), et **comparer** ces conditions dans l'analyse.
+
+Ancrage dans MASCARET : l'étape 3 du processus (article de 2012, fig. 3) « établit le lien entre les **périphériques de réalité virtuelle** utilisés par l'utilisateur final et l'environnement ».
+Le métamodèle n'a pas encore de concept pour ce lien : c'est ce que propose ce document.
+
+## 1. Ce qui existe déjà dans le code
+
+| Fait | Où |
+|---|---|
+| Le client déclare `device: 'desktop'` à la connexion, **toujours** (même sur un casque ou un smartphone) | `public/js/main.js:406` (`hello`) |
+| Le serveur passe `device` à `'xr'` et `xr` à vrai quand il reçoit `mode` ≠ `desktop` ; `mode` ∈ `desktop`, `vr`, `ar` | `server/index.js:538-542` |
+| Le navigateur est stocké (`ua`, 160 caractères) mais **non enregistré** dans les sessions | `server/index.js:333`, monitoring |
+| `join` et `mode` sont enregistrés ; l'analyse garde `device` et la liste des `modes` par joueur ; colonne `device` du CSV | `server/recorder.js`, `server/analysis.js` |
+| Aucune détection ni adaptation **tactile** : un smartphone est traité comme un ordinateur | `public/js/controls.js` |
+| Dans les propriétés d'une classe, `string`, `color`, `ref` ne se modifient pas dans l'info-bulle « faute de clavier en VR » : c'est déjà une **règle par appareil**, codée en dur | docs/06 § 11 |
+
+Deux limites : (1) tout est **déclaré par le client** (WebXR s'exécute dans le navigateur : le serveur ne peut rien vérifier) ; (2) `device` mélange deux idées distinctes, voir § 2.
+
+## 2. Deux notions à séparer
+
+| Notion | Exemples | Change en cours de session ? |
+|---|---|---|
+| **Classe d'appareil** (`deviceKind`) : le matériel | `computer` (ordinateur), `smartphone`, `tablet`, `xr-headset` (casque XR), `other` | non, en pratique |
+| **Mode d'interaction** (`mode`) : comment on s'en sert à l'instant | `desktop` (page 2D), `vr`, `ar` | **oui** : un casque peut afficher la page en 2D, puis entrer en VR |
+
+L'existant (`desktop` / `xr`) est un mélange des deux. Le stéréotype porte la **classe**, et le **mode** reste dynamique (il est déjà enregistré par les événements `mode`).
+
+## 3. Le concept
+
+### 3.1 Dans le métamodèle (M2, paquetage `device`)
+
+- **`DeviceClass`** (déclarée dans le M1, `devices[]`) : `id`, `kind` (vocabulaire de base ci-dessus), `extends` (pour spécialiser : `quest3` étend `xr-headset`), `capabilities[]`, `tags[]`.
+  Le vocabulaire de base est **fermé et extensible par le M1** : « autre à implémenter » = déclarer une nouvelle `DeviceClass`, sans toucher au moteur.
+- **Capacités** (liste blanche, comme les actions) : `pointer:mouse`, `pointer:touch`, `pointer:ray6dof`, `locomotion:keyboard`, `locomotion:joystick`, `locomotion:teleport`, `locomotion:touch-joystick`,
+  `hands:controllers`, `hands:tracking`, `display:2d`, `display:stereo`, `text-input`, `haptics`, `audio`.
+- **Stéréotype UML** `«systemUser»` (utilisateur-système), applicable à un `Actor` ou une classe, avec valeurs étiquetées `deviceKind` et `capabilities` : même chemin que le profil de la phase 1b
+  ([docs/08](../docs/08-profil-uml-et-import-xmi.md)) pour que l'import XMI le reconnaisse.
+- **`ActorRef`** gagne un descripteur optionnel `device { kind, mode, caps }` pour les humains. Pour un **agent**, un champ `simulates` indique l'appareil qu'il imite
+  (utile pour comparer des conditions sans casque, et pour le banc d'essai du lot 3).
+
+### 3.2 Là où ça sert
+
+| Couche | Usage |
+|---|---|
+| **Expressions** (`expr.js`) | `actor.device.kind = 'xr-headset'`, `actor.device.mode = 'vr'`, et une fonction blanche `hasCap(actor, 'text-input')` dans gardes, pré / post-conditions, contraintes |
+| **Événements** | `event.device` rempli **par le serveur**, jamais par la charge utile du client |
+| **Rôles** | `Role.deviceKinds?` : un rôle peut n'être tenu que depuis certains appareils (par exemple `Observateur` sur ordinateur seulement) |
+| **Propriétés** | `Property.editableOn` / exigence de capacité : une chaîne n'est modifiable que si l'appareil a `text-input` (aujourd'hui codé en dur dans `tooltip.js`) |
+| **Interaction** | `interaction.byDevice` : surcharges par classe d'appareil (échelle de l'info-bulle, retour de survol, `morph`, pointage au rayon ou au curseur) |
+| **Représentation** | niveaux de qualité par appareil (matériau et animations plus légers sur smartphone) |
+| **Procédures** | une étape peut exiger un appareil ; l'**analyse** regroupe par appareil et par mode (comparaison ordinateur / casque sur la même tâche : la visée expérimentale du projet) |
+| **Agents** | `AgentClass.simulates` : un agent « casque » téléporte, un agent « ordinateur » marche (cf. `locomotion`, phase 4) |
+
+## 4. Détection et confiance
+
+- Le client **déclare** : `deviceKind` estimé, capacités (`navigator.xr.isSessionSupported`, `navigator.maxTouchPoints`, requêtes média `(pointer: coarse)`, `(hover: none)`, taille d'écran,
+  `navigator.userAgentData?.mobile`). **Pas de modèle de casque** (décision du 2026-12-10) : un casque est un `xr-headset`, quel qu'il soit.
+- Le serveur **normalise** : vocabulaire fermé, valeurs inconnues → `other`, tailles bornées (`clean`), jamais de texte libre diffusé tel quel.
+- **Règle de sécurité : le périphérique déclaré ne donne jamais de privilège**, il ne fait que **restreindre ou adapter** (interface, comportement, analyse). Un client qui mentirait sur son appareil ne gagne aucun droit.
+- Le rapport d'analyse marque la source (« déclaré ») ; une session de test peut **forcer** l'appareil (métaadmin, lot 3).
+- **Vie privée** : ne pas enregistrer le `ua` complet dans les sessions, seulement la classe d'appareil et le mode.
+
+## 5. Plan de mise en œuvre proposé
+
+| Étape | Contenu | Taille | Comportement modifié ? |
+|---|---|---|---|
+| **1. Vocabulaire, détection, enregistrement** | `deviceKind` + capacités, `hello` enrichi, normalisation serveur, `device` / `mode` dans `join`, colonnes et regroupements par appareil dans l'analyse et le monitoring | **S** | non (le champ `device` existant reste lisible) |
+| **2. Dans le modèle** | `devices[]` dans le M1, `Role.deviceKinds`, `actor.device` et `event.device` dans `expr.js`, validation, stéréotype `«systemUser»` et import XMI | **M** | seulement avec un domaine qui les déclare |
+| **3. Interaction par appareil** | `interaction.byDevice`, éditabilité des propriétés par capacité (remplace la règle codée en dur), adaptation du client (info-bulle, pupitre, déplacements) | **M** | seulement avec un domaine qui les déclare |
+| **4. Procédures, agents, banc d'essai** | étapes soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » dans le banc d'essai du lot 3 | **S à M** | non |
+
+Les étapes 1 et 2 sont le socle. Total : **M à L**. Comme pour les phases précédentes, **sans domaine déclarant des appareils, le comportement actuel reste identique** (garde-fou : suites d'équivalence).
+
+## 6. Dépendances
+
+- **Lot 2** (`allowedActions`) : décider si les actions autorisées peuvent dépendre de l'appareil (`allowedActions` par classe d'appareil) ou seulement du rôle.
+- **Lot 3** (banc d'essai) : c'est là que « tester comme un casque XR » devient pratique, sans casque.
+- **Vérification** : un vrai casque reste nécessaire pour valider la détection (jamais fait jusqu'ici).
+
+## 7. Décisions et questions ouvertes
+
+**Tranché (2026-12-10)**
+1. **Casques non distingués** : un seul `xr-headset` (ni autonome / relié à un PC, ni modèle). Vocabulaire de base de l'étape 1 : `computer`, `smartphone`, `tablet`, `xr-headset`, `other`.
+2. **Modèle de casque non enregistré** (vie privée et simplicité).
+3. **Attribut ET rôle, par étapes** : l'étape 1 pose l'attribut (classe d'appareil et mode, enregistrés et analysés) ; l'étape 2 le rend lisible par les expressions et le relie à `Role.deviceKinds`.
+
+**Encore ouvert (réglage par défaut retenu tant que rien n'est dit)**
+4. **AR** : un smartphone en réalité augmentée et un casque en passage vidéo gardent leur classe d'appareil, avec `mode = ar` (le mode dit comment on s'en sert).
+5. **Tablettes** : classe `tablet` distincte de `smartphone` dans le vocabulaire (elle peut être fusionnée plus tard sans migration, les deux se comportent pareil au départ).

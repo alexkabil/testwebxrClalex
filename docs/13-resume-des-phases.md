@@ -1,0 +1,104 @@
+# 13 — Résumé des différences entre les phases (0 à 5)
+
+Ce document compare les phases du plan de [06 — métamodèle d'environnement virtuel](06-metamodele-mascaret.md). Chaque phase a été réalisée dans sa propre session, sur sa propre branche git,
+chacune partant de la précédente et commitée. Il s'appuie sur les sections « réalisé et écarts » du document 06 (§§ 10 à 17), pas sur le plan initial.
+
+| Branche | Phase | Commit |
+|---|---|---|
+| `phase-0-metamodele` | 0 | `97815b3` (avec le travail de confort XR qui précédait) |
+| `phase-1-domaine` | 1 | `59163be` |
+| `phase-1b-xmi` | 1b | `0ccc360` |
+| `phase-2-comportements` | 2 | `c34b1d3` |
+| `phase-3-activites` | 3 | `b670cba` |
+| `phase-4-agents` | 4 | `3bb4732` |
+| `phase-5-generateurs` | 5 | `f6ab37e` |
+
+Rien n'est poussé sur GitHub. Chaque branche part de la précédente : la dernière contient tout.
+
+## 1. Vue d'ensemble : une idée par phase
+
+| Phase | Question à laquelle elle répond | Le serveur lit-il le modèle ? | Ce que le modèle PILOTE |
+|---|---|---|---|
+| **0** | Peut-on *décrire* le monde actuel par un modèle ? | non | rien : il décrit |
+| **1** | Peut-on faire *lire* ce modèle au serveur ? | oui (`DOMAIN=`) | la structure des objets (classes, propriétés, droits) et les interfaces générées |
+| **1b** | Peut-on écrire ce modèle dans un *modeleur UML* ? | non (outil séparé) | rien : c'est un convertisseur de fichiers |
+| **2** | Peut-on faire *exécuter* des comportements par le modèle ? | oui | la prise de contrôle des objets (machine à états) |
+| **3** | Peut-on *mesurer des tâches* ? | oui | rien d'obligatoire : le moteur observe les procédures et journalise |
+| **4** | Peut-on faire agir des *participants virtuels* ? | oui | des agents, soumis aux mêmes règles que les humains |
+| **5** | Peut-on *générer* des environnements ? | oui | la création des objets d'une scène (anneaux, grille, semis) |
+
+La progression est celle de MASCARET : structure (VEHA, phases 0–1) → comportement réactif (VEHA, phase 2) → activités (HAVE, phase 3) → agents (*behave*, phase 4) → contraintes spatiales
+(VRX-OCL, phases 2 et 5, par le langage d'expressions).
+
+## 2. Ce qu'apporte chaque phase
+
+### Phase 0 — décrire (aucun comportement modifié)
+- **Nouveau** : `public/js/metamodel.js` (M2 : classes, propriétés, machines, organisation, agents, générateurs, scène ; validation à erreurs précises avec chemin JSON ; héritage ; instanciation),
+  `tools/derive-domain.mjs` (rétro-modélisation d'un `world.json` en domaine M1 + scène M0), `domains/monde-initial.*`.
+- **Garde-fou** : la boucle de vérification reconstruit le monde depuis M1 + M0 et le compare champ à champ (ordre compris). Elle a détecté un défaut de l'outil dès le premier essai.
+- **Limite** : le modèle n'est lu par personne.
+
+### Phase 1 — le serveur lit le domaine
+- **Nouveau** : `server/domain.js`, option `DOMAIN=`, `classId` et `values` dans les objets, `writableBy` appliqué côté serveur, `ActorRef` (humain ou agent), info-bulle / pupitre / inspecteur **générés depuis
+  les propriétés de la classe**, clé `class=` dans l'import de scènes 3D.
+- **Garde-fou** : sans `DOMAIN`, le JSON d'un monde est *octet pour octet* celui d'avant.
+- **Différence avec la phase 0** : le modèle n'est plus seulement un document, il décide de ce qu'un joueur peut modifier.
+
+### Phase 1b — import XMI (outil séparé)
+- **Nouveau** : `tools/xml-safe.mjs` (analyseur XML maison borné, sans dépendance), `tools/xmi-lib.mjs`, `tools/xmi-to-xrm.mjs` (`npm run xmi`), profil UML ([08](08-profil-uml-et-import-xmi.md)),
+  exporteur minimal. **Aucun fichier du serveur ni du client n'est modifié.**
+- **Garde-fou** : XMI hostiles (XXE, « billion laughs », imbrication, taille, 500 mutations) neutralisés.
+- **Limite principale** : aucun vrai export Papyrus / Modelio n'a été lu ; les fixtures sont écrites à la main d'après la structure connue d'UML 2.x. Le premier vrai export demandera sans doute des ajustements.
+
+### Phase 2 — comportements exécutés
+- **Nouveau** : `public/js/expr.js` (langage d'expressions sûr, sans `eval`, à budget borné), `server/behavior.js` (moteur de machines à états), `server/actions.js` (actions opaques nommées).
+  La `SelectionMachine` est maintenant `active` : elle remplace `World.select` / `deselect` / départ d'un joueur.
+- **Garde-fou** : `test/equivalence.test.mjs` rejoue un même scénario avec et sans domaine ; les messages du protocole sont identiques.
+- **Différence avec la phase 1** : la phase 1 décrit *ce qu'est* un objet ; la phase 2 décrit *ce qu'il fait* quand on interagit avec lui.
+
+### Phase 3 — activités et procédures (observation, pas contrainte)
+- **Nouveau** : `server/activity.js` (exécutions de procédures, `feasible`, détours, blocages), journal et analyse **par procédure et par acteur**, panneau « Tâche en cours » pour le joueur, section « Procédures » du monitoring.
+- **Choix structurant** : exécution *individuelle* par défaut (une par participant, pour comparer des personnes), partagée en option. Le moteur **n'empêche jamais** une action hors procédure.
+- **Garde-fou** : sans procédure, aucun message, événement ni colonne en plus.
+
+### Phase 4 — agents
+- **Nouveau** : `server/agents.js` : un agent est un **joueur virtuel** qui passe par les mêmes messages et la même fonction du serveur que les clients, donc les mêmes règles (propriétaire, droits, zone, débit).
+  Perception bornée, comportement par procédure / but / machine, graine déterministe, messages `request` / `inform` à vocabulaire blanc, avatar « AGENT », panneau d'administration.
+- **Intérêt expérimental** : l'analyse compare humains et agents sur la même procédure.
+- **Garde-fou** : sans agent, rien n'est ajouté ; un client ne peut pas se faire passer pour un agent.
+
+### Phase 5 — générateurs
+- **Nouveau** : `server/generators.js` (`ring`, `grid`, `scatter`), `public/js/prng.js` (aléa à graine), contraintes de placement par expressions (nouvelle racine `other`), panneau « Générateurs » de l'administration
+  (aperçu puis application, annulable), `npm run generate`, exemple `domains/anneaux-genere.*`.
+- **Garde-fou** : un générateur configuré reproduit exactement les 24 objets d'origine (test) ; deux exécutions de même graine donnent le même monde, vérifié par une empreinte SHA-256.
+- **Reporté** : `fromTemplate`.
+
+## 3. Ce qui reste constant d'une phase à l'autre
+
+- **Sans option, rien ne change** : `DOMAIN` absent (et, selon la phase, ni procédure, ni agent, ni `generate[]`) donne le comportement d'origine, ce que des tests vérifient à chaque phase.
+- **Rien n'est cru tel quel** : tout ce qui vient d'un fichier ou du réseau est relu champ par champ et borné ; jamais d'`eval` ; erreurs avec chemin JSON.
+- **Fichiers, pas d'éditeur graphique** : le M1 et le M0 s'écrivent à la main (ou s'importent de l'XMI). L'éditeur graphique de modèle reste reporté.
+- **Reproductibilité** : générateurs et agents sont déterministes à partir d'une graine.
+- **16 suites de tests** chaînées dans `npm test` (toutes vertes sur la branche `phase-5-generateurs`, vérifié).
+
+## 4. Écarts avec les décisions de départ, à valider
+
+1. **Persistance (décision n° 5)** : avec un domaine chargé, `world.json` est relu s'il existe (la scène éditée survit au redémarrage, comme avant). Pour repartir de l'état initial du domaine, il faut supprimer ce fichier.
+   La décision visait l'état d'*exécution* (machines, procédures), qui n'est bien pas persisté. Une option `DOMAIN_RESET` a été évoquée, pas faite.
+2. **Droits des propriétés** : `writableBy` remplace l'ancienne règle « seules found / level / tag », mais la règle « il faut tenir l'objet » reste en plus. `Role.allowedActions` n'est toujours pas appliqué.
+3. **Exemple `TrouverLesCibles`** : l'esquisse du document 06 bouclait sans fin ; une tâche mesurable doit finir. Elle devient `Chercher → Evaluer → Etiqueter`, une cible par exécution.
+4. **Expressions** : `self.p.y` n'existe pas (une position est une liste : `self.p[1]` ou `self.y`) ; `not a = b` signifie `not (a = b)`.
+5. **Tests existants modifiés** : deux tests de la phase 1b (phase 2, expressions invalides à l'origine) et une assertion sur la liste des racines d'expressions (phase 5, ajout de `other`). Les autres sont intacts.
+6. **Agents** : pas de manettes ni de rayon visible ; la zone navigable est refusée par le serveur pour les agents seulement (pour un humain, c'est le client qui la borne, comme avant).
+
+## 5. Ce qui n'est pas vérifié
+
+- **Casque VR** : aucune phase n'a été vue dans un casque, seulement dans le navigateur de bureau intégré, sur des copies de données.
+- **Import XMI réel** : jamais testé sur un export Papyrus ou Modelio.
+- **Déterminisme entre machines** : l'empreinte de référence vient de Windows / Node 26 ; jamais comparée à un autre système.
+- **Charge** : agents mesurés une fois hors réseau (20 agents, tick médian 1,6 ms, p95 9,4 ms) ; rien de mesuré sur un PC modeste ni avec le serveur réseau complet.
+- **Interface d'administration** : vérifiée à la main ; pas de test automatisé de l'interface, seulement du protocole.
+
+## 6. Pour la suite
+
+Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6 optionnelle, non lancée), application de `Role.allowedActions`, vérification en casque et sur plusieurs machines.
