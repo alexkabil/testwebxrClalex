@@ -1,0 +1,114 @@
+{
+  "format": "xr-vem-domain",
+  "version": 1,
+  "id": "labo-visite",
+  "name": "Laboratoire (visite)",
+  "description": "Variante de « labo » : les visiteurs regardent et pointent, ils ne peuvent rien prendre (Participant sans select).",
+  "organisation": {
+    "roles": [
+      {
+        "id": "Participant",
+        "actorKind": "any",
+        "allowedActions": [ "hover", "point", "setColor", "rename" ]
+      },
+      {
+        "id": "Editeur",
+        "actorKind": "human"
+      },
+      {
+        "id": "Admin",
+        "actorKind": "human"
+      },
+      {
+        "id": "Moniteur",
+        "actorKind": "human"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "Regler",
+        "description": "Prendre la lentille puis la déclarer réglée.",
+        "mode": "individual",
+        "steps": [
+          {
+            "id": "Prendre",
+            "role": "Participant",
+            "action": "user.select",
+            "on": "Lentille",
+            "description": "Visez la lentille et sélectionnez-la.",
+            "next": [
+              "Declarer"
+            ]
+          },
+          {
+            "id": "Declarer",
+            "role": "Participant",
+            "action": "setProperty:regle",
+            "on": "Lentille",
+            "description": "Réglez « Réglée » sur la lentille que vous tenez.",
+            "pre": [
+              "self.holder = actor"
+            ],
+            "next": []
+          }
+        ]
+      }
+    ]
+  },
+  "classes": [
+    {
+      "id": "Entite",
+      "abstract": true,
+      "properties": [
+        {
+          "name": "regle",
+          "type": "bool",
+          "label": "Réglée",
+          "default": false,
+          "writableBy": [
+            "Participant",
+            "Admin"
+          ]
+        },
+        {
+          "name": "temperature",
+          "type": "float",
+          "label": "Température",
+          "unit": "°C",
+          "range": [
+            -10,
+            40
+          ],
+          "default": 20,
+          "writableBy": [
+            "Participant",
+            "Admin"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Lentille",
+      "extends": "Entite",
+      "representation": {
+        "shape": "sphere",
+        "s": 0.3,
+        "material": {
+          "color": "#9fd8ff",
+          "opacity": 0.6
+        }
+      }
+    },
+    {
+      "id": "Miroir",
+      "extends": "Entite",
+      "representation": {
+        "shape": "box",
+        "s": 0.4,
+        "material": {
+          "color": "#cfd8dc"
+        }
+      }
+    }
+  ]
+}

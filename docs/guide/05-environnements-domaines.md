@@ -1,0 +1,248 @@
+# 5 — Environnements (domaines)
+
+[← Guide](../00-guide-utilisateur.md) · précédent : [4 — Administrer la scène](04-administrer-la-scene.md) · suivant : [6 — Rôles, droits et appareils](06-roles-droits-appareils.md)
+
+**Public** : l’expérimentateur (choisir et charger un environnement) et le développeur (en écrire un).
+
+Un **domaine** décrit un environnement complet : **quelles sortes d’objets existent** (les classes et leurs réglages), **où ils sont au départ**, **qui a le droit de quoi** (les rôles), et éventuellement **quelle tâche mesurer** (procédures), quels **agents** font entrer, quels **générateurs** produisent des objets. Un domaine, ce sont **deux fichiers texte JSON** qui portent le même nom de base :
+
+- `nom.xrm.json` : le **modèle** (M1) : classes, propriétés, rôles, procédures… ;
+- `nom.xrs.json` : la **scène** (M0) : les instances d’objets de départ, les agents, la graine.
+
+**Sans domaine**, l’application fonctionne comme à l’origine : 24 objets d’un monde fixe, sans classes. Un domaine est une **option**.
+
+## 1. Les trois exemples livrés
+
+Ils sont dans le dossier `domains/` :
+
+| Domaine | Contenu (d’après la bibliothèque) | Pour quoi faire |
+|---|---|---|
+| `domains/monde-initial` | 9 classes · 24 objets · 1 procédure · 1 agent · 1 générateur | le monde d’origine décrit par un modèle, avec la tâche `TrouverLesCibles` ; **base de l’expérience du [chapitre 7a](07a-experience-recherche-de-cibles.md)** |
+| `domains/monde-agents` | 9 classes · 24 objets · 1 procédure · **3 agents** · 1 générateur | comparer humains et agents ([chapitre 7b](07b-humains-et-agents.md)) |
+| `domains/anneaux-genere` | 5 classes · 24 objets · 1 procédure · 1 générateur | environnement **généré** à partir d’une graine ([chapitre 7c](07c-environnement-reproductible.md)) |
+
+Et, pour ce guide, dans `docs/guide/exemples/` : `labo` (domaine minimal écrit à la main, section 4), `labo-visite` (le même, avec des droits trop restreints : [chapitre 7d](07d-tester-un-domaine.md)).
+
+## 2. Démarrer sur un domaine
+
+Avec la variable d’environnement `DOMAIN` (chemin du fichier modèle, relatif à votre dossier courant puis à la racine du projet) :
+
+```powershell
+$env:DOMAIN = "domains/monde-initial.xrm.json"; npm start
+```
+
+La scène est le fichier `.xrs.json` du **même nom de base** (ou `DOMAIN_SCENE` pour un autre fichier). Le serveur le dit au démarrage :
+
+```text
+[info] [server] Démarré — HTTPS :8443, HTTP :8080, 24 objets
+[info] [server] Domaine « monde-initial » chargé (7 classes instanciables) : …\domains\monde-initial.xrm.json
+[info] [server] Droits (allowedActions) : Participant limité à 8 action(s), Editeur limité à 2 action(s), Admin limité à 13 action(s), Moniteur limité à 2 action(s) ; …
+[info] [server] Comportements : machine(s) active(s) SelectionMachine — la sélection est exécutée par le modèle
+[info] [server] Procédures : TrouverLesCibles (individual)
+```
+
+Avec un domaine, chaque objet a une **classe**, ses propriétés sont **validées** (type, intervalle, valeurs permises : une valeur hors limites est refusée), et l’**info-bulle**, le **pupitre 3D** et l’**inspecteur** d’administration sont **générés** à partir de la classe.
+
+> **Monde déjà sauvegardé.** Si `data/world.json` existe, il est **relu** (la scène éditée survit au redémarrage). Pour repartir de l’état initial du domaine : `$env:DOMAIN_RESET = "1"` avant `npm start` (l’ancien monde est sauvegardé d’abord dans `data/backups/`), ou supprimez `world.json` (sans le garder).
+
+## 3. Changer de domaine à chaud
+
+Pas besoin de redémarrer ni de déconnecter les joueurs. Dans l’administration, bouton **Domaines…** du panneau **Domaine** :
+
+![Bibliothèque de domaines : « Au changement », Recharger, Sans domaine, liste des domaines valides avec leur contenu, et la ligne du dernier changement avec la sauvegarde du monde](../img/03-domaines-bibliotheque.png)
+
+*Figure — La bibliothèque après le passage de `monde-initial` à `monde-agents`. Le message vert dit : « Domaine « monde-agents » en service : 24 objets ; 0 procédure(s) terminée(s), 0 agent(s) retiré(s), 0 sélection(s) libérée(s). Sauvegarde : 20261211-002500-874. » ; en bas, la liste des sauvegardes du monde.*
+
+1. La bibliothèque liste les domaines des dossiers configurés : `domains/` par défaut, plus `data/derived/` (là où écrivent `npm run derive` et `npm run xmi`). Pour en ajouter : `$env:DOMAINS_DIR = "domains;D:\mes-domaines"` avant `npm start` (dossiers séparés par `;` sous Windows). Chaque domaine est **validé sans être chargé** (✓ / ✗, avec le chemin JSON et la cause de l’erreur).
+2. **Valider** revérifie les fichiers sans rien changer. **Charger** met le domaine en service. **Recharger** relit le domaine en service après une modification à la main. **Sans domaine** revient au monde d’origine.
+3. Réglez **Au changement** : *repartir de l’état initial du domaine* (par défaut) ou *garder les objets actuels* (ramenés dans les classes du nouveau domaine).
+4. Une **confirmation** précise la conséquence, par exemple : « Le monde actuel (24 objets) sera REMPLACÉ par l’état initial du domaine : une sauvegarde est faite avant ; procédures terminées, agents retirés, sélections libérées ; les joueurs restent connectés. »
+
+Garanties constatées :
+
+- **Tout ou rien.** Un domaine invalide ne change rien et renvoie l’erreur précise ; un identifiant piégé (`..`, chemin absolu) est refusé.
+- **Sauvegarde du monde avant chaque changement** : `data/backups/<horodatage>/` contient `world.json` (le monde tel qu’il était) et `meta.json` (l’opération, le domaine de départ et d’arrivée). Les 10 dernières sont gardées (`DOMAIN_BACKUPS`). **Il n’y a pas encore de bouton « restaurer »** : pour revenir en arrière, arrêtez le serveur, copiez `backups/<id>/world.json` sur `data/world.json` et relancez.
+- **Les joueurs restent connectés** : ils reçoivent le nouveau domaine, leur info-bulle est reconstruite ; les procédures en cours sont terminées, les agents du domaine précédent retirés.
+- **Pendant un enregistrement**, le changement est **refusé** sauf si l’on coche « même pendant un enregistrement ».
+
+Détails et protocole : [docs/14](../14-rechargement-et-bibliotheque-de-domaines.md).
+
+## 4. Écrire un domaine à la main
+
+Exemple minimal et **fonctionnel** (rejoué : validé par l’outil, passé au banc d’essai, chargé par le serveur et joué). Il décrit un laboratoire : une classe mère `Entite` (deux propriétés), deux classes concrètes `Lentille` et `Miroir`, les quatre rôles standard, et une procédure de deux étapes. Fichier `docs/guide/exemples/labo.xrm.json` :
+
+<!-- verifie: domaine -->
+```json
+{
+  "format": "xr-vem-domain", "version": 1, "id": "labo", "name": "Laboratoire",
+  "description": "Domaine minimal écrit à la main pour le guide : une lentille, un miroir, une procédure de deux étapes.",
+  "organisation": {
+    "roles": [
+      { "id": "Participant", "actorKind": "any" },
+      { "id": "Editeur", "actorKind": "human" },
+      { "id": "Admin", "actorKind": "human" },
+      { "id": "Moniteur", "actorKind": "human" }
+    ],
+    "procedures": [
+      { "id": "Regler", "description": "Prendre la lentille puis la déclarer réglée.", "mode": "individual",
+        "steps": [
+          { "id": "Prendre", "role": "Participant", "action": "user.select", "on": "Lentille",
+            "description": "Visez la lentille et sélectionnez-la.", "next": ["Declarer"] },
+          { "id": "Declarer", "role": "Participant", "action": "setProperty:regle", "on": "Lentille",
+            "description": "Réglez « Réglée » sur la lentille que vous tenez.", "pre": ["self.holder = actor"], "next": [] }
+        ] }
+    ]
+  },
+  "classes": [
+    { "id": "Entite", "abstract": true, "properties": [
+        { "name": "regle", "type": "bool", "label": "Réglée", "default": false, "writableBy": ["Participant", "Admin"] },
+        { "name": "temperature", "type": "float", "label": "Température", "unit": "°C", "range": [-10, 40], "default": 20, "writableBy": ["Participant", "Admin"] } ] },
+    { "id": "Lentille", "extends": "Entite",
+      "representation": { "shape": "sphere", "s": 0.3, "material": { "color": "#9fd8ff", "opacity": 0.6 } } },
+    { "id": "Miroir", "extends": "Entite",
+      "representation": { "shape": "box", "s": 0.4, "material": { "color": "#cfd8dc" } } }
+  ]
+}
+```
+
+Lecture :
+
+- **`classes`** : `Entite` est **abstraite** (on n’en crée pas d’objet) et porte deux **propriétés** que toutes les classes filles héritent : `regle` (booléen) et `temperature` (décimal borné de −10 à 40, en °C). `writableBy` dit **quels rôles** ont le droit de les modifier. `representation` dit à quoi l’objet ressemble (forme, taille en mètres, matière).
+- **`organisation.roles`** : les quatre rôles que tiennent les sessions du serveur. Sans `allowedActions`, un rôle est **sans restriction** (voir le [chapitre 6](06-roles-droits-appareils.md)).
+- **`procedures`** : `Regler`, en deux étapes ; `pre` est une **condition** écrite dans le petit langage d’expressions du projet (ici : « l’objet est tenu par l’acteur »). Une erreur de syntaxe dans une expression est une erreur du modèle, avec sa position.
+
+Fichier `docs/guide/exemples/labo.xrs.json` : la **scène**, avec trois objets et l’attribution des rôles aux sessions (`any-player` = tout joueur) :
+
+<!-- verifie: scene -->
+```json
+{
+  "format": "xr-vem-scene", "version": 1, "domain": "labo", "name": "Paillasse",
+  "instances": [
+    { "id": "obj-0", "class": "Lentille", "label": "Lentille A", "p": [-1, 1.2, -2], "values": { "regle": false, "temperature": 21 } },
+    { "id": "obj-1", "class": "Lentille", "label": "Lentille B", "p": [0, 1.2, -2], "values": { "temperature": 24.5 } },
+    { "id": "obj-2", "class": "Miroir", "label": "Miroir", "p": [1, 1.2, -2] }
+  ],
+  "assignments": [
+    { "role": "Participant", "who": "any-player" },
+    { "role": "Admin", "who": "admin" },
+    { "role": "Moniteur", "who": "monitor" }
+  ]
+}
+```
+
+### Vérifier, puis charger
+
+1. **Valider** (erreurs précises : chemin JSON + cause) :
+
+   ```powershell
+   npm run derive -- --verify docs/guide/exemples/labo.xrm.json docs/guide/exemples/labo.xrs.json
+   ```
+
+   ```text
+   ✓ domaine « labo » (3 classes) et scène (3 instances) valides → monde de 3 objets
+   ```
+
+   Une faute est signalée avec son emplacement. Exemple réel, en inversant l’intervalle de `temperature` (`[40, -10]`) :
+
+   ```text
+   ✗ domaine invalide :
+      • classes[0].properties[1].range : min supérieur à max
+   ```
+
+2. **Passer le banc d’essai** (voir le [chapitre 7d](07d-tester-un-domaine.md)) : `npm run bench -- docs/guide/exemples/labo.xrm.json` (résultat : « ✔ OK », 12,1 s).
+3. **Démarrer le serveur dessus** :
+
+   ```powershell
+   $env:DATA_DIR = "$env:TEMP\xr-guide-5"; $env:DOMAIN = "docs/guide/exemples/labo.xrm.json"; npm start
+   ```
+
+   ```text
+   [info] [server] Démarré — HTTPS :8443, HTTP :8080, 3 objets
+   [info] [server] Domaine « labo » chargé (2 classes instanciables) : …\docs\guide\exemples\labo.xrm.json
+   [info] [server] Droits : aucun rôle restreint (allowedActions vides : tout est permis)
+   [info] [server] Comportements : aucune machine active — règles de sélection intégrées
+   [info] [server] Procédures : Regler (individual)
+   ```
+
+   Dans le jeu, la lentille tenue affiche *Réglée* et *Température* : l’info-bulle est **générée** (figure du [chapitre 7d](07d-tester-un-domaine.md)).
+
+### Si le modèle est invalide au démarrage
+
+Le serveur **ne démarre pas** et dit où (code de sortie 1). Exemple réel (le même défaut, au démarrage) :
+
+```text
+Erreur de modèle :
+  …\casse.xrm.json — classes[0].properties[1].range : min supérieur à max
+
+Serveur non démarré : corrigez le modèle (option DOMAIN=…\casse.xrm.json).
+```
+
+Un fichier introuvable donne « modèle (M1) introuvable ». Toutes les erreurs sont listées, pas seulement la première ; les clés inconnues ne sont que des avertissements. Voir aussi le [dépannage](09-depannage.md).
+
+### Aller plus loin dans l’écriture
+
+- Types de propriété (`bool`, `int`, `float`, `string`, `enum`, `color`, `ref`), intervalles, `valueLabels`, ce que génère l’interface pour chacun : [docs/07](../07-guide-modelisation-de-domaine.md) § 9.
+- Gardes, contraintes et machines à états : [docs/09](../09-comportements-et-contraintes.md) ; procédures : [docs/10](../10-activites-et-procedures.md) ; agents : [docs/11](../11-agents.md) ; générateurs : [docs/12](../12-generateurs.md).
+- Attacher un modèle 3D à une classe (`class=` dans le nom du nœud) : [7e](07e-importer-une-scene-fbx.md).
+
+## 5. Décrire un monde existant : `npm run derive`
+
+Pour obtenir un domaine **à partir d’un monde déjà construit** (par exemple celui que vous avez édité dans l’administration), l’outil `derive` lit un `world.json` et écrit un modèle et une scène, puis **vérifie** qu’ils reconstruisent **exactement** le monde. Sur le monde d’origine (sans rien écrire) :
+
+```powershell
+npm run derive -- --default --dry
+```
+
+```text
+Monde analysé : 24 objets
+Modèle dérivé : 7 classes concrètes + 2 classes mères, 17 instance(s) avec surcharges, 1 générateur(s)
+   Cube                     ← Interactable   4 instance(s), 3 avec surcharges
+   Sphere                   ← Interactable   4 instance(s), 3 avec surcharges
+   …
+✓ vérification : M1 + M0 reconstruisent exactement le monde d'origine (objets, paramètres, réglages)
+```
+
+Sans `--dry`, `npm run derive` lit `data/world.json` (en **lecture seule**) et écrit `data/derived/monde-derive.xrm.json` et `.xrs.json` : ce dossier fait partie de la bibliothèque, le domaine apparaît donc tout de suite dans **Domaines…**. Options : `npm run derive -- mon-monde.json --name mon-domaine --out dossier`. Essayé sur une copie d’un monde de 27 objets (modèles importés compris) : « 10 classes concrètes + 3 classes mères » et la vérification est réussie. Code de sortie 0 (réussi), 1 (modèle invalide ou monde différent), 2 (fichier ou argument invalide).
+
+> Un monde aux matériaux variés donne **beaucoup de classes** (une par signature de matériau et d’animation) : exact mais bavard. Un domaine dérivé sert de point de départ qu’on simplifie à la main.
+
+## 6. Importer un modèle UML (XMI)
+
+Un domaine peut aussi s’écrire dans un **modeleur UML** (Papyrus, Modelio…) avec un petit **profil UML** (stéréotypes `«entityClass»`, `«composition»`, `«roleClass»`…), puis s’importer. Essayé sur la fixture `test/fixtures/xmi/modelio-labo.xmi` :
+
+```powershell
+npm run xmi -- test/fixtures/xmi/modelio-labo.xmi --out "$env:TEMP\xmi" --name labo-modelio
+```
+
+```text
+Conversion XMI → domaine XR-VEM (modelio-labo.xmi)
+  6 classe(s) dont 1 abstraite(s), 12 propriété(s), 2 relation(s), 0 contrainte(s), 2 énumération(s)
+  1 machine(s) à états (4 états, 4 transitions), 6 rôle(s), 1 agent(s), 0 instance(s) dans la scène
+  Profil XR-VEM : appliqué («entityClass» × 5, «agentClass» × 1, «roleClass» × 2, «topologicalProperty» × 1, «xrProperty» × 3, «composition» × 1)
+Stéréotypes manquants (1) :
+   • Class « Microscope » : «entityClass» absent (ligne 61) — convertie quand même
+Éléments ignorés (6) :   …
+Avertissements (9) :     …
+✓ domaine valide (validateDomain)
+Écrit : …\labo-modelio.xrm.json, .xrs.json, .conversion.json, .conversion.txt
+```
+
+Le convertisseur est **tolérant** : ce qu’il ne comprend pas est **ignoré et listé** dans le rapport (éléments ignorés, stéréotypes manquants, avertissements : ici un intervalle inversé, un type inconnu, une action hors vocabulaire…). Il est aussi **sûr** : un fichier XMI est lu par un analyseur XML borné ; essayé sur un fichier piégé (`test/fixtures/xmi/hostile-xxe.xmi`), il refuse (`✗ Conversion impossible : déclaration « <!DOCTYPE » refusée : les DTD et les entités sont interdites`, ligne 3 colonne 1).
+
+Puis on vérifie et on charge comme un autre domaine :
+
+```powershell
+npm run derive -- --verify "$env:TEMP\xmi\labo-modelio.xrm.json" "$env:TEMP\xmi\labo-modelio.xrs.json"
+```
+
+```text
+✓ domaine « labo-modelio » (6 classes) et scène (0 instances) valides → monde de 0 objets
+```
+
+Le banc d’essai (`--static`) classe ce domaine en « avertissement » : sa scène est vide (« le monde construit ne contient aucun objet »). C’est le rôle du banc : dire ce qui manque avant le chargement.
+
+L’export inverse écrit un XMI minimal à partir d’un domaine : `npm run xmi -- --export domains/monde-initial.xrm.json --out dossier` (écrit `monde-initial.xmi` ; les procédures et générateurs ne sont pas exportés).
+
+> **Limite importante.** Les deux XMI d’exemple sont **écrits à la main « dans le style »** de Papyrus et de Modelio : **aucun vrai export** de ces logiciels n’a été lu, et le modeleur n’est pas encore choisi. Le premier vrai export demandera sans doute des ajustements du profil. La spécification du profil est dans [docs/08](../08-profil-uml-et-import-xmi.md).
+
+Ensuite : [6 — Rôles, droits et appareils](06-roles-droits-appareils.md).
