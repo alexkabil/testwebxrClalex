@@ -25,6 +25,9 @@
 //   {"ts","e":"step.end","runId","procedureId","step","role","actor","pre","post","durationMs"}    étape accomplie
 //   {"ts","e":"procedure.end","runId","procedureId","status","actors","durationMs","pending?"}     success | stopped | abandoned | timeout
 // ActorRef = { kind: 'human' | 'agent', id } : l'analyse distingue les humains des agents.
+// Appareil (lot A, docs/15-appareil-utilisateur-systeme.md) : `join`, `mode` et `system` portent `kind` (computer | smartphone | tablet | xr-headset | other) et `caps`
+// quand le client les a déclarés ; `system` = la classe d'appareil change en cours de session. Jamais l'agent utilisateur complet ni un modèle de casque. Sans ces champs
+// (client ancien), l'analyse ne produit ni `system`, ni `modeSec`, ni `byDevice`, ni colonnes d'appareil : les sorties sont celles d'avant.
 // Agents (phase 4, docs/11-agents.md) : tout événement d'un agent porte `actorKind: 'agent'` (même format que celui d'un humain) ; `agent.msg` (message
 // request / inform), `agent.state` (état de la machine d'un agent). Sans agent, rien ne change : ni champ, ni colonne.
 
@@ -402,6 +405,9 @@ export function analyze(rec, opts = {}) {
   const labelOf = (id) => labels.get(id) ?? id;
   const domainChanges = events.filter((e) => e.e === 'domain.change').map((e) => ({ ts: e.ts, op: e.op ?? null, from: e.from ?? null, to: e.to ?? null }));
 
+  // lot A : l'enregistrement contient-il des informations d'appareil ? (sinon : aucune sortie nouvelle, rien ne change)
+  const hasSystem = events.some((e) => (e.e === 'join' || e.e === 'mode' || e.e === 'system') && typeof e.kind === 'string');
+
   // les joueurs : tous ceux qui ont rejoint ou bougé
   const users = new Map();
   for (const e of events) {
@@ -443,6 +449,7 @@ export function analyze(rec, opts = {}) {
 
   const objects = selectedObjectsOccurrence(perUserSelections);
   const proc = procedureStats(events, rec.procedures, endTs, (r) => (users.get(r.id)?.name ?? r.id));   // phase 3 : null sans procédure
+  const byDevice = hasSystem ? deviceStats(out, events, startTs, endTs, proc, opts) : null;   // lot A : null sans information d'appareil
   if (proc) {
     for (const u of out) {
       const mine = proc.runs.filter((r) => r.actors.some((a) => a.id === u.id));
@@ -467,8 +474,105 @@ export function analyze(rec, opts = {}) {
       denied: out.reduce((t, u) => t + u.selection.denied, 0),
     },
     ...(proc ? { procedures: proc } : {}),
+    ...(byDevice ? { byDevice } : {}),   // lot A : par classe d'appareil et par mode (absent sans information d'appareil)
     ...(domainChanges.length ? { domainChanges } : {}),   // lot 1 : changements de domaine pendant la session (absent sinon)
     ...(out.some((u) => u.kind === 'agent') ? { agents: agentStats(out, proc, events, endTs, opts) } : {}),
+  };
+}
+
+/* ------------------------------------------------------------------ appareil (lot A) */
+const DEVICE_MODES = ['desktop', 'vr', 'ar'];
+const DEVICE_KIND_ORDER = ['computer', 'smartphone', 'tablet', 'xr-headset', 'other', 'unknown', 'agent'];   // « unknown » : appareil non déclaré (client ancien) ; « agent » : un agent n'a pas d'appareil
+
+/**
+ * La chronologie d'appareil d'UN joueur : des segments { kind, mode, startTs, endTs } entre son arrivée et son départ (ou la fin de l'enregistrement).
+ * La classe et le mode viennent des événements join / mode / system (`kind` quand il est déclaré). Même définition de la présence que `connectedSec`
+ * (les segments recouvrent exactement la présence). Un agent est « agent », un joueur sans déclaration « unknown ».
+ */
+function deviceTimeline(userEvents, startTs, endTs, isAgent) {
+  let kind = isAgent ? 'agent' : 'unknown', caps = null, mode = 'desktop', since = null;
+  const segs = [];
+  const cut = (ts) => { if (since !== null && ts > since) segs.push({ kind, mode, startTs: since, endTs: ts }); if (since !== null) since = ts; };
+  const apply = (e) => { if (!isAgent && typeof e.kind === 'string') { kind = e.kind; if (Array.isArray(e.caps)) caps = e.caps; } };
+  for (const e of userEvents) {
+    if (e.e === 'join') { if (since === null) since = e.existing ? startTs : e.ts; apply(e); }
+    else if (e.e === 'mode') { cut(e.ts); mode = DEVICE_MODES.includes(e.mode) ? e.mode : 'desktop'; apply(e); }
+    else if (e.e === 'system') { cut(e.ts); apply(e); }
+    else if (e.e === 'leave') { cut(e.ts); since = null; }
+  }
+  cut(endTs);
+  return { segs, kind, caps };
+}
+
+/**
+ * Comparaison par CLASSE D'APPAREIL et par MODE (lot A) : distance marchée, téléportations, temps immobile, sélections, refus, réglages de paramètres et,
+ * s'il y a des procédures, réussite / durée / détours par exécution. Chaque joueur est découpé en segments (classe, mode) ; chaque événement est attribué au segment
+ * qui le contient (une exécution de procédure, au segment où elle COMMENCE). La source est « déclarée » : le serveur ne peut pas vérifier l'appareil.
+ * Aux frontières entre deux segments, un pas de marche à cheval n'est compté dans aucun des deux (écart < 1 s de marche par changement de mode).
+ * Modifie les joueurs de `users` : ajoute `system` et `modeSec`.
+ */
+function deviceStats(users, events, startTs, endTs, proc, opts) {
+  const byUid = new Map();
+  for (const e of events) if (e.uid) { let l = byUid.get(e.uid); if (!l) byUid.set(e.uid, l = []); l.push(e); }
+  const groups = new Map();                                   // « classe|mode » -> cumul
+  const group = (kind, mode) => {
+    const key = `${kind}|${mode}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = { kind, mode, uids: new Set(), connectedMs: 0, walkedM: 0, teleportM: 0, teleports: 0, idleSec: 0, activeSec: 0, selections: 0, denied: 0, params: 0, runs: [] });
+    return g;
+  };
+  for (const u of users) {
+    const mine = byUid.get(u.id) ?? [];
+    const { segs, kind, caps } = deviceTimeline(mine, startTs, endTs, u.kind === 'agent');
+    const modeSec = { desktop: 0, vr: 0, ar: 0 };
+    const kindsSeen = [], modesSeen = [];
+    segs.forEach((sg, i) => {
+      modeSec[sg.mode] += sg.endTs - sg.startTs;
+      if (!kindsSeen.includes(sg.kind)) kindsSeen.push(sg.kind);
+      if (!modesSeen.includes(sg.mode)) modesSeen.push(sg.mode);
+      const last = i === segs.length - 1;
+      const inSeg = (ts) => ts >= sg.startTs && (ts < sg.endTs || (last && ts <= sg.endTs));
+      const g = group(sg.kind, sg.mode);
+      g.uids.add(u.id);
+      g.connectedMs += sg.endTs - sg.startTs;
+      const track = trackOf(mine, u.id).filter((p) => inSeg(p.ts));
+      const tele = mine.filter((e) => e.e === 'teleport' && inSeg(e.ts)).map((e) => e.ts);
+      const d = distanceTravelled(track, tele, opts), idle = idleTime(track, opts);
+      g.walkedM += d.walkedM; g.teleportM += d.teleportM; g.teleports += d.teleports; g.idleSec += idle.idleSec; g.activeSec += idle.activeSec;
+      for (const e of mine) {
+        if (!inSeg(e.ts)) continue;
+        if (e.e === 'select') g.selections++;
+        else if (e.e === 'deny') g.denied++;
+        else if (e.e === 'param') g.params++;
+      }
+      if (proc) {
+        const who = u.kind === 'agent' ? 'agent' : 'human';
+        for (const r of proc.runs) if (inSeg(r.startTs) && r.actors.some((x) => x.kind === who && x.id === u.id)) g.runs.push(r);
+      }
+    });
+    u.modeSec = { desktop: round(modeSec.desktop / 1000, 1), vr: round(modeSec.vr / 1000, 1), ar: round(modeSec.ar / 1000, 1) };
+    u.system = u.kind === 'agent' || kind === 'unknown' ? null : { kind, caps: caps ?? [], modes: modesSeen, ...(kindsSeen.length > 1 ? { kinds: kindsSeen } : {}), declared: true };
+  }
+  const metrics = (list) => {
+    const runs = list.flatMap((g) => g.runs);
+    const idle = list.reduce((t, g) => t + g.idleSec, 0), active = list.reduce((t, g) => t + g.activeSec, 0);
+    const ok = runs.filter((r) => r.success);
+    return {
+      users: new Set(list.flatMap((g) => [...g.uids])).size,
+      connectedSec: round(list.reduce((t, g) => t + g.connectedMs, 0) / 1000, 1),
+      walkedM: round(list.reduce((t, g) => t + g.walkedM, 0)), teleportM: round(list.reduce((t, g) => t + g.teleportM, 0)), teleports: list.reduce((t, g) => t + g.teleports, 0),
+      idleSec: round(idle, 2), idleRatio: idle + active ? round(idle / (idle + active), 3) : 0,
+      selections: list.reduce((t, g) => t + g.selections, 0), denied: list.reduce((t, g) => t + g.denied, 0), params: list.reduce((t, g) => t + g.params, 0),
+      ...(proc ? { procedures: { runs: runs.length, success: ok.length, successRate: runs.length ? round(ok.length / runs.length, 3) : null, durationSec: stats(ok.map((r) => r.durationSec)), detours: runs.reduce((t, r) => t + r.detours, 0), detoursPerRun: runs.length ? round(runs.reduce((t, r) => t + r.detours, 0) / runs.length, 2) : null } } : {}),
+    };
+  };
+  const kinds = [...new Set([...groups.values()].map((g) => g.kind))].sort((a, b) => (DEVICE_KIND_ORDER.indexOf(a) + 1 || 99) - (DEVICE_KIND_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b));
+  return {
+    source: 'declared',   // estimé et déclaré par le client, jamais vérifié
+    byKind: kinds.map((kind) => {
+      const list = [...groups.values()].filter((g) => g.kind === kind);
+      return { kind, ...metrics(list), modes: DEVICE_MODES.filter((m) => list.some((g) => g.mode === m)).map((m) => ({ mode: m, ...metrics(list.filter((g) => g.mode === m)) })) };
+    }),
   };
 }
 
@@ -515,6 +619,7 @@ const csvCell = (v) => {
 const csv = (rows) => `﻿${rows.map((r) => r.map(csvCell).join(',')).join('\r\n')}\r\n`;   // BOM : Excel lit correctement l'UTF-8
 
 const PROC_USER_COLS = ['actor_kind', 'proc_runs', 'proc_success', 'proc_failed', 'proc_total_s', 'proc_detours', 'proc_blocked'];
+const DEVICE_USER_COLS = ['device_kind', 'mode_desktop_s', 'mode_vr_s', 'mode_ar_s'];   // lot A : AJOUTÉES À LA FIN, seulement si l'enregistrement contient des informations d'appareil
 
 /** Une ligne par joueur. Avec des procédures (phase 3), les colonnes `actor_kind`, `proc_*` sont AJOUTÉES à la fin ; sans procédure, rien ne change. */
 export function usersCsv(a) {
@@ -522,10 +627,12 @@ export function usersCsv(a) {
   const withKind = !withProc && !!a.agents;   // phase 4 : des agents sans procédure → seule la colonne actor_kind est ajoutée (à la fin)
   const head = ['user_id', 'name', 'device', 'connected_s', 'walked_m', 'teleport_m', 'teleports', 'idle_s', 'active_s', 'idle_ratio', 'idle_periods', 'longest_idle_s',
     'selections', 'distinct_objects', 'hold_total_s', 'hold_avg_s', 'hold_max_s', 'denied', 'takeovers', 'lost_to_takeover', 'hover_total_s', 'first_selection_after_join_s', 'errors'];
-  return csv([withProc ? [...head, ...PROC_USER_COLS] : withKind ? [...head, 'actor_kind'] : head, ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
+  const withDev = !!a.byDevice;
+  return csv([[...(withProc ? [...head, ...PROC_USER_COLS] : withKind ? [...head, 'actor_kind'] : head), ...(withDev ? DEVICE_USER_COLS : [])], ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
     u.idle.periods, u.idle.longestSec, u.selection.count, u.selection.distinctObjects, u.selection.totalHoldSec, u.selection.avgHoldSec, u.selection.maxHoldSec, u.selection.denied,
     u.selection.takeovers, u.selection.lostToTakeover, u.hover.totalSec, u.selection.firstSelectionAfterJoinSec, u.errors,
-    ...(withProc ? [u.procedures?.kind ?? 'human', u.procedures?.runs ?? 0, u.procedures?.success ?? 0, u.procedures?.failed ?? 0, u.procedures?.totalSec ?? 0, u.procedures?.detours ?? 0, u.procedures?.blocked ?? 0] : withKind ? [u.kind ?? 'human'] : [])])]);
+    ...(withProc ? [u.procedures?.kind ?? 'human', u.procedures?.runs ?? 0, u.procedures?.success ?? 0, u.procedures?.failed ?? 0, u.procedures?.totalSec ?? 0, u.procedures?.detours ?? 0, u.procedures?.blocked ?? 0] : withKind ? [u.kind ?? 'human'] : []),
+    ...(withDev ? [u.kind === 'agent' ? 'agent' : (u.system?.kind ?? 'unknown'), u.modeSec?.desktop ?? 0, u.modeSec?.vr ?? 0, u.modeSec?.ar ?? 0] : [])])]);
 }
 
 const iso = (ts) => (Number.isFinite(ts) ? new Date(ts).toISOString() : '');

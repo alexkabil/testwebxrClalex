@@ -3,7 +3,7 @@
 Ce dossier garde la trace des développements **volontairement non faits pour l'instant**, avec de quoi les reprendre sans repartir de zéro. Il complète
 [docs/13-resume-des-phases.md](../docs/13-resume-des-phases.md) (ce qui est fait) et [docs/06-metamodele-mascaret.md](../docs/06-metamodele-mascaret.md) (la conception).
 
-Dernière mise à jour : 2026-12-10.
+Dernière mise à jour : 2026-12-10 (lot A réalisé).
 
 ## 1. Repoussés sur décision de l'utilisateur
 
@@ -25,14 +25,14 @@ Dernière mise à jour : 2026-12-10.
 |---|---|---|
 | 1 | Rechargement à chaud des domaines et bibliothèque de domaines (`lot-1-rechargement`) | en cours |
 | 2 | Application de `Role.allowedActions` (absent / vide = tout permis) | prévu |
-| A | **Stéréotype utilisateur-système, étape 1** : vocabulaire d'appareil (`computer`, `smartphone`, `tablet`, `xr-headset`, `other`), détection côté client, normalisation côté serveur, enregistrement et analyse par appareil et par mode (casques non distingués ; aucun comportement modifié) — [détail](stereotype-utilisateur-systeme.md) | validé, après le lot 1 |
+| A | **Stéréotype utilisateur-système, étape 1** : vocabulaire d'appareil (`computer`, `smartphone`, `tablet`, `xr-headset`, `other`), détection côté client, normalisation côté serveur, enregistrement et analyse par appareil et par mode (casques non distingués ; aucun comportement modifié) — [détail](stereotype-utilisateur-systeme.md) | **réalisé** sur `lot-a-appareil` (docs/15, docs/06 § 19) ; casque / iPhone / iPad réels jamais essayés |
 | 3 | **Banc d'essai de domaine** avec un rôle *métaadmin* : charger un environnement avec toutes ses couches (rôles, objets, comportements, procédures, agents, générateurs), le vérifier couche par couche et le jouer « en tant que » un rôle donné | prévu, après les lots 1, A et 2 |
 
 ## 4. À décider (pas encore tranché)
 
 | Sujet | Question | Remarque |
 |---|---|---|
-| **Stéréotype utilisateur-système**, étapes 2 à 4 | étape 1 validée (lot A) ; la suite (appareil lisible par les expressions et `Role.deviceKinds`, interaction par appareil, procédures / agents / banc d'essai) reste à lancer | M à L au total. Décidé : casques non distingués, appareil à la fois attribut et rôle par étapes. Détail : [stereotype-utilisateur-systeme.md](stereotype-utilisateur-systeme.md). |
+| **Stéréotype utilisateur-système**, étapes 2 à 4 | étape 1 **réalisée** (lot A) ; la suite (appareil lisible par les expressions et `Role.deviceKinds`, interaction par appareil, procédures / agents / banc d'essai) reste à lancer | M à L au total. Décidé : casques non distingués, appareil à la fois attribut et rôle par étapes. Détail : [stereotype-utilisateur-systeme.md](stereotype-utilisateur-systeme.md). |
 | **Éditeur graphique du M1** | le veut-on, et quand ? | Taille L (2 à 3 lots). Nécessite le lot 1. Pas de test automatisé d'interface. |
 | **Imports multi-domaines** | un domaine doit-il pouvoir en réutiliser un autre ? | M à L : espaces de noms, collisions d'identifiants, migration de `classId`. `imports` est accepté aujourd'hui mais non résolu. |
 | **Nouvelles actions 3D** (`move`, `spawn`, `despawn`, `playClip`) | nécessaires pour des comportements riches (le tiroir de l'article glisse) ? | Refusées aujourd'hui dans une machine active. |
@@ -43,7 +43,7 @@ Dernière mise à jour : 2026-12-10.
 
 ## 5. Non vérifié (dette de vérification)
 
-- Casque VR : aucune phase n'a été vue dans un casque (navigateur de bureau seulement).
+- Casque VR : aucune phase n'a été vue dans un casque (navigateur de bureau seulement). Lot A : la détection d'appareil n'a été vue que sur ordinateur et en émulation mobile du navigateur intégré ; jamais sur un casque, un iPhone, un iPad ni une tablette Android réels.
 - Import XMI : jamais lu un vrai export Papyrus / Modelio ; le profil dépend du modeleur choisi.
 - Déterminisme des générateurs et des agents : empreinte de référence calculée sur Windows / Node 26, jamais comparée à un autre système.
 - Charge : agents mesurés une fois hors réseau (20 agents) ; rien sur un PC modeste ni avec le serveur complet.

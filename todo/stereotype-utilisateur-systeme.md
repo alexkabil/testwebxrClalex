@@ -1,6 +1,6 @@
 # Stéréotype « utilisateur-système » (appareil : ordinateur, smartphone, casque XR, autre)
 
-**Statut : proposition validée en partie le 2026-12-10, rien n'est implémenté.** Décisions de l'utilisateur : (1) on commence par l'**étape 1** du § 5 ;
+**Statut : proposition validée en partie le 2026-12-10. L'ÉTAPE 1 (lot A) est RÉALISÉE sur la branche `lot-a-appareil` (voir [docs/15](../docs/15-appareil-utilisateur-systeme.md) et docs/06 § 19) ; les étapes 2 à 4 ne sont pas faites.** Décisions de l'utilisateur : (1) on commence par l'**étape 1** du § 5 ;
 (2) **on ne distingue pas les casques** entre eux (pas de casque autonome / relié à un PC, pas de modèle Quest / Pico : un seul `xr-headset`) ; (3) l'appareil est **à la fois un attribut et un rôle**, introduits **par étapes**
 (attribut lisible par les expressions d'abord, `Role.deviceKinds` ensuite). But : pouvoir **discriminer les interactions et les comportements** selon le système que l'utilisateur tient en main
 (navigateur sur ordinateur, smartphone, casque XR, autre à ajouter), et **comparer** ces conditions dans l'analyse.
@@ -69,7 +69,7 @@ L'existant (`desktop` / `xr`) est un mélange des deux. Le stéréotype porte la
 
 | Étape | Contenu | Taille | Comportement modifié ? |
 |---|---|---|---|
-| **1. Vocabulaire, détection, enregistrement** | `deviceKind` + capacités, `hello` enrichi, normalisation serveur, `device` / `mode` dans `join`, colonnes et regroupements par appareil dans l'analyse et le monitoring | **S** | non (le champ `device` existant reste lisible) |
+| **1. Vocabulaire, détection, enregistrement** — **FAIT (lot A, 2026-12-10)** | `deviceKind` + capacités, `hello` enrichi, normalisation serveur, `device` / `mode` dans `join`, colonnes et regroupements par appareil dans l'analyse et le monitoring | **S** | non (le champ `device` existant reste lisible) |
 | **2. Dans le modèle** | `devices[]` dans le M1, `Role.deviceKinds`, `actor.device` et `event.device` dans `expr.js`, validation, stéréotype `«systemUser»` et import XMI | **M** | seulement avec un domaine qui les déclare |
 | **3. Interaction par appareil** | `interaction.byDevice`, éditabilité des propriétés par capacité (remplace la règle codée en dur), adaptation du client (info-bulle, pupitre, déplacements) | **M** | seulement avec un domaine qui les déclare |
 | **4. Procédures, agents, banc d'essai** | étapes soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » dans le banc d'essai du lot 3 | **S à M** | non |
@@ -92,3 +92,13 @@ Les étapes 1 et 2 sont le socle. Total : **M à L**. Comme pour les phases pré
 **Encore ouvert (réglage par défaut retenu tant que rien n'est dit)**
 4. **AR** : un smartphone en réalité augmentée et un casque en passage vidéo gardent leur classe d'appareil, avec `mode = ar` (le mode dit comment on s'en sert).
 5. **Tablettes** : classe `tablet` distincte de `smartphone` dans le vocabulaire (elle peut être fusionnée plus tard sans migration, les deux se comportent pareil au départ).
+
+## 8. État après le lot A (étape 1)
+
+**Fait** (détail : [docs/15](../docs/15-appareil-utilisateur-systeme.md), docs/06 § 19) : vocabulaire fermé partagé (`public/js/system.js`), détection côté client, `system` dans `hello` et `mode`, normalisation et mémorisation côté serveur (`user.system`), enregistrement (`kind`, `caps`, événement `system`), analyse par appareil et par mode (`byDevice`, `modeSec`, colonnes CSV conditionnelles), monitoring. **Aucun comportement modifié, aucun privilège.**
+
+**Tranché en route (à valider)** : (a) un ordinateur relié à un casque déclare `xr-headset` pendant la VR et redevient `computer` ensuite ; (b) AR : classe conservée (décision n° 4 confirmée) ; (c) groupes d'analyse `unknown` (non déclaré) et `agent` hors vocabulaire fermé ; (d) les capacités par classe sont des estimations.
+
+**Reste à faire (étapes 2 à 4)** : `devices[]` dans le M1, `Role.deviceKinds`, `actor.device` / `event.device` / `hasCap` dans les expressions, stéréotype `«systemUser»` et import XMI ; `interaction.byDevice`, éditabilité des propriétés par capacité (remplace la règle codée en dur de `tooltip.js`) ; étapes de procédure soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » (lot 3).
+
+**Dette de vérification** : détection jamais essayée sur un casque, un iPhone, un iPad ou une tablette Android réels (agents utilisateurs plausibles + émulation mobile du navigateur intégré seulement) ; la VR n'a pas été entrée.

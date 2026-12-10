@@ -15,6 +15,7 @@ import { Tooltip } from './tooltip.js';
 import { PointAlert } from './pointalert.js';
 import { mixColors } from './colormix.js';
 import { Fade } from './fade.js';
+import { detectSystem, readEnv, systemForMode } from './system.js';
 
 installErrorHooks();
 
@@ -304,7 +305,7 @@ net
     $('swatch').style.background = m.color;
     $('me-name').textContent = $('me-name2').textContent = m.name;
     log('info', 'net', `Vous êtes ${m.name} (${m.color})`, { send: false, color: m.color });
-    if (me.mode !== 'desktop') net.send({ t: 'mode', mode: me.mode });
+    if (me.mode !== 'desktop') net.send({ t: 'mode', mode: me.mode, system: sysFor(me.mode) });
     setStatus();
   })
   // lot 1 : le serveur a changé de domaine À CHAUD. On reste connecté : seul ce qui dépend du domaine est reconstruit (classes pour l'info-bulle et le
@@ -403,7 +404,10 @@ net
   })
   .on('close', () => { setStatus(); });
 
-net.connect({ token, name: nameInput.value.trim(), device: 'desktop', ua: navigator.userAgent });
+// lot A : appareil DÉCLARÉ (estimation, jamais vérifiée par le serveur ; voir system.js). `device` reste envoyé tel quel pour les serveurs anciens.
+let sysBase = detectSystem(readEnv(window));
+const sysFor = (mode) => (mode === 'desktop' ? sysBase : systemForMode(sysBase.kind, mode));   // la page 2D garde la détection fine ; VR / AR : valeurs par mode
+net.connect({ token, name: nameInput.value.trim(), device: 'desktop', ua: navigator.userAgent, system: sysBase });
 
 /* ------------------------------------------------------------------ XR */
 const supports = { vr: false, ar: false };
@@ -425,6 +429,13 @@ async function probeXR() {
   try { supports.vr = await navigator.xr.isSessionSupported('immersive-vr'); } catch (e) { log('warn', 'xr', `isSessionSupported(vr): ${e.message}`); }
   try { supports.ar = await navigator.xr.isSessionSupported('immersive-ar'); } catch { /* AR non supporté */ }
   log('info', 'xr', `WebXR : VR ${supports.vr ? 'oui' : 'non'}, AR ${supports.ar ? 'oui' : 'non'}`);
+  // lot A : la sonde WebXR peut préciser la classe d’appareil (agent inconnu + WebXR immersif sans toucher = casque) ; on le redéclare seulement si elle change
+  const refined = detectSystem(readEnv(window, { vr: supports.vr, ar: supports.ar }));
+  if (refined.kind !== sysBase.kind) {
+    sysBase = refined;
+    net.hello.system = sysBase;
+    if (me.mode === 'desktop') net.send({ t: 'mode', mode: 'desktop', system: sysBase });
+  }
   setStatus();
 }
 probeXR();
@@ -455,7 +466,7 @@ renderer.xr.addEventListener('sessionstart', () => {
   $('overlay').classList.add('hidden');
   hud.dirty = true;
   log('info', 'xr', `Session ${ar ? 'AR (passthrough)' : 'VR'} démarrée`);
-  net.send({ t: 'mode', mode: me.mode });
+  net.send({ t: 'mode', mode: me.mode, system: sysFor(me.mode) });
   const s = renderer.xr.getSession();
   s?.addEventListener('visibilitychange', () => log('info', 'xr', `Visibilité session : ${s.visibilityState}`));
 });
@@ -467,7 +478,7 @@ renderer.xr.addEventListener('sessionend', () => {
   controls.resetDesktopCamera();
   me.mode = 'desktop';
   log('info', 'xr', 'Session XR terminée');
-  net.send({ t: 'mode', mode: 'desktop' });
+  net.send({ t: 'mode', mode: 'desktop', system: sysFor('desktop') });
 });
 
 let lastPointedBy = '';

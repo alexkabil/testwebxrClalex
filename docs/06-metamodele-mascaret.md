@@ -926,3 +926,43 @@ des dossiers configurés ; l'administration les désigne **par identifiant, jama
 - **Liens symboliques** : le contrôle est testé **sous Windows seulement** (le test s'ignore si le système interdit la création du lien) ; jamais sous Linux / macOS.
 - **Charge** : changement mesuré avec 24 objets, 3 agents ; non mesuré avec 200 objets, 20 agents et de nombreux joueurs (le changement est synchrone).
 - **Interface d'administration** : vérifiée à la main, pas de test automatisé de l'interface (seulement du protocole).
+
+---
+
+## 19. Lot A : réalisé et écarts (stéréotype utilisateur-système, étape 1)
+
+**Savoir de quel système l'utilisateur se sert, l'enregistrer et l'analyser, sans rien changer au comportement.** Spécification complète : **[15 — l'appareil de l'utilisateur](15-appareil-utilisateur-systeme.md)** ; conception d'ensemble et étapes suivantes : [todo/stereotype-utilisateur-systeme.md](../todo/stereotype-utilisateur-systeme.md).
+Les 18 suites précédentes passent **sans modification** ; 2 suites s'ajoutent (20).
+
+### 19.1 Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Vocabulaire et détection | `public/js/system.js` (**nouveau**) | `KINDS`, `MODES`, `CAPS` (fermés) ; `normalizeSystem`, `capsFor`, `systemForMode`, `detectSystem(env)` (pur, injectable), `readEnv(window)` |
+| Client | `public/js/main.js` | `system` dans `hello` et dans chaque `mode` ; redéclaration si la sonde WebXR change la classe ; `device: 'desktop'` et `ua` envoyés comme avant |
+| Serveur | `server/index.js`, `server/agents.js` | `user.system = { kind, mode, caps, declared }` ; événement `system` si la classe change ; `system` dans `/api/state` (clients qui en ont un) ; agents : `system: null` ; messages diffusés inchangés |
+| Enregistrement | `server/recorder.js` | `kind` / `caps` dans `join` (y compris joueurs déjà connectés) et `mode` ; événement `system` |
+| Analyse | `server/analysis.js` | par joueur `system`, `modeSec` ; `byDevice` (classe puis mode) ; colonnes CSV `device_kind`, `mode_desktop_s`, `mode_vr_s`, `mode_ar_s` en fin — **seulement** si l'enregistrement contient un appareil |
+| Monitoring | `public/js/monitor.js`, `public/monitor.html` | colonne « Appareil », section « Par appareil et par mode » |
+| Tests | `system.test.mjs` (**92**), `system-e2e.test.mjs` (**72**) | voir `npm test` (20 suites) |
+
+### 19.2 Décisions prises en cours de route (à valider)
+
+1. **Ordinateur relié à un casque** : en entrant en VR le client déclare `xr-headset`, au retour à la page 2D il redéclare sa classe de base (`computer`). Le temps en VR est donc attribué à `xr-headset` dans `byDevice`. Alternative non retenue : garder `computer` et ne mettre que le mode à `vr` (le consigne disait « une session `immersive-vr` implique `xr-headset`»).
+2. **AR** : la classe est conservée, seul le mode change (décision n° 4 du todo).
+3. **`unknown` et `agent`** : deux groupes de `byDevice` hors vocabulaire fermé, pour les joueurs sans déclaration (client ancien, déclaration invalide) et les agents ; `unknown` ≠ `other` (`other` est une déclaration).
+4. **Événement `system`** seulement si la classe **change** après une première déclaration ; un premier `kind` arrivé par un message `mode` (client sans `hello.system`) n'en produit pas (le `mode` porte déjà `kind`).
+5. **Une exécution de procédure compte pour la période où elle commence** ; une période = (classe, mode) d'un joueur ; la marche aux frontières n'est comptée dans aucune période (< 1 s de marche par changement).
+6. **Capacités = estimations par classe et par mode** (`capsFor`), affinées côté client (portable tactile : `pointer:touch` en plus ; sans `navigator.vibrate` : pas de `haptics`). Rien n'en dépend côté serveur.
+7. **Règle 6 de détection** (agent inconnu + WebXR immersif + pas de toucher → casque) : choix du lot, pas dans la consigne ; elle n'agit que sur un agent non reconnu.
+8. **Tests existants modifiés : aucun** (`package.json` : deux suites ajoutées à `npm test`, script `test:system`). Fichiers existants modifiés : `index.js`, `agents.js`, `recorder.js`, `analysis.js`, `main.js`, `monitor.*`.
+
+### 19.3 Ce qui n'est PAS fait (hors périmètre)
+
+Appareil lisible par les expressions (`actor.device`), `Role.deviceKinds`, import XMI du stéréotype `«systemUser»`, interaction ou représentation par appareil, agents qui simulent un appareil, banc d'essai (étapes 2 à 4 et lot 3). Distinction entre casques : volontairement absente.
+
+### 19.4 Non vérifié
+
+- **Casque, iPhone, iPad, tablette Android réels** : jamais. Les règles de détection sont testées sur des agents utilisateurs plausibles écrits à la main ; vérifié en vrai sur le navigateur de bureau (`computer`) et sur l'émulation mobile du navigateur intégré (agent Android, points de contact, pointeur grossier → `smartphone`). La session VR n'a pas été **entrée** : le message `mode vr` a été simulé (monitoring : « VR », « casque XR »).
+- **Détection d'un casque d'un modèle inconnu** (règle 6) : jamais vue.
+- **Charge** : aucune mesure (le calcul `byDevice` découpe chaque joueur en périodes ; non mesuré sur un très long enregistrement).

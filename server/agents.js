@@ -198,7 +198,8 @@ export class AgentRuntime {
     const now = this.now();
     const conn = { virtual: true, ws: null, ip: 'agent', msgIn: 0, msgOut: 0, isMonitor: false, isAdmin: false, alive: true, user: null, captured: null, onMessage: null };
     const user = {
-      id, name, device: 'agent', mode: 'desktop', xr: false, ua: 'agent', rtt: null, fps: null, pose: null, poseDirty: false,
+      id, name, device: 'agent', mode: 'desktop', xr: false, ua: 'agent', system: null,   // lot A : un agent n’a pas d’appareil (regroupé sous « agent » dans l’analyse)
+      rtt: null, fps: null, pose: null, poseDirty: false,
       connectedAt: now, errors: 0, bucket: 30, bucketAt: now, conn, agentId: defId, agentClass: cls.id, extraRoles: o.role ? [o.role] : [],
     };
     conn.user = user;

@@ -16,6 +16,7 @@ import { readBody } from './admin.js';
 import { Domain, DomainError, loadDomainFiles, sceneFileFor, resolveDomainPath } from './domain.js';
 import { createEngines, createDomainHost, writeBackup } from './domainhost.js';
 import { DomainLibrary } from './domainlib.js';
+import { normalizeSystem, normalizeMode } from '../public/js/system.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -91,7 +92,7 @@ const recApi = createRecApi({
   rec, slog,
   snapshot: () => ({   // ce que l'enregistrement doit savoir au démarrage : la scène, les joueurs déjà connectés (et, phase 3, les procédures)
     objects: world.liteObjects(),
-    users: [...world.users.values()].map((u) => ({ uid: u.id, name: u.name, color: u.color, device: u.device, mode: u.mode, pose: u.pose ? headInfo(u.pose.h) : null })),
+    users: [...world.users.values()].map((u) => ({ uid: u.id, name: u.name, color: u.color, device: u.device, mode: u.mode, ...(u.system ? { system: { kind: u.system.kind, caps: u.system.caps } } : {}), pose: u.pose ? headInfo(u.pose.h) : null })),
     ...(activity ? activity.recordingSnapshot() : {}),
   }),
 });
@@ -297,6 +298,7 @@ function snapshot() {
   const users = [...world.users.values()].map((u) => ({
     ...world.publicUser(u),
     ip: u.conn.ip, rtt: u.rtt, fps: u.fps, xr: u.xr, mode: u.mode, ua: u.ua,
+    ...(u.system ? { system: { kind: u.system.kind, mode: u.system.mode, caps: u.system.caps, declared: true } } : {}),   // lot A : appareil DÉCLARÉ (monitoring seulement ; jamais diffusé aux joueurs)
     head: u.pose?.h ?? null, hands: u.pose?.c ?? [],
     sel: [...world.objects.values()].filter((o) => o.sel === u.id).map((o) => o.id),
     connectedAt: u.connectedAt, msgIn: u.conn.msgIn, msgOut: u.conn.msgOut, errors: u.errors,
@@ -331,11 +333,15 @@ function handleClientMessage(conn, msg) {
       device: clean(msg.device, 16) || 'desktop',
       mode: 'desktop', xr: false,
       ua: clean(msg.ua, 160),
+      system: null,
       rtt: null, fps: null, pose: null, poseDirty: false,
       connectedAt: Date.now(), errors: 0,
       bucket: 30, bucketAt: Date.now(),
     });
     conn.user = u;
+    // lot A : l’appareil DÉCLARÉ (jamais cru pour un droit : il ne sert qu’à l’analyse et, plus tard, à adapter l’interface). Client ancien : rien n’est envoyé, rien ne change.
+    const declared = normalizeSystem(msg.system);
+    if (declared) u.system = { kind: declared.kind, mode: 'desktop', caps: declared.caps, declared: true };
     send(conn, {
       t: 'welcome', id: u.id, color: u.color, name: u.name,
       users: [...world.users.values()].filter((x) => x.id !== u.id).map((x) => world.publicUser(x)),
@@ -352,7 +358,7 @@ function handleClientMessage(conn, msg) {
       poseHz: POSE_HZ,
     });
     broadcast({ t: 'join', user: world.publicUser(u) }, u.id);
-    rec.record({ e: 'join', uid: u.id, name: u.name, color: u.color, device: u.device });
+    rec.record({ e: 'join', uid: u.id, name: u.name, color: u.color, device: u.device, ...(u.system ? { kind: u.system.kind, caps: u.system.caps } : {}) });
     slog('info', 'net', `${u.name} connecté (${u.device}, ${conn.ip}) — couleur ${u.color}`, u, { pub: true });
     if (activity) track(() => activity.actorJoined(world.actorOf(u.id)));   // procédures à démarrage automatique
     return;
@@ -536,10 +542,16 @@ function handleClientMessage(conn, msg) {
       if (Number.isFinite(msg.fps)) user.fps = Math.round(msg.fps);
       break;
     case 'mode': {
-      const mode = ['desktop', 'vr', 'ar'].includes(msg.mode) ? msg.mode : 'desktop';
+      const mode = normalizeMode(msg.mode);
       user.mode = mode; user.xr = mode !== 'desktop';
       user.device = user.xr ? 'xr' : 'desktop';
-      rec.record({ e: 'mode', uid: user.id, mode });
+      // lot A : appareil déclaré avec le mode (optionnel). Sans `system`, un client ancien garde exactement le comportement d’avant.
+      const declared = normalizeSystem(msg.system);
+      const before = user.system?.kind;
+      if (declared) user.system = { kind: declared.kind, mode, caps: declared.caps, declared: true };
+      else if (user.system) user.system = { ...user.system, mode };
+      if (user.system && before !== undefined && before !== user.system.kind) rec.record({ e: 'system', uid: user.id, kind: user.system.kind, caps: user.system.caps });   // la classe a changé en cours de session
+      rec.record({ e: 'mode', uid: user.id, mode, ...(user.system ? { kind: user.system.kind, caps: user.system.caps } : {}) });
       slog('info', 'xr', `${user.name} passe en mode ${mode}`, user, { pub: true });
       broadcast({ t: 'user', user: world.publicUser(user) });
       break;

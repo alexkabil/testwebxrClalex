@@ -42,6 +42,10 @@ function addLog(e) {
 /* ----------------------------------------------------------------- état */
 function sw(color) { return `<span class="sw" style="background:${esc(color)};color:${esc(color)}"></span>`; }
 
+/** Classes d’appareil (lot A) : le vocabulaire est celui de public/js/system.js ; « unknown » = non déclaré (client ancien), « agent » = un agent n’a pas d’appareil. */
+const KIND_FR = { computer: 'ordinateur', smartphone: 'smartphone', tablet: 'tablette', 'xr-headset': 'casque XR', other: 'autre', unknown: 'non déclaré', agent: 'agent' };
+const MODE_FR = { desktop: 'page 2D', vr: 'VR', ar: 'AR' };
+
 function renderState() {
   const s = state;
   $('s-up').textContent = dur(s.uptime);
@@ -60,12 +64,12 @@ function renderState() {
   const have = new Set([...sel.options].map((o) => o.value));
   for (const [id, u] of seenUsers) if (!have.has(id)) { const o = document.createElement('option'); o.value = id; o.textContent = u.name; sel.appendChild(o); }
 
-  $('clients').innerHTML = s.users.length ? `<table><thead><tr><th>Joueur</th><th>Mode</th><th>IP</th><th>RTT</th><th>FPS</th><th>Msgs</th><th>Err.</th><th>Sélection</th></tr></thead><tbody>${
+  $('clients').innerHTML = s.users.length ? `<table><thead><tr><th>Joueur</th><th>Mode</th><th title="Classe d’appareil DÉCLARÉE par le client (estimation, non vérifiée)">Appareil</th><th>IP</th><th>RTT</th><th>FPS</th><th>Msgs</th><th>Err.</th><th>Sélection</th></tr></thead><tbody>${
     s.users.map((u) => {
       const rttCls = u.rtt == null ? '' : u.rtt > 120 ? 'err' : u.rtt > 50 ? 'warn' : 'ok';
       const fpsCls = u.fps == null ? '' : u.fps < 30 ? 'err' : u.fps < 55 ? 'warn' : 'ok';
       return `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b>${u.agent ? ' <span class="kind agent">agent</span>' : ''}<br><small style="color:var(--dim)">${esc(u.id)} · ${dur(s.ts - u.connectedAt)}</small></td>
-        <td>${u.agent ? 'AGENT' : esc(u.mode.toUpperCase())}</td><td title="${esc(u.ua)}">${esc(u.ip)}</td>
+        <td>${u.agent ? 'AGENT' : esc(u.mode.toUpperCase())}</td><td title="${u.system ? `déclaré par le client : ${esc(u.system.caps.join(' '))}` : 'non déclaré'}">${u.system ? esc(KIND_FR[u.system.kind] ?? u.system.kind) : '–'}</td><td title="${esc(u.ua)}">${esc(u.ip)}</td>
         <td class="${rttCls}">${u.rtt ?? '–'} ms</td><td class="${fpsCls}">${u.fps ?? '–'}</td>
         <td>${u.msgIn}↓ ${u.msgOut}↑</td><td class="${u.errors ? 'err' : ''}">${u.errors}</td>
         <td>${u.sel.map((id) => esc(s.objects.find((o) => o.id === id)?.label ?? id)).join(', ') || '–'}</td></tr>`;
@@ -334,8 +338,24 @@ async function showAnalysis(id) {
         `<tr><td>${esc(u.name)}</td><td>${esc(s.label)}</td><td>${hhmmss(s.startTs)}</td><td class="num">${f1(s.sec)}</td><td>${{ deselect: 'désélection', leave: 'départ du joueur', end: 'fin de l’enregistrement' }[s.closedBy] ?? s.closedBy}</td></tr>`).join('')}</tbody></table>` : '<div class="hint">Aucune sélection.</div>'}
     ${procAnalysisHtml(a, f1, pct)}
     ${agentAnalysisHtml(a, f1)}
+    ${deviceAnalysisHtml(a, f1, pct)}
     <div class="hint">La marche est mesurée par pas d’une seconde (précision ≈ ±1 m sur une session courte) ; les téléportations sont comptées à part. « Immobile » : moins de 15 cm par seconde pendant au moins 2 s ; tourner la tête ne compte pas comme un mouvement.</div>
   </div>`;
+}
+
+/** Par classe d’appareil et par mode (lot A) : vide si l’enregistrement ne contient aucune information d’appareil (l’affichage d’avant ne change pas). */
+function deviceAnalysisHtml(a, f1, pct) {
+  const B = a.byDevice;
+  if (!B) return '';
+  const D = (s) => (s?.n ? `${f1(s.mean)} (${f1(s.min)}–${f1(s.max)})` : '–');
+  const hasProc = B.byKind.some((k) => k.procedures);
+  const row = (label, m, cls = '') => `<tr class="${cls}"><td>${label}</td><td class="num">${m.users}</td><td class="num">${mmss(m.connectedSec)}</td><td class="num">${f1(m.walkedM)}</td><td class="num">${m.teleports}</td><td class="num">${f1(m.idleSec)} s (${pct(m.idleRatio)})</td><td class="num">${m.selections}</td><td class="num">${m.denied}</td><td class="num">${m.params}</td>${
+    hasProc ? `<td class="num">${m.procedures ? `${m.procedures.success}/${m.procedures.runs}` : '–'}</td><td class="num">${m.procedures ? D(m.procedures.durationSec) : '–'}</td><td class="num">${m.procedures?.detoursPerRun ?? '–'}</td>` : ''}</tr>`;
+  return `<h3>Par appareil et par mode</h3>
+    <table><thead><tr><th>Appareil · mode</th><th class="num">Joueurs</th><th class="num">Présence</th><th class="num">Marche (m)</th><th class="num">Téléport.</th><th class="num">Immobile</th><th class="num">Sélections</th><th class="num">Refus</th><th class="num">Réglages</th>${
+      hasProc ? '<th class="num">Procédures réussies</th><th class="num">Durée d’une réussite (moy. min–max, s)</th><th class="num">Détours par exécution</th>' : ''}</tr></thead><tbody>${
+      B.byKind.flatMap((k) => [row(`<b>${esc(KIND_FR[k.kind] ?? k.kind)}</b>`, k, 'sum'), ...k.modes.map((m) => row(`<span style="margin-left:14px;color:var(--dim)">${esc(MODE_FR[m.mode] ?? m.mode)}</span>`, m))]).join('')}</tbody></table>
+    <div class="hint">Appareil <b>déclaré</b> par le navigateur du joueur (estimation d’après l’agent utilisateur, l’écran tactile et WebXR : le serveur ne peut pas le vérifier ; aucun modèle de casque n’est enregistré). Chaque joueur est découpé en périodes (appareil, mode) ; une exécution de procédure compte pour la période où elle commence.</div>`;
 }
 
 /** Humains et agents comparés (phase 4) : vide sans agent. */
