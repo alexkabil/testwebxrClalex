@@ -107,11 +107,13 @@ export function organisationTemplate() {
     ],
     procedures: [{
       id: 'TrouverLesCibles',
-      description: 'Protocole expérimental implicite : tenir un objet, puis régler « trouvé », la confiance et l\'étiquette (paramètres fictifs).',
+      description: 'Trouver une cible : la tenir, la déclarer « trouvée », puis lui donner une étiquette (protocole expérimental de l’application d’origine).',
+      mode: 'individual', autoStart: false,
       preconditions: [], postconditions: [],
       steps: [
-        { id: 'Chercher', role: 'Participant', action: 'user.select', on: 'Interactable', pre: [], post: ['self.holder = actor'], next: ['Evaluer'] },
-        { id: 'Evaluer', role: 'Participant', action: 'setProperty:found', on: 'Interactable', pre: ['self.holder = actor'], post: ['self.found'], next: ['Chercher'] },
+        { id: 'Chercher', role: 'Participant', action: 'user.select', on: 'Interactable', description: 'Visez un objet et sélectionnez-le (gâchette ou clic).', pre: [], post: ['self.holder = actor'], next: ['Evaluer'] },
+        { id: 'Evaluer', role: 'Participant', action: 'setProperty:found', on: 'Interactable', description: 'Réglez « Trouvé » sur l’objet que vous tenez.', pre: ['self.holder = actor'], preText: ['tenir l’objet (le sélectionner)'], post: ['self.found'], next: ['Etiqueter'] },
+        { id: 'Etiqueter', role: 'Participant', action: 'setProperty:tag', on: 'Interactable', description: 'Donnez une étiquette à l’objet (cible, leurre ou neutre).', pre: ['self.holder = actor', 'self.found'], preText: ['tenir l’objet (le sélectionner)', 'l’objet doit être déclaré trouvé'], post: ["self.tag != 'none'"], next: [] },
       ],
     }],
   };

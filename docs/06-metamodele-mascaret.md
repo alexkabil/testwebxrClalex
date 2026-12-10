@@ -1,6 +1,6 @@
 # 06 — Un métamodèle d'environnement virtuel instanciable et adaptable (démarche MASCARET)
 
-> **Statut : les phases 0, 1, 1b et 2 sont réalisées** (voir § 10 à § 13, [07 — guide de modélisation](07-guide-modelisation-de-domaine.md), [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md) et [09 — comportements et contraintes](09-comportements-et-contraintes.md)) ; les phases 3 à 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
+> **Statut : les phases 0, 1, 1b, 2 et 3 sont réalisées** (voir § 10 à § 14, [07 — guide de modélisation](07-guide-modelisation-de-domaine.md), [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md), [09 — comportements et contraintes](09-comportements-et-contraintes.md) et [10 — activités et procédures](10-activites-et-procedures.md)) ; les phases 4 à 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
 > l'application actuelle, et la liste des interfaces et fichiers à modifier. Il est rangé dans la sauvegarde `xr-multi-backup-2026-12-09`
 > comme demandé.
 >
@@ -388,7 +388,7 @@ sequenceDiagram
 | `public/js/expr.js` ✅ | langage de contraintes : analyseur, AST, évaluateur à budget, bibliothèque de prédicats spatiaux (§ 3.4) — phase 2, § 13 |
 | `server/domain.js` | chargement et indexation des M1 : héritage résolu, références vérifiées, instanciation de classes → objets |
 | `server/behavior.js` ✅ | **BehaviorEngine** : machines à états par entité, file d'événements, exécuteur d'actions — phase 2, § 13 |
-| `server/activity.js` | **ActivityEngine** : procédures, étapes, rôles, pré/post-conditions, journal d'exécution |
+| `server/activity.js` ✅ | **ActivityEngine** : procédures, étapes, rôles, pré/post-conditions, journal d'exécution — phase 3, § 14 |
 | `server/agents.js` | **AgentRuntime** : agents côté serveur (§ 6.5) |
 | `server/generators.js` | générateurs d'environnement (`ring`, `grid`, `scatter`, `fromTemplate`) |
 | `server/actions.js` ✅ | registre des **comportements opaques** (liste blanche de fonctions nommées) — phase 2 |
@@ -396,7 +396,7 @@ sequenceDiagram
 | `tools/derive-domain.mjs` | rétro-modélisation (§ 4, étapes 3–4) |
 | `tools/xmi-to-xrm.mjs` + `xmi-lib.mjs` + `xml-safe.mjs` ✅ | import d'un XMI UML → `.xrm.json` (phase 1b, § 12) |
 | `public/js/modeleditor.js` + panneau dans `admin.html` | éditeur de M1 dans l'interface d'administration |
-| `test/metamodel.test.mjs` ✅, `expr.test.mjs` ✅, `behavior.test.mjs` ✅, `equivalence.test.mjs` ✅, `activity.test.mjs`, `agents.test.mjs` | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
+| `test/metamodel.test.mjs` ✅, `expr.test.mjs` ✅, `behavior.test.mjs` ✅, `equivalence.test.mjs` ✅, `activity.test.mjs` ✅, `activity-e2e.test.mjs` ✅, `agents.test.mjs` | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
 | `docs/07-…` | guide de modélisation de domaine |
 
 ### 6.2 Fichiers existants à modifier
@@ -518,7 +518,7 @@ Si vous me fournissez l'article de 2004, je mettrai à jour les paquetages `acti
 | **1** ✅ | classes + héritage, instanciation, `classId` dans les objets, inspecteur / tooltip générés depuis les propriétés ; **`AgentClass` et `ActorRef` (humain \| agent) dans le M2 et dans les interfaces dès maintenant** | « une classe = une interface » ; import 3D lié aux classes ; le modèle ne suppose jamais « acteur = humain » | M |
 | **1b** ✅ | **profil UML (stéréotypes) + `tools/xmi-to-xrm.mjs`** : import d'un XMI Papyrus / Modelio / MASCARET → `.xrm.json`, avec rapport de ce qui n'a pas pu être converti | un M1 écrit dans un modeleur UML devient un domaine chargeable | M |
 | **2** ✅ | `expr.js` (contraintes) + `behavior.js` (machines) ; migration de la sélection | comportements éditables sans code ; la prise de contrôle devient un modèle | L |
-| **3** | `activity.js` : rôles, procédures, pré/post, HUD « tâche en cours », **journal et analyse par procédure** (priorité : expérimentation) | protocoles expérimentaux déclaratifs et mesurés (qui a trouvé quoi, en combien de temps, avec quels détours) | L |
+| **3** ✅ | `activity.js` : rôles, procédures, pré/post, HUD « tâche en cours », **journal et analyse par procédure** (priorité : expérimentation) | protocoles expérimentaux déclaratifs et mesurés (qui a trouvé quoi, en combien de temps, avec quels détours) | L |
 | **4** | `agents.js` : agents serveur, perception, communication (le socle d'interface existe depuis la phase 1) | participants virtuels guidés par le modèle, mêmes événements que les humains | L |
 | **5** | `generators.js` ; éditeur graphique de modèle dans l'admin (**reporté** : le M1 est édité par fichiers et validé par schéma) | environnements générés ; édition confortable plus tard | M |
 | **6** *(optionnel)* | génération assistée, multi-domaines | | M |
@@ -698,3 +698,53 @@ strictement identique** (vérifié par `test/equivalence.test.mjs`). Spécificat
 - **Édition de machines dans l'administration** : non (le M1 s'écrit par fichiers).
 - **Casque (VR)** : non vérifié. Navigateur de bureau : le client charge `expr.js` et se connecte à un serveur `DOMAIN=` sans erreur de console ; la prise de contrôle n'a pas été jouée à la main dans l'interface (couverte par l'équivalence de protocole).
 - **Mesure de charge** : `select` / `deselect` ≈ 0,01 ms sur 200 objets ; non mesuré avec beaucoup de machines temporelles.
+
+---
+
+## 14. Phase 3 : ce qui a été réalisé, et les écarts avec ce document
+
+**Les procédures sont suivies et mesurées.** Avec un domaine qui déclare `organisation.procedures`, le serveur instancie un `ActivityEngine` (`server/activity.js`) : il suit chaque exécution étape par étape, journalise dans
+l'enregistrement et alimente l'analyse. Il **observe sans jamais refuser** une action (pas d'*enforcement*). **Sans `DOMAIN` (ou sans procédure) : aucun moteur, aucun message, aucun événement, aucune colonne en plus**
+(`test/activity-e2e.test.mjs` § 5, `test/equivalence.test.mjs`). Spécification complète, modèle d'exécution, formats : **[10 — activités et procédures](10-activites-et-procedures.md)**.
+
+### Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Moteur | `server/activity.js` (**nouveau**) | exécutions **individuelles** (défaut : une par participant) ou **partagées** ; `feasible(étape, acteur) → { ok, missing[] }` ; `notify(événement)` fait avancer l'étape dont l'action est observée et dont la postcondition est vraie ; détours (`repeat`, `out-of-order`, `off-model`, `role`), essais ratés, blocages, délai limite, arrêt, abandon au départ ; rôles de session + `scene.assignments` ; acteurs `ActorRef` humain / agent (`registerAgent`) |
+| Métamodèle | `public/js/metamodel.js` | procédure : `mode`, `autoStart`, `timeLimitSec`, `entry` ; étape : `description`, `preText` (texte lisible des préconditions) ; clés inconnues signalées ; `parseStepAction` |
+| Serveur | `server/index.js`, `server/admin.js` | notifications après `select`, `deselect`, `setParam` ; arrivée / départ ; messages `step` ; `/api/proc` (GET, `start`, `stop`) ; `a:procedure` ; `activity` dans `/api/state` ; minuterie 1 s |
+| Journal | `server/recorder.js` | en-tête `{type:'procedures'}` (le modèle) ; événements `procedure.start/end`, `step.start/ready/end/attempt/detour/blocked` ; exécutions déjà en cours reprises au démarrage de l'enregistrement ; `/api/rec/<id>/procedures.csv` et `steps.csv` |
+| Analyse | `server/analysis.js` | `procedureStats` : par exécution, procédure, étape, acteur et genre d'acteur ; `procedures.csv`, `steps.csv` ; colonnes `actor_kind`, `proc_*` **ajoutées à la fin** de `joueurs.csv` seulement s'il y a des procédures |
+| Client | `public/js/main.js`, `hud.js`, `index.html` | panneau « Tâche en cours » (HTML à l'écran, carte fixée à la tête en VR, jamais cliquable) |
+| Monitoring | `public/js/monitor.js`, `monitor.html` | section « Procédures » (démarrer / arrêter, exécutions en cours : acteur humain ou agent, étape, état, détours) ; analyse : tableaux par procédure / étape / acteur / exécution |
+| Exemple | `tools/derive-lib.mjs` → `domains/monde-initial.xrm.json` | `TrouverLesCibles` : Chercher → Evaluer → Etiqueter (voir écarts) |
+| Tests | `activity.test.mjs` (**97**), `activity-e2e.test.mjs` (**46**) | voir `npm test` (12 suites) |
+
+### Décisions prises en cours de route (à valider)
+
+1. **Exécution individuelle par défaut, partagée en option** (`mode`). Individuelle : chaque participant a SON exécution, indépendante : c'est ce qu'il faut pour comparer des personnes (ou des agents) sur la même tâche. Partagée : une seule exécution, n'importe qui tenant le rôle peut faire l'étape, les arrivants la rejoignent. Le coût de la seconde était faible (une exécution = un ensemble d'acteurs).
+2. **Une exécution se termine** par : succès (étape sans suite accomplie, ou postconditions de la procédure vraies), `stopped`, `abandoned` (le dernier acteur part), `timeout` (`timeLimitSec`). Une boucle du modèle (`A → B → A`) ne se termine donc que par arrêt, délai ou postcondition de procédure.
+3. **Les `pre` ne sont pas évaluées « avant l'action » mais en continu** : le moteur réévalue la faisabilité de chaque étape active après chaque événement et chaque seconde ; la précondition rapportée par `step.end` est celle **juste avant** l'action. Sinon `self.holder = actor` serait fausse pour l'étape « désélectionner ».
+4. **Une action refusée par le serveur n'est pas un événement** : le moteur n'est prévenu que des actions acceptées. Un détour est donc une action *possible* mais hors procédure.
+5. **Une étape bloquée** = active, jamais faisable (précondition jamais satisfaite) ; signalée après 30 s (`step.blocked`) et, à la fin de l'exécution, par `procedure.end.pending` : l'analyse lit les deux.
+6. **Un événement par action** : `setParam` produit `user.param` ; l'action d'étape `setProperty:found` (ou `property.changed:found`, `user.param:found`) l'observe. Les changements de propriété **faits par le modèle** (machines) ne sont pas des actions de l'acteur : ils ne font avancer aucune étape, mais déclenchent une réévaluation.
+7. **`pre` / `post` avec `self`** = l'entité visée (`on`, sous-classes comprises) : une étape est faisable s'il existe **au moins une** entité qui satisfait toutes les `pre` (`candidates`) ; `missing` décrit l'entité la plus proche de les satisfaire. Texte lisible : `preText[i]`, à défaut l'expression.
+8. **Les rôles d'un acteur** = ceux de sa session (`Participant`, `Editeur`) + `scene.assignments` (`any-player`, `any-agent`, `editor`, `admin`, `monitor`, `user:<id>`, `agent:<id>`, `name:<pseudo>`), filtrés par genre (`actorKind`).
+9. **Rien n'est persisté** (décision n° 5 du § 9) ; l'API HTTP des procédures suit la règle du monitoring (machine serveur, pas d'autre site, en-tête `X-Requested-With`).
+
+### Écarts avec ce document et avec le plan
+
+- **L'exemple `TrouverLesCibles` a changé** : le § 3.5 (esquisse) bouclait `Evaluer → Chercher` sans fin ; une tâche *mesurable* doit finir. Elle est maintenant `Chercher → Evaluer → Etiqueter`, **une cible par exécution** (relancer pour une autre). Chercher « N cibles » dans une seule exécution demanderait une fonction d'agrégation dans `expr.js` (non prévue : pas de lambda). Elle ne démarre pas toute seule (`autoStart: false`) pour que l'équivalence avec le monde sans procédure reste exacte.
+- **`Role.allowedActions` n'est toujours pas appliqué**, et la **règle du propriétaire de `setParam`** reste dans `World.setParam` : ce serait de l'*enforcement*, hors périmètre.
+- **Les actions de l'administrateur ne sont pas observées** : seuls les joueurs (et, plus tard, les agents) font avancer les étapes ; le rôle `Admin` / `Moniteur` existe pour `feasible` et les affectations. `startStep` / `completeStep` (actions de machine) restent non exécutables.
+- **Admin : pas d'interface** pour démarrer / arrêter (le message `a:procedure` existe ; l'interface est dans le monitoring).
+- **Les préconditions de procédure** (`preconditions`) sont évaluées au démarrage (refus motivé) ; les `postconditions` après chaque étape.
+- **Les agents** : le moteur d'agents est la phase 4 ; ici seul le socle est prêt et **testé avec des acteurs simulés** (`registerAgent`, `actor.kind = 'agent'` dans le journal et l'analyse).
+- **Import XMI** : les procédures ne sont toujours pas converties (`Activity` UML).
+
+### Ce qui n'est PAS fait / PAS vérifié
+
+- **Casque (VR) : non vérifié.** La carte « Tâche en cours » en VR (`hud.js`, fixée à la caméra, `raycast` vide, hors des listes de cibles) n'a été vue ni dans un casque ni en mode WebXR émulé ; sa lisibilité et son emplacement (en haut à gauche) sont à juger sur matériel. À l'écran (navigateur intégré) : panneau et monitoring vérifiés sur des copies de données.
+- **Charge** : non mesurée (réévaluation des étapes actives à chaque action : O(exécutions × étapes actives × objets de la classe) ; bornée à 200 entités et 500 nœuds d'expression, faible pour une vingtaine de participants).
+- **Redémarrage** : aucune reprise (volontaire) ; une exécution en cours à l'arrêt du serveur n'a pas de `procedure.end` : l'analyse la marque `interrupted`.

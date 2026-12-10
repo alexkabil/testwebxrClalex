@@ -259,7 +259,7 @@ Le **propriétaire est `o.sel`** : `holder` n'est qu'un autre nom, si bien que l
 ### Ce qui reste hors du modèle (et pourquoi)
 
 - Un objet dont la classe n'a **pas** de machine active traitant l'événement (`engine.handles(id, kind)`) garde la règle d'avant : `World.select` / `deselect`. C'est ce qui rend le comportement identique pour les objets *Legacy*.
-- La règle du **propriétaire pour `setParam`** reste dans `World.setParam` (elle lit `o.sel`, donc cohérente) ; elle deviendra une garde avec la phase 3.
+- La règle du **propriétaire pour `setParam`** reste dans `World.setParam` (elle lit `o.sel`, donc cohérente) ; elle n'a pas été migrée en phase 3 (la phase 3 observe, elle ne refuse rien : voir [10](10-activites-et-procedures.md)).
 - Les événements **`user.hover` / `user.point`** ne passent pas par le moteur.
 
 ---
@@ -314,7 +314,7 @@ Une machine invalide arrête le serveur **avant** d'écouter (`Serveur non déma
 ```
 
 La classe porte `"machine": "Tiroir"` et une propriété `ouvert` (`bool`). Pour l'essayer : `DOMAIN=` sur ce domaine, ou lire `test/behavior.test.mjs` (même machine, avec horloge simulée).
-La phase 3 ajoutera aux machines les **procédures** (étapes, rôles, pré / postconditions) et leur journal d'analyse.
+La phase 3 (faite) ajoute aux machines les **procédures** (étapes, rôles, pré / postconditions) et leur journal d'analyse : [10 — activités et procédures](10-activites-et-procedures.md). Ces expressions y sont évaluées par le même `expr.js`.
 
 ---
 

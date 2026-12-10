@@ -32,7 +32,7 @@ export function readBody(req, limit) {
  * }} ctx
  */
 export function createAdmin(ctx) {
-  const { world, store, slog, send, toPlayers, toAdmins, onScene = () => {} } = ctx;
+  const { world, store, slog, send, toPlayers, toAdmins, onScene = () => {}, activity = null } = ctx;
 
   const err = (conn, msg) => { if (conn) send(conn, { t: 'admin:error', msg }); slog('warn', 'admin', msg); };
   const changed = () => store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
@@ -124,6 +124,20 @@ export function createAdmin(ctx) {
         onScene({ op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p });
         slog('info', 'admin', `Duplication de ${o.label}`);
         changed();
+        break;
+      }
+      case 'a:procedure': {
+        // procédures (phase 3) : { op: 'start' | 'stop', id? } — démarre / arrête les exécutions ; la vue d'ensemble est dans le monitoring
+        if (!activity) return err(conn, 'aucune procédure dans le domaine chargé');
+        const id = typeof msg.id === 'string' ? msg.id.slice(0, 40) : null;
+        if (msg.op === 'start') {
+          const r = activity.start(id ?? '');
+          if (!r.ok) return err(conn, `démarrage de « ${id} » impossible (${r.reason}${r.missing?.length ? ` : ${r.missing.join(' ; ')}` : ''})`);
+          slog('info', 'admin', `Procédure « ${id} » démarrée (${r.runs.length} exécution(s))`);
+        } else if (msg.op === 'stop') {
+          const n = activity.stop(id);
+          slog('info', 'admin', `Procédure ${id ? `« ${id} »` : '(toutes)'} arrêtée (${n} exécution(s))`);
+        } else return err(conn, 'a:procedure : op « start » ou « stop » attendu');
         break;
       }
       case 'a:reset': {

@@ -55,6 +55,8 @@ export const ACTOR_FIELDS = ['kind', 'id', 'name', 'color', 'roles', 'device'];
 export const EVENT_FIELDS = ['kind', 'user', 'actor', 'entity', 'name', 'sender', 'key', 'value', 'old', 'property', 'payload', 'elapsed', 'state', 'from', 'machine'];
 export const WORLD_FIELDS = ['selectionMode', 'floorRadius', 'colorMix', 'time', 'objects', 'users'];
 export const ACTOR_KINDS = ['human', 'agent'];
+/** Exécution d'une procédure : `individual` (une exécution par participant, le défaut : mesurer chacun) ou `shared` (une seule, collective). */
+export const PROCEDURE_MODES = ['individual', 'shared'];
 export const GENERATOR_KINDS = ['ring', 'grid', 'scatter'];
 export const REPRESENTATION_KINDS = ['primitive', 'model'];
 /** Présentation d'une propriété dans les interfaces générées (info-bulle 3D, inspecteur) : `stars` = ★★☆☆☆ (entier borné). */
@@ -79,6 +81,19 @@ export const INSTANCE_ID = /^obj-\d{1,9}$/;
 /** Un acteur est un HUMAIN ou un AGENT : le modèle ne suppose jamais « acteur = humain » (décision de conception n° 2). */
 export const actorRef = (kind, id) => ({ kind: ACTOR_KINDS.includes(kind) ? kind : 'human', id: String(id ?? '').slice(0, 60) });
 export const isActorRef = (a) => !!a && typeof a === 'object' && ACTOR_KINDS.includes(a.kind) && typeof a.id === 'string' && a.id.length > 0;
+
+/* ------------------------------------------------------- action d'une étape */
+/**
+ * Ce que l'action (texte) d'une étape observe : un événement du protocole (`user.select`, `user.deselect`, `user.param`, `user.leave`…) ou le
+ * changement d'une propriété (`setProperty:found`, ou `property.changed:found`). @returns {{kind:'event', event:string}|{kind:'property', name:string}|null}
+ */
+export function parseStepAction(action) {
+  if (typeof action !== 'string') return null;
+  const m = /^(setProperty|property\.changed|user\.param):([A-Za-z][A-Za-z0-9_-]{0,39})$/.exec(action);
+  if (m) return { kind: 'property', name: m[2] };
+  if (EVENT_KINDS.includes(action) && !['time', 'state.entered', 'signal', 'user.hover', 'user.point'].includes(action)) return { kind: 'event', event: action };
+  return null;
+}
 
 /* ------------------------------------------------------------------- rôles */
 /** Les rôles du modèle correspondant aux interfaces actuelles (player / éditeur / admin / monitor). */
@@ -490,22 +505,32 @@ function readOrganisation(x, path, r) {
   const roleIds = new Set(org.roles.map((ro) => ro.id));
   org.procedures = readList(x.procedures, M_LIMITS.procedures, `${path}.procedures`, r, (pr, p) => {
     if (!isObj(pr)) { r.err(p, 'doit être un objet'); return null; }
-    const proc = { id: readId(pr.id, `${p}.id`, r), preconditions: readExprList(pr.preconditions, `${p}.preconditions`, r, { scope: 'procedure' }), postconditions: readExprList(pr.postconditions, `${p}.postconditions`, r, { scope: 'procedure' }) };
+    warnUnknown(pr, ['id', 'description', 'mode', 'autoStart', 'timeLimitSec', 'entry', 'preconditions', 'postconditions', 'steps'], p, r);
+    const proc = { id: readId(pr.id, `${p}.id`, r), mode: 'individual', autoStart: readBool(pr.autoStart, `${p}.autoStart`, r, false), preconditions: readExprList(pr.preconditions, `${p}.preconditions`, r, { scope: 'procedure' }), postconditions: readExprList(pr.postconditions, `${p}.postconditions`, r, { scope: 'procedure' }) };
     if (pr.description !== undefined) proc.description = readText(pr.description, `${p}.description`, r);
+    if (pr.mode !== undefined) { if (PROCEDURE_MODES.includes(pr.mode)) proc.mode = pr.mode; else r.err(`${p}.mode`, `attendu : ${PROCEDURE_MODES.join(', ')}`); }
+    if (pr.timeLimitSec !== undefined && pr.timeLimitSec !== null) {
+      if (typeof pr.timeLimitSec === 'number' && Number.isFinite(pr.timeLimitSec) && pr.timeLimitSec >= 1 && pr.timeLimitSec <= 86400) proc.timeLimitSec = pr.timeLimitSec;
+      else r.err(`${p}.timeLimitSec`, 'nombre de secondes entre 1 et 86400 attendu');
+    }
     proc.steps = readList(pr.steps, M_LIMITS.steps, `${p}.steps`, r, (st, ps) => {
       if (!isObj(st)) { r.err(ps, 'doit être un objet'); return null; }
+      warnUnknown(st, ['id', 'role', 'action', 'on', 'description', 'pre', 'preText', 'post', 'next'], ps, r);
       const step = { id: readId(st.id, `${ps}.id`, r), role: readId(st.role, `${ps}.role`, r), action: readText(st.action, `${ps}.action`, r, { max: 60, required: true }) };
       if (step.role && !roleIds.has(step.role)) r.err(`${ps}.role`, `rôle inconnu : « ${step.role} »`);
       if (st.on !== undefined) step.on = readId(st.on, `${ps}.on`, r);
+      if (st.description !== undefined) step.description = readText(st.description, `${ps}.description`, r);
       const smeta = { scope: 'step', on: step.on };
       step.pre = readExprList(st.pre, `${ps}.pre`, r, smeta);
       step.post = readExprList(st.post, `${ps}.post`, r, smeta);
+      if (st.preText !== undefined) step.preText = readList(st.preText, M_LIMITS.constraints, `${ps}.preText`, r, (t, pt) => readText(t, pt, r, { max: 120 }));
       step.next = readIdList(st.next, M_LIMITS.listed, `${ps}.next`, r);
       return step;
     }).filter(Boolean);
     noDuplicates(proc.steps, 'id', `${p}.steps`, r);
     const stepIds = new Set(proc.steps.map((s) => s.id));
     proc.steps.forEach((s, i) => s.next.forEach((n, j) => { if (!stepIds.has(n)) r.err(`${p}.steps[${i}].next[${j}]`, `étape inconnue : « ${n} »`); }));
+    if (pr.entry !== undefined && pr.entry !== null) { proc.entry = readId(pr.entry, `${p}.entry`, r); if (proc.entry && !stepIds.has(proc.entry)) r.err(`${p}.entry`, `étape inconnue : « ${proc.entry} »`); }
     return proc;
   }).filter(Boolean);
   noDuplicates(org.procedures, 'id', `${path}.procedures`, r);

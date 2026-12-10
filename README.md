@@ -127,7 +127,7 @@ Le serveur n'accepte que du **glTF binaire (.glb)**, format autonome et vérifia
 - Autres formats (.obj, .gltf, .dae, .blend…) : les exporter en .glb depuis le logiciel d'origine. L'export/import **JSON de scène** (objets + modèles + tous leurs paramètres) reste le moyen de sauvegarder / transférer une scène complète.
 - Exemple de fichier : `test/fixtures/scene-exemple.fbx` (trois cubes avec paramètres dans leurs noms).
 
-## Modèle de domaine (MASCARET) — phases 0, 1, 1b et 2
+## Modèle de domaine (MASCARET) — phases 0, 1, 1b, 2 et 3
 
 Le monde est décrit par un **modèle de domaine** (M1, `.xrm.json` : classes, propriétés typées, rôles) et une **scène** (M0, `.xrs.json` : les instances). Un outil
 (`npm run derive`) en déduit un du monde actuel et prouve qu'ils le reconstruisent **exactement**. Depuis la phase 1, le **serveur peut le charger** :
@@ -172,6 +172,23 @@ La **prise de contrôle des objets** (sélection, modes `takeover` / `exclusive`
 messages **informatifs** `estate { id, machine, state }` et `notify`, et des événements `state` dans l'enregistrement. **Sans `DOMAIN` (ou avec une machine seulement `declared`) : comportement strictement
 identique** — c'est ce que vérifie `test/equivalence.test.mjs`. Détails : [docs/09](docs/09-comportements-et-contraintes.md).
 
+### Procédures et tâches mesurées — phase 3
+
+Le domaine peut déclarer des **procédures** (`organisation.procedures`) : des étapes (rôle, action observée, préconditions, postconditions, suite). Le serveur (`server/activity.js`) les **suit** sans jamais refuser une action :
+c'est un instrument de **mesure** pour l'expérimentation. Par défaut **une exécution par participant** (chacun est mesuré sur la même tâche) ; une exécution **partagée** est possible. Un participant peut être un
+humain **ou un agent** (`actor.kind`), toujours distingué dans les journaux et l'analyse.
+
+```powershell
+$env:DOMAIN = "domains/monde-initial.xrm.json"; npm start     # procédure d'exemple : TrouverLesCibles (Chercher → Evaluer → Etiqueter)
+# monitoring (http://localhost:8080/monitor) : section « Procédures » → ▶ Démarrer / ■ Arrêter ; ou procedure.autoStart dans le modèle ; ou l'API :
+#   POST /api/proc/start { "procedure": "TrouverLesCibles" }      POST /api/proc/stop { "procedure": "…" }      GET /api/proc
+```
+
+Le joueur voit un panneau **« Tâche en cours »** (étape, rôle, ce qu'il faut faire d'abord) : à l'écran en HTML, en VR sur une petite carte fixée à la tête (`public/js/hud.js`) — jamais cliquable, elle ne gêne ni le
+pointage ni la téléportation. L'**enregistrement** reçoit `procedure.start` / `step.start` / `step.end` / `step.detour`… (acteur, conditions pré / post, durée) et l'**analyse** calcule, par procédure et par acteur : réussite,
+durée totale et par étape, **ordre réel** des étapes, **détours**, **blocages** ; nouveaux fichiers `procedures.csv` et `steps.csv`, colonnes `proc_*` ajoutées à la fin de `joueurs.csv`. **Sans `DOMAIN` (ou sans procédure) :
+rien de tout cela n'existe — enregistrements, analyse et CSV sont ceux d'avant** (`test/activity-e2e.test.mjs`). Détails : [docs/10](docs/10-activites-et-procedures.md).
+
 Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et statut : [docs/06](docs/06-metamodele-mascaret.md).
 
 ## Tests
@@ -180,8 +197,8 @@ Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et stat
 npm test
 ```
 
-Dix suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
-de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie), **expressions** (analyseur, évaluateur à budget, expressions hostiles, validation dans le modèle), **comportements** (moteur de machines à états : gardes, cascades bornées, annulation, actions opaques, agents) et **équivalence** (le même scénario de protocole rejoué sans `DOMAIN` et avec la machine de sélection active : messages et enregistrement identiques).
+Douze suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
+de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie), **expressions** (analyseur, évaluateur à budget, expressions hostiles, validation dans le modèle), **comportements** (moteur de machines à états : gardes, cascades bornées, annulation, actions opaques, agents) **équivalence** (le même scénario de protocole rejoué sans `DOMAIN` et avec la machine de sélection active : messages et enregistrement identiques), **activités** (moteur de procédures : faisabilité, avancement, détours, blocages, exécutions individuelles / partagées, acteurs agents, expressions hostiles, analyse par procédure) et **activités de bout en bout** (serveur éphémère, joueurs simulés qui exécutent `TrouverLesCibles`, API, monitoring, durées / détours / réussites dans l'analyse et les CSV ; puis sans `DOMAIN` : rien n'a changé).
 
 ## Architecture
 
@@ -190,6 +207,7 @@ server/
   index.js   HTTP (8080, local) + HTTPS (8443) + WebSocket /ws, monitoring, journal serveur
   world.js   objets, utilisateurs, palette de couleurs, règles de sélection, validation des propriétés par classe (autorité serveur)
   domain.js  chargement et validation du domaine (M1 + M0), classes résolues, autorisations (writableBy)
+  activity.js  ActivityEngine : procédures (étapes, rôles, pré / postconditions, faisabilité), exécutions individuelles ou partagées, journal pour l'analyse
   behavior.js  BehaviorEngine : exécute les machines à états actives du domaine (événements, gardes, actions, cascades bornées, annulation)
   actions.js   registre des actions OPAQUES (fonctions nommées, enregistrées à l'avance : jamais de code reçu)
   cert.js    certificat auto-signé avec les IP locales en SAN

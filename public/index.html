@@ -49,6 +49,15 @@
   #hud button { padding: 4px 11px; font-size: 12px; border-radius: 999px; }
   #hint { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 4; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 12px; color: var(--dim); white-space: nowrap; max-width: 96vw; overflow: hidden; text-overflow: ellipsis; }
 
+  /* panneau « Tâche en cours » (procédures, phase 3) : jamais cliquable, il ne gêne ni la sélection ni la téléportation */
+  #task { position: fixed; top: 58px; left: 12px; z-index: 4; width: min(340px, calc(100vw - 24px)); background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--me); border-radius: 12px; padding: 9px 12px; font-size: 13px; pointer-events: none; }
+  #task .tt { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
+  #task .ts { font-weight: 600; font-size: 15px; margin: 2px 0; }
+  #task .tr { display: inline-block; font-size: 11px; font-weight: 500; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--dim); margin-left: 6px; vertical-align: 1px; }
+  #task .td { color: var(--text); margin: 2px 0 4px; }
+  #task .tm { color: var(--warn); margin: 4px 0 0; } #task .tm.blocked { color: var(--err); }
+  #task .tp { display: flex; gap: 4px; margin-top: 6px; } #task .tp i { flex: 1; height: 4px; border-radius: 2px; background: #243049; } #task .tp i.on { background: var(--me); } #task .tp i.cur { background: var(--warn); }
+  #task.end .ts { color: var(--ok); } #task.end.bad .ts { color: var(--warn); }
   #log { position: fixed; left: 12px; bottom: 54px; z-index: 5; width: min(520px, calc(100vw - 24px)); max-height: 34vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; font: 12px/1.5 ui-monospace, "Cascadia Mono", monospace; }
   .l { white-space: pre-wrap; word-break: break-word; }
   .l time { color: #6b7690; } .l b { color: #9fd4ff; font-weight: 500; } .l em { color: var(--dim); font-style: normal; }
@@ -71,6 +80,7 @@
 
 <div id="hud"><i></i><span id="me-name"></span><span id="hud-info" style="color:var(--dim)"></span><button id="btn-menu">Menu</button></div>
 <div id="hint">Clic : sélectionner / se téléporter · glisser : regarder · ZQSD/WASD : marcher · L : journal</div>
+<div id="task" class="hidden" role="status" aria-live="polite"></div>
 <div id="log"></div>
 
 <div id="overlay">

@@ -14,6 +14,14 @@
 //   {"ts","e":"teleport","uid","x","z","via"}                           téléportation
 //   {"ts","e":"mode"|"rename"|"error"|"scene", ...}                     autres événements
 //   {"type":"end","ts","reason"}                                        fin
+// Procédures (phase 3, seulement avec un domaine qui en déclare ; voir docs/10-activites-et-procedures.md) :
+//   {"type":"procedures","ts","procedures":[{id,mode,entry,steps:[{id,role,action,on?,next}]}]}   le modèle, en tête
+//   {"ts","e":"procedure.start","runId","procedureId","mode","actors":[ActorRef],"entry"}          une exécution commence (existing : déjà en cours)
+//   {"ts","e":"step.start","runId","procedureId","step","role","actor?","pre":{ok,missing?}}        une étape devient active
+//   {"ts","e":"step.ready"|"step.blocked"|"step.attempt"|"step.detour", ...}                       faisable / bloquée / essai raté / détour
+//   {"ts","e":"step.end","runId","procedureId","step","role","actor","pre","post","durationMs"}    étape accomplie
+//   {"ts","e":"procedure.end","runId","procedureId","status","actors","durationMs","pending?"}     success | stopped | abandoned | timeout
+// ActorRef = { kind: 'human' | 'agent', id } : l'analyse distingue les humains des agents.
 
 export const DEFAULTS = {
   stepMs: 1000,        // pas de rééchantillonnage des trajectoires : lisse le tremblement de la tête
@@ -30,13 +38,14 @@ const round = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
 /* ------------------------------------------------------------------ lecture */
 /** Texte JSON Lines -> { meta, objects, events, end }. Les lignes illisibles sont ignorées (fichier tronqué par un arrêt brutal). */
 export function parseRecording(text) {
-  const rec = { meta: null, objects: [], events: [], end: null, badLines: 0 };
+  const rec = { meta: null, objects: [], procedures: [], events: [], end: null, badLines: 0 };
   for (const line of String(text).split('\n')) {
     if (!line.trim()) continue;
     let o;
     try { o = JSON.parse(line); } catch { rec.badLines++; continue; }
     if (o.type === 'meta') rec.meta = o;
     else if (o.type === 'objects') rec.objects = o.objects ?? [];
+    else if (o.type === 'procedures') rec.procedures = Array.isArray(o.procedures) ? o.procedures : [];
     else if (o.type === 'end') rec.end = o;
     else if (typeof o.e === 'string' && Number.isFinite(o.ts)) rec.events.push(o);
   }
@@ -264,6 +273,110 @@ export function selectedObjectsOccurrence(perUserSelections) {
     .sort((a, b) => b.count - a.count || b.totalSec - a.totalSec || a.id.localeCompare(b.id));
 }
 
+/* ---------------------------------------------------------------- procédures */
+const PROC_EVENTS = new Set(['procedure.start', 'procedure.end', 'step.start', 'step.ready', 'step.end', 'step.attempt', 'step.detour', 'step.blocked']);
+const mean = (xs) => (xs.length ? round(xs.reduce((t, x) => t + x, 0) / xs.length, 2) : null);
+const stats = (xs) => ({ n: xs.length, mean: mean(xs), min: xs.length ? round(Math.min(...xs), 2) : null, max: xs.length ? round(Math.max(...xs), 2) : null });
+
+/**
+ * Analyse des PROCÉDURES (phase 3) : une exécution = un `runId`. Pour chaque exécution : réussite, durée totale, durée de chaque étape, ORDRE RÉEL
+ * des étapes, détours (étape répétée, étape pas encore active, action hors modèle, mauvais rôle), essais ratés, BLOCAGES (une étape active dont
+ * la précondition n'a jamais été satisfaite) ; puis, par procédure, par acteur et par genre d'acteur (humain / agent).
+ * Les durées viennent des horodatages des événements (jamais d'une horloge). null s'il n'y a aucun événement de procédure.
+ * @param {object[]} events événements triés ; @param {object[]} defs `rec.procedures` ; @param {number} endTs fin de l'enregistrement
+ * @param {(ref:{kind:string,id:string})=>string} nameOf
+ */
+export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
+  if (!events.some((e) => PROC_EVENTS.has(e.e))) return null;
+  const defOf = new Map((defs ?? []).map((d) => [d.id, d]));
+  const runs = new Map();
+  const get = (e) => {
+    let r = runs.get(e.runId);
+    if (!r) { r = { runId: e.runId, procedureId: e.procedureId, mode: e.mode ?? defOf.get(e.procedureId)?.mode ?? 'individual', actors: [], startTs: e.ts, endTs: null, status: null, existing: false, steps: [], open: new Map(), detours: [], attempts: 0, pending: null }; runs.set(e.runId, r); }
+    return r;
+  };
+  const instance = (r, e) => { const i = { step: e.step, role: e.role ?? null, actor: e.actor ?? r.actors[0] ?? null, startTs: e.ts, readyTs: null, endTs: null, attempts: 0, blocked: false, preAtStart: e.pre ?? null, pre: null, post: null, partial: false }; r.steps.push(i); r.open.set(e.step, i); return i; };
+  for (const e of events) {
+    if (!PROC_EVENTS.has(e.e) || !e.runId) continue;
+    const r = get(e);
+    if (e.e === 'procedure.start') { r.actors = e.actors ?? []; r.startTs = e.startedAtRun ?? e.ts; r.existing = !!e.existing; if (e.mode) r.mode = e.mode; }
+    else if (e.e === 'step.start') { const i = instance(r, e); if (e.pre?.ok) i.readyTs = e.ts; if (e.existing) i.partial = true; }
+    else if (e.e === 'step.ready') { const i = r.open.get(e.step); if (i && i.readyTs === null) i.readyTs = e.ts; }
+    else if (e.e === 'step.attempt') { const i = r.open.get(e.step); if (i) i.attempts++; r.attempts++; }
+    else if (e.e === 'step.blocked') { const i = r.open.get(e.step); if (i) i.blocked = true; }
+    else if (e.e === 'step.detour') r.detours.push({ ts: e.ts, kind: e.kind, step: e.step ?? null, actor: e.actor ?? null, via: e.via ?? null, property: e.property ?? null, entity: e.entity ?? null });
+    else if (e.e === 'step.end') {
+      const i = r.open.get(e.step) ?? instance(r, { ...e, ts: e.ts - (e.durationMs ?? 0) });
+      r.open.delete(e.step);
+      i.endTs = e.ts; i.actor = e.actor ?? i.actor; i.pre = e.pre ?? null; i.post = e.post ?? null; i.via = e.via ?? null; i.entity = e.entity ?? null;
+      if (i.readyTs === null) i.readyTs = i.startTs;
+    } else if (e.e === 'procedure.end') { r.endTs = e.ts; r.status = e.status; r.pending = e.pending ?? null; if (e.actors?.length) r.actors = e.actors; }
+  }
+  const actorKey = (a) => `${a?.kind ?? 'human'}:${a?.id}`;
+  const out = [];
+  for (const r of runs.values()) {
+    const interrupted = r.status === null;
+    if (interrupted) { r.status = 'interrupted'; r.endTs = endTs; }
+    const def = defOf.get(r.procedureId);
+    const done = r.steps.filter((i) => i.endTs !== null);
+    const order = done.slice().sort((a, b) => a.endTs - b.endTs).map((i) => i.step);
+    const counts = new Map();
+    for (const st of order) counts.set(st, (counts.get(st) ?? 0) + 1);
+    // blocages : étapes encore actives à la fin, jamais faisables (procedure.end.pending, à défaut l'état de l'étape)
+    const blocked = r.steps.filter((i) => i.endTs === null && i.readyTs === null).map((i) => {
+      const p = r.pending?.find((x) => x.step === i.step);
+      return { step: i.step, role: i.role, missing: p?.missing ?? i.preAtStart?.missing ?? [], sec: round((r.endTs - i.startTs) / 1000, 2) };
+    });
+    const detourKinds = {};
+    for (const d of r.detours) detourKinds[d.kind] = (detourKinds[d.kind] ?? 0) + 1;
+    const actors = r.actors.map((a) => ({ kind: a.kind, id: a.id, name: nameOf(a) }));
+    out.push({
+      runId: r.runId, procedureId: r.procedureId, mode: r.mode, actors, status: r.status, success: r.status === 'success',
+      startTs: r.startTs, endTs: r.endTs, durationSec: round((r.endTs - r.startTs) / 1000, 2), partial: r.existing,
+      stepsDone: done.length, stepsInModel: def?.steps?.length ?? null,
+      order, repeated: [...counts].filter(([, n]) => n > 1).map(([st]) => st),
+      detours: r.detours.length, detourKinds, detourList: r.detours, attempts: r.attempts, blocked,
+      preViolations: done.filter((i) => i.pre && i.pre.ok === false).length,
+      steps: r.steps.map((i) => ({
+        step: i.step, role: i.role, actor: i.actor ? { kind: i.actor.kind, id: i.actor.id, name: nameOf(i.actor) } : null, startTs: i.startTs, endTs: i.endTs,
+        done: i.endTs !== null, sec: i.endTs !== null ? round((i.endTs - i.startTs) / 1000, 2) : null,
+        waitSec: i.readyTs !== null ? round((i.readyTs - i.startTs) / 1000, 2) : null, ready: i.readyTs !== null,
+        attempts: i.attempts, blocked: i.blocked || (i.endTs === null && i.readyTs === null), preOk: i.pre ? i.pre.ok !== false : null, partial: i.partial,
+      })),
+    });
+  }
+  out.sort((a, b) => a.startTs - b.startTs || a.runId.localeCompare(b.runId, undefined, { numeric: true }));
+
+  // agrégats par procédure
+  const byProc = new Map();
+  for (const run of out) { if (!byProc.has(run.procedureId)) byProc.set(run.procedureId, []); byProc.get(run.procedureId).push(run); }
+  const summarize = (list) => {
+    const ok = list.filter((x) => x.success);
+    return { runs: list.length, success: ok.length, successRate: list.length ? round(ok.length / list.length, 3) : null, durationSec: stats(ok.map((x) => x.durationSec)), detours: list.reduce((t, x) => t + x.detours, 0), blocked: list.filter((x) => x.blocked.length).length, attempts: list.reduce((t, x) => t + x.attempts, 0) };
+  };
+  const procedures = [...byProc].map(([id, runsOf]) => {
+    const def = defOf.get(id);
+    const stepIds = def?.steps?.map((s) => s.id) ?? [...new Set(runsOf.flatMap((r) => r.steps.map((s) => s.step)))];
+    const stepStats = stepIds.map((sid) => {
+      const inst = runsOf.flatMap((r) => r.steps.filter((i) => i.step === sid));
+      const doneI = inst.filter((i) => i.done);
+      return { step: sid, role: def?.steps?.find((s) => s.id === sid)?.role ?? inst[0]?.role ?? null, started: inst.length, completed: doneI.length, sec: stats(doneI.map((i) => i.sec)), waitSec: mean(inst.filter((i) => i.waitSec !== null).map((i) => i.waitSec)), attempts: inst.reduce((t, i) => t + i.attempts, 0), blocked: inst.filter((i) => i.blocked && !i.done).length, preViolations: doneI.filter((i) => i.preOk === false).length };
+    });
+    const byActorMap = new Map();
+    for (const r of runsOf) for (const a of r.actors) { if (!byActorMap.has(actorKey(a))) byActorMap.set(actorKey(a), { actor: { kind: a.kind, id: a.id }, name: a.name, runs: [] }); byActorMap.get(actorKey(a)).runs.push(r); }
+    const kinds = {};
+    for (const r of runsOf) for (const k of new Set(r.actors.map((a) => a.kind))) (kinds[k] ??= []).push(r);
+    return {
+      id, mode: def?.mode ?? runsOf[0].mode, steps: def?.steps ?? null, ...summarize(runsOf), stepStats,
+      byActor: [...byActorMap.values()].map((x) => ({ actor: x.actor, name: x.name, ...summarize(x.runs) })).sort((a, b) => a.actor.id.localeCompare(b.actor.id, undefined, { numeric: true })),
+      byKind: Object.fromEntries(Object.entries(kinds).map(([k, l]) => [k, summarize(l)])),
+      runList: runsOf,
+    };
+  });
+  const { runs: runCount, ...total } = summarize(out);
+  return { procedures, runs: out, runCount, ...total };
+}
+
 /* ------------------------------------------------------------------ ensemble */
 /** Analyse complète d'un enregistrement (voir parseRecording). */
 export function analyze(rec, opts = {}) {
@@ -315,6 +428,13 @@ export function analyze(rec, opts = {}) {
   out.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 
   const objects = selectedObjectsOccurrence(perUserSelections);
+  const proc = procedureStats(events, rec.procedures, endTs, (r) => (users.get(r.id)?.name ?? r.id));   // phase 3 : null sans procédure
+  if (proc) {
+    for (const u of out) {
+      const mine = proc.runs.filter((r) => r.actors.some((a) => a.id === u.id));
+      u.procedures = { kind: 'human', runs: mine.length, success: mine.filter((r) => r.success).length, failed: mine.filter((r) => !r.success).length, totalSec: round(mine.reduce((t, r) => t + r.durationSec, 0), 2), detours: mine.reduce((t, r) => t + r.detours, 0), blocked: mine.filter((r) => r.blocked.length).length };
+    }
+  }
   return {
     format: 'xr-multi-analysis', version: 1,
     meta: {
@@ -332,6 +452,7 @@ export function analyze(rec, opts = {}) {
       idleSec: round(out.reduce((t, u) => t + u.idle.idleSec, 0), 2),
       denied: out.reduce((t, u) => t + u.selection.denied, 0),
     },
+    ...(proc ? { procedures: proc } : {}),
   };
 }
 
@@ -342,13 +463,38 @@ const csvCell = (v) => {
 };
 const csv = (rows) => `﻿${rows.map((r) => r.map(csvCell).join(',')).join('\r\n')}\r\n`;   // BOM : Excel lit correctement l'UTF-8
 
-/** Une ligne par joueur. */
+const PROC_USER_COLS = ['actor_kind', 'proc_runs', 'proc_success', 'proc_failed', 'proc_total_s', 'proc_detours', 'proc_blocked'];
+
+/** Une ligne par joueur. Avec des procédures (phase 3), les colonnes `actor_kind`, `proc_*` sont AJOUTÉES à la fin ; sans procédure, rien ne change. */
 export function usersCsv(a) {
+  const withProc = !!a.procedures;
   const head = ['user_id', 'name', 'device', 'connected_s', 'walked_m', 'teleport_m', 'teleports', 'idle_s', 'active_s', 'idle_ratio', 'idle_periods', 'longest_idle_s',
     'selections', 'distinct_objects', 'hold_total_s', 'hold_avg_s', 'hold_max_s', 'denied', 'takeovers', 'lost_to_takeover', 'hover_total_s', 'first_selection_after_join_s', 'errors'];
-  return csv([head, ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
+  return csv([withProc ? [...head, ...PROC_USER_COLS] : head, ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
     u.idle.periods, u.idle.longestSec, u.selection.count, u.selection.distinctObjects, u.selection.totalHoldSec, u.selection.avgHoldSec, u.selection.maxHoldSec, u.selection.denied,
-    u.selection.takeovers, u.selection.lostToTakeover, u.hover.totalSec, u.selection.firstSelectionAfterJoinSec, u.errors])]);
+    u.selection.takeovers, u.selection.lostToTakeover, u.hover.totalSec, u.selection.firstSelectionAfterJoinSec, u.errors,
+    ...(withProc ? [u.procedures?.kind ?? 'human', u.procedures?.runs ?? 0, u.procedures?.success ?? 0, u.procedures?.failed ?? 0, u.procedures?.totalSec ?? 0, u.procedures?.detours ?? 0, u.procedures?.blocked ?? 0] : [])])]);
+}
+
+const iso = (ts) => (Number.isFinite(ts) ? new Date(ts).toISOString() : '');
+
+/** Une ligne par EXÉCUTION de procédure (phase 3) : réussite, durée, ordre réel des étapes, détours, blocages. */
+export function procedureRunsCsv(a) {
+  const rows = [['run_id', 'procedure', 'mode', 'actor_kinds', 'actor_ids', 'actor_names', 'status', 'success', 'start', 'end', 'duration_s', 'steps_done', 'steps_in_model', 'order', 'repeated_steps', 'detours', 'detour_kinds', 'attempts', 'blocked_steps', 'pre_violations']];
+  for (const r of a.procedures?.runs ?? []) {
+    rows.push([r.runId, r.procedureId, r.mode, r.actors.map((x) => x.kind).join(' '), r.actors.map((x) => x.id).join(' '), r.actors.map((x) => x.name).join(' / '), r.status, r.success ? 1 : 0, iso(r.startTs), iso(r.endTs), r.durationSec,
+      r.stepsDone, r.stepsInModel, r.order.join(' > '), r.repeated.join(' '), r.detours, Object.entries(r.detourKinds).map(([k, n]) => `${k}:${n}`).join(' '), r.attempts, r.blocked.map((b) => b.step).join(' '), r.preViolations]);
+  }
+  return csv(rows);
+}
+
+/** Une ligne par ÉTAPE exécutée (phase 3) : acteur (genre compris), début, fin, durée, attente de faisabilité, essais, blocage. */
+export function procedureStepsCsv(a) {
+  const rows = [['run_id', 'procedure', 'step', 'role', 'actor_kind', 'actor_id', 'actor_name', 'start', 'end', 'duration_s', 'wait_s', 'ready', 'done', 'pre_ok', 'attempts', 'blocked']];
+  for (const r of a.procedures?.runs ?? []) {
+    for (const s of r.steps) rows.push([r.runId, r.procedureId, s.step, s.role, s.actor?.kind, s.actor?.id, s.actor?.name, iso(s.startTs), iso(s.endTs), s.sec, s.waitSec, s.ready ? 1 : 0, s.done ? 1 : 0, s.preOk === null ? '' : s.preOk ? 1 : 0, s.attempts, s.blocked ? 1 : 0]);
+  }
+  return csv(rows);
 }
 
 /** Une ligne par sélection (chaque fois qu'un joueur a tenu un objet). */

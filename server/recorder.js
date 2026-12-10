@@ -2,7 +2,7 @@
 // JSON Lines, puis fabrique un fichier d'analyse à l'arrêt. Le format est décrit en tête de analysis.js.
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseRecording, analyze, usersCsv, selectionsCsv } from './analysis.js';
+import { parseRecording, analyze, usersCsv, selectionsCsv, procedureRunsCsv, procedureStepsCsv } from './analysis.js';
 import { readBody } from './admin.js';
 
 export const REC_ID = /^rec-\d{8}-\d{6}(?:-[a-z0-9-]{1,40})?$/;
@@ -46,11 +46,13 @@ export class Recorder {
     this.cur.timer.unref?.();
     this.write({ type: 'meta', v: 1, id, name: label, startedAt: this.cur.startedAt });
     this.write({ type: 'objects', ts: this.cur.startedAt, objects: snapshot.objects ?? [] });
+    if (snapshot.procedures?.length) this.write({ type: 'procedures', ts: this.cur.startedAt, procedures: snapshot.procedures });   // le modèle des procédures (phase 3) : l'analyse en a besoin
     for (const u of snapshot.users ?? []) {                    // les joueurs DÉJÀ connectés font partie de la session
       this.record({ e: 'join', uid: u.uid, name: u.name, color: u.color, device: u.device, existing: true });
       if (u.mode && u.mode !== 'desktop') this.record({ e: 'mode', uid: u.uid, mode: u.mode });
       if (u.pose) this.record({ e: 'pose', uid: u.uid, p: u.pose.p, yaw: u.pose.yaw }, true);
     }
+    for (const ev of snapshot.events ?? []) this.record(ev, true);   // les exécutions de procédures déjà en cours (phase 3)
     return { ok: true, id, name: label, startedAt: this.cur.startedAt };
   }
 
@@ -107,12 +109,13 @@ export class Recorder {
     fs.closeSync(c.fd);
     this.cur = null;
     const entry = { id: c.id, name: c.name, startedAt: c.startedAt, endedAt, events: c.events, users: c.users.size, bytes: c.bytes, reason };
-    this.saveIndex({ ...this.readIndex(), [c.id]: entry });
     let analysis = null, error = null;
     try {
       analysis = analyze(parseRecording(fs.readFileSync(c.file, 'utf8')));
       fs.writeFileSync(this.file(c.id, 'analysis.json'), JSON.stringify(analysis));
+      if (analysis.procedures) entry.procedureRuns = analysis.procedures.runs.length;   // phase 3 : le monitoring propose alors les CSV de procédures
     } catch (e) { error = e.message; }
+    this.saveIndex({ ...this.readIndex(), [c.id]: entry });
     return { ok: true, ...entry, analysis: analysis && { meta: analysis.meta, overall: analysis.overall }, analysisError: error };
   }
 
@@ -195,7 +198,7 @@ export function createRecApi({ rec, snapshot, slog }) {
         return json(res, r.ok ? 200 : 409, r), true;
       }
 
-      const m = /^\/api\/rec\/([a-z0-9-]+)(?:\/(raw|analysis|analysis\.csv|selections\.csv))?$/.exec(p);
+      const m = /^\/api\/rec\/([a-z0-9-]+)(?:\/(raw|analysis|analysis\.csv|selections\.csv|procedures\.csv|steps\.csv))?$/.exec(p);
       if (m && REC_ID.test(m[1])) {
         const id = m[1], what = m[2];
         if (!rec.exists(id)) return json(res, 404, { ok: false, error: 'enregistrement inconnu' }), true;
@@ -210,6 +213,8 @@ export function createRecApi({ rec, snapshot, slog }) {
         if (!a) return json(res, 409, { ok: false, error: 'enregistrement en cours : arrêtez-le pour obtenir l’analyse' }), true;
         if (what === 'analysis.csv') return download(res, usersCsv(a), 'text/csv; charset=utf-8', `${id}-joueurs.csv`), true;
         if (what === 'selections.csv') return download(res, selectionsCsv(a), 'text/csv; charset=utf-8', `${id}-selections.csv`), true;
+        if (what === 'procedures.csv') return download(res, procedureRunsCsv(a), 'text/csv; charset=utf-8', `${id}-procedures.csv`), true;
+        if (what === 'steps.csv') return download(res, procedureStepsCsv(a), 'text/csv; charset=utf-8', `${id}-etapes.csv`), true;
         if (what === 'analysis') { res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `inline; filename="${id}-analyse.json"`, 'cache-control': 'no-store' }); res.end(JSON.stringify(a)); return true; }
       }
     } catch (e) {

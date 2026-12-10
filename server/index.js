@@ -7,12 +7,15 @@ import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { ensureCert, lanAddresses } from './cert.js';
-import { World, PALETTE, SHAPES } from './world.js';
+import { World, PALETTE, SHAPES, ADMIN_ACTOR } from './world.js';
+import { rolesForSession } from '../public/js/metamodel.js';
 import { Store } from './store.js';
 import { createAdmin } from './admin.js';
 import { Recorder, createRecApi } from './recorder.js';
+import { readBody } from './admin.js';
 import { Domain, DomainError, loadDomainFiles, sceneFileFor, resolveDomainPath } from './domain.js';
 import { BehaviorEngine } from './behavior.js';
+import { ActivityEngine } from './activity.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -53,9 +56,11 @@ if (savedWorld) world.loadJSON(savedWorld);   // la scène éditée survit au re
 // Comportements (phase 2) : les machines à états ACTIVES du domaine sont exécutées par le BehaviorEngine. Sans domaine, ou sans machine active,
 // `behavior` reste null et le serveur applique les règles d'avant (World.select / deselect / removeUser…). Une machine invalide arrête le serveur.
 let behavior = null;
+let views = null;   // les vues du monde lisibles par les expressions (aussi utilisées par les procédures, même sans machine active)
 if (domain.active) {
   try {
     const engine = new BehaviorEngine({ world, domain });
+    views = engine;
     if (engine.active) behavior = engine;
   } catch (err) {
     if (!(err instanceof DomainError)) throw err;
@@ -90,9 +95,10 @@ const rec = new Recorder(path.join(DATA_DIR, 'recordings'), {
 });
 const recApi = createRecApi({
   rec, slog,
-  snapshot: () => ({   // ce que l'enregistrement doit savoir au démarrage : la scène et les joueurs déjà connectés
+  snapshot: () => ({   // ce que l'enregistrement doit savoir au démarrage : la scène, les joueurs déjà connectés (et, phase 3, les procédures)
     objects: world.liteObjects(),
     users: [...world.users.values()].map((u) => ({ uid: u.id, name: u.name, color: u.color, device: u.device, mode: u.mode, pose: u.pose ? headInfo(u.pose.h) : null })),
+    ...(activity ? activity.recordingSnapshot() : {}),
   }),
 });
 
@@ -131,6 +137,7 @@ function onBehaviorChanges(changes) {
   }
   for (const m of estates.values()) toPlayers(m);
   if (dirty) store.scheduleSave(world, (at) => toAdmins({ t: 'admin:saved', at }));
+  if (changes.length) track(() => activity?.refresh());   // le monde a changé par le modèle : la faisabilité des étapes aussi
 }
 if (behavior) {
   behavior.onChange(onBehaviorChanges);
@@ -144,6 +151,33 @@ function modelRequest(kind, user, id) {
   if (!res.ok) return { ok: false, reason: res.reason, ...(res.owner ? { owner: res.owner } : {}) };
   const h = res.changes.find((c) => c.type === 'property' && c.property === 'holder' && c.entity === id);
   return { ok: true, prev: h?.from ?? null };
+}
+
+/* ------------------------------------------------------------ activités (procédures) */
+/** Les acteurs présents : joueurs connectés + interfaces d'administration / de monitoring (les agents s'enregistrent eux-mêmes, phase 4). */
+function presentActors() {
+  const out = [...world.users.keys()].map((id) => world.actorOf(id));
+  if (admins.size) out.push(ADMIN_ACTOR);
+  if ([...monitors].some((c) => !c.isAdmin)) out.push({ kind: 'human', id: 'monitor', roles: rolesForSession({ iface: 'monitor' }) });
+  return out;
+}
+let activity = null;
+if (domain.active && views) {
+  const eng = new ActivityEngine({ domain, world, views, listActors: presentActors });
+  if (eng.active) activity = eng;
+}
+/** Un incident du moteur d'activités ne doit JAMAIS gêner le jeu : on le journalise. */
+function track(fn) { try { return fn(); } catch (err) { slog('error', 'activity', `${err.stack || err}`); return undefined; } }
+if (activity) {
+  activity.onEmit(({ rec: r, msg, to }) => {
+    if (r) {
+      rec.record(r);
+      if (r.e === 'procedure.start' && !r.existing) slog('info', 'activity', `Procédure « ${r.procedureId} » démarrée (${r.runId}) : ${r.actors.map((a) => `${activity.nameOf(a)}${a.kind === 'agent' ? ' [agent]' : ''}`).join(', ')}`);
+      else if (r.e === 'procedure.end') slog(r.status === 'success' ? 'info' : 'warn', 'activity', `Procédure « ${r.procedureId} » (${r.runId}) terminée : ${r.status}, ${r.steps} étape(s), ${(r.durationMs / 1000).toFixed(1)} s, ${r.detours} détour(s)`);
+      else if (r.e === 'step.blocked') slog('warn', 'activity', `Étape « ${r.step} » bloquée (${r.runId}) : ${r.missing.join(' ; ')}`);
+    }
+    if (msg) for (const id of to ?? []) { const u = world.users.get(id); if (u) send(u.conn, msg); }
+  });
 }
 
 const COLORS = { debug: '\x1b[90m', info: '\x1b[36m', warn: '\x1b[33m', error: '\x1b[31m' };
@@ -238,6 +272,7 @@ function snapshot() {
     objects: world.liteObjects(),
     settings: world.settings,
     recording: rec.status(),
+    ...(activity ? { activity: activity.overview() } : {}),   // procédures en cours (phase 3) : seulement si le domaine en déclare
   };
 }
 
@@ -276,6 +311,7 @@ function handleClientMessage(conn, msg) {
     broadcast({ t: 'join', user: world.publicUser(u) }, u.id);
     rec.record({ e: 'join', uid: u.id, name: u.name, color: u.color, device: u.device });
     slog('info', 'net', `${u.name} connecté (${u.device}, ${conn.ip}) — couleur ${u.color}`, u, { pub: true });
+    if (activity) track(() => activity.actorJoined(world.actorOf(u.id)));   // procédures à démarrage automatique
     return;
   }
   if (!user) return;
@@ -299,6 +335,7 @@ function handleClientMessage(conn, msg) {
         rec.record({ e: 'select', uid: user.id, obj: msg.id, ...(r.prev ? { from: r.prev } : {}) });
         const prevName = r.prev && world.users.get(r.prev)?.name;
         slog('info', 'interaction', `${user.name} ${prevName ? `prend ${o.label} à ${prevName}` : `sélectionne ${o.label}`}`, user, { pub: true });
+        if (activity) track(() => activity.notify({ kind: 'user.select', entity: msg.id, actor: world.actorOf(user.id) }));
       } else {
         send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null });
         rec.record({ e: 'deny', uid: user.id, obj: msg.id, reason: r.reason, action: 'select' });
@@ -314,6 +351,7 @@ function handleClientMessage(conn, msg) {
         broadcast({ t: 'sel', id: msg.id, by: null });
         rec.record({ e: 'deselect', uid: user.id, obj: msg.id });
         slog('info', 'interaction', `${user.name} désélectionne ${o.label}`, user, { pub: true });
+        if (activity) track(() => activity.notify({ kind: 'user.deselect', entity: msg.id, actor: world.actorOf(user.id) }));
       } else {
         send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null });
         rec.record({ e: 'deny', uid: user.id, obj: msg.id, reason: r.reason, action: 'deselect' });
@@ -389,6 +427,7 @@ function handleClientMessage(conn, msg) {
           behavior.dispatch({ kind: 'user.param', entity: r.obj.id, actor, key: r.key, value: r.value });
           behavior.dispatch({ kind: 'property.changed', entity: r.obj.id, actor, property: r.key, value: r.value });
         }
+        if (activity) track(() => activity.notify({ kind: 'user.param', entity: r.obj.id, actor: world.actorOf(user.id), property: r.key, key: r.key, value: r.value }));
       } else if (r.reason !== 'unchanged') {
         send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: null });
         slog('warn', 'interaction', `Réglage d'objet refusé (${r.reason}${r.detail ? ` — ${r.detail}` : ''})`, user, { to: user });
@@ -469,6 +508,7 @@ function handleClose(conn) {
   const gone = new Set([...byModel, ...rest]);
   const released = byModel.length ? [...world.objects.keys()].filter((id) => gone.has(id)) : rest;   // même ordre qu'avant : celui des objets
   rec.record({ e: 'leave', uid: user.id, released });
+  if (activity) track(() => activity.actorLeft({ kind: user.actorKind ?? 'human', id: user.id }));
   if (pointedAt) send(world.users.get(pointedAt).conn, { t: 'pointed', by: world.pointersOf(pointedAt) });
   for (const u of world.users.values()) if (u.pointing === user.id) u.pointing = null;   // ceux qui le pointaient ne pointent plus personne
   for (const id of released) broadcast({ t: 'sel', id, by: null });
@@ -510,11 +550,33 @@ function originOk(req) {
 }
 
 const admin = createAdmin({
-  world, store, slog, send,
+  world, store, slog, send, activity,
   onScene: (ev) => rec.record({ e: 'scene', ...ev }),
   toPlayers: (m) => toPlayers(m),
   toAdmins: (m) => toAdmins(m),
 });
+
+/** API HTTP des procédures : GET /api/proc (vue d'ensemble), POST /api/proc/start { procedure }, POST /api/proc/stop { procedure? }. */
+async function procApi(req, res, p) {
+  const json = (status, obj) => { res.writeHead(status, { 'content-type': MIME['.json'], 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  if (!activity) return json(404, { ok: false, error: 'aucune procédure dans le domaine chargé' });
+  if (p === '/api/proc' && req.method === 'GET') return json(200, { ok: true, ...activity.overview() });
+  if ((p === '/api/proc/start' || p === '/api/proc/stop') && req.method === 'POST') {
+    let body = {};
+    try { body = JSON.parse((await readBody(req, 4096)).toString('utf8') || '{}'); } catch { return json(400, { ok: false, error: 'JSON invalide' }); }
+    const id = typeof body.procedure === 'string' ? body.procedure.slice(0, 40) : null;
+    if (p === '/api/proc/start') {
+      if (!id) return json(400, { ok: false, error: 'procedure : identifiant attendu' });
+      const r = activity.start(id);
+      slog(r.ok ? 'info' : 'warn', 'activity', r.ok ? `Démarrage demandé : « ${id} » (${r.runs.length} exécution(s))` : `Démarrage de « ${id} » impossible (${r.reason}${r.missing?.length ? ` : ${r.missing.join(' ; ')}` : ''})`);
+      return json(r.ok ? 200 : 409, r);
+    }
+    const n = activity.stop(id);
+    slog('info', 'activity', `Arrêt demandé : ${id ?? 'toutes les procédures'} (${n} exécution(s))`);
+    return json(200, { ok: true, stopped: n });
+  }
+  return json(404, { ok: false });
+}
 
 function serveFile(res, file) {
   fs.stat(file, (err, st) => {
@@ -542,6 +604,13 @@ function requestHandler(req, res) {
     if ((!ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) || !originOk(req)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Enregistrement réservé à la machine serveur.'); }
     if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'xr-monitor') { res.writeHead(400); return res.end('en-tête X-Requested-With: xr-monitor manquant'); }
     recApi(req, res, url).then((done) => { if (!done) { res.writeHead(404); res.end('404'); } });
+    return;
+  }
+  if (p === '/api/proc' || p.startsWith('/api/proc/')) {
+    // procédures (phase 3) : mêmes règles que l'enregistrement (machine serveur, jamais depuis un autre site web)
+    if ((!ALLOW_REMOTE_MONITOR && !isLoopback(req.socket.remoteAddress)) || !originOk(req)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Procédures réservées à la machine serveur.'); }
+    if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'xr-monitor') { res.writeHead(400); return res.end('en-tête X-Requested-With: xr-monitor manquant'); }
+    procApi(req, res, p).catch((err) => { slog('error', 'activity', `API ${p} : ${err.message}`); if (!res.headersSent) res.writeHead(500, { 'content-type': MIME['.json'] }); res.end(JSON.stringify({ ok: false, error: err.message })); });
     return;
   }
   const isAdminRoute = ADMIN_PATHS.has(p) || p.startsWith('/api/admin/');
@@ -651,6 +720,8 @@ setInterval(() => {
   for (const d of dirty) d.poseDirty = false;
 }, 1000 / POSE_HZ);
 
+if (activity) setInterval(() => track(() => activity.tick()), 1000);   // délais limites, étapes bloquées, faisabilité
+
 if (behavior?.usesTime) setInterval(() => behavior.tick(), 250);   // événement « time » : seulement si une machine active en a besoin
 
 setInterval(() => {
@@ -694,6 +765,10 @@ httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
     for (const w of domain.warnings) slog('warn', 'server', `Modèle : ${w.file} — ${w.path} : ${w.msg}`);
     slog('info', 'server', behavior ? `Comportements : machine(s) active(s) ${[...behavior.machines.keys()].join(', ')} — la sélection est exécutée par le modèle` : 'Comportements : aucune machine active — règles de sélection intégrées');
     if (savedWorld && savedWorld.domain !== domain.id) slog('warn', 'server', `world.json n’a pas été écrit pour ce domaine (${savedWorld.domain ?? 'aucun'}) : ses objets sans classe connue sont de classe Legacy ; supprimez-le pour repartir de la scène du domaine`);
+  }
+  if (activity) {
+    slog('info', 'server', `Procédures : ${[...activity.procs.values()].map((x) => `${x.id} (${x.mode}${x.autoStart ? ', démarrage automatique' : ''})`).join(', ')}`);
+    for (const w of activity.warnings) slog('warn', 'server', `Procédures : ${w}`);
   }
   for (const note of world.notes.slice(0, 10)) slog('warn', 'server', note);
   if (domain.active) for (const o of world.objects.values()) if (o.model && !store.models.has(o.model)) slog('warn', 'server', `${o.id} (${o.label}) : le modèle ${o.model} est absent de la bibliothèque`);

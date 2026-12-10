@@ -71,8 +71,50 @@ function renderState() {
 
   renderObjectChips();
   renderRec(s.recording);
+  renderActivity(s.activity);
   drawMap();
 }
+
+/* ------------------------------------------------------------- procédures (phase 3) */
+const PSTATUS = { success: 'réussie', stopped: 'arrêtée', abandoned: 'abandonnée', timeout: 'délai écoulé', interrupted: 'interrompue' };
+const kindBadge = (a) => `<span class="kind${a.kind === 'agent' ? ' agent' : ''}">${a.kind === 'agent' ? 'agent' : 'humain'}</span>`;
+let procHtml = '', procMsg = '';
+const procApi = (method, p, body) => fetch(p, { method, headers: { 'x-requested-with': 'xr-monitor', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+
+/** Vue d'ensemble des procédures : n'existe que si le domaine en déclare (`activity` absent sinon : la section reste cachée). */
+function renderActivity(a) {
+  const box = $('proc');
+  if (!a) { box.hidden = true; return; }
+  box.hidden = false;
+  $('proc-badge').textContent = `${a.runs.length} en cours`;
+  const list = `<table><thead><tr><th>Procédure</th><th>Mode</th><th class="num">Étapes</th><th class="num">En cours</th><th></th></tr></thead><tbody>${
+    a.procedures.map((p) => `<tr><td><b>${esc(p.id)}</b>${p.autoStart ? ' <span class="kind">auto</span>' : ''}<br><small style="color:var(--dim)">${esc(p.description)}</small></td>
+      <td>${p.mode === 'shared' ? 'partagée' : 'individuelle'}${p.timeLimitSec ? `<br><small style="color:var(--dim)">limite ${p.timeLimitSec} s</small>` : ''}</td><td class="num">${p.steps}</td><td class="num">${p.running}</td>
+      <td style="white-space:nowrap"><button class="primary" data-pstart="${esc(p.id)}" title="${p.mode === 'shared' ? 'Démarre une exécution collective' : 'Démarre une exécution pour chaque participant connecté'}">▶ Démarrer</button> <button class="danger" data-pstop="${esc(p.id)}" ${p.running ? '' : 'disabled'}>■ Arrêter</button></td></tr>`).join('')}</tbody></table>`;
+  const runs = a.runs.length ? `<table><thead><tr><th>Exécution</th><th>Acteur(s)</th><th>Étape active</th><th>État</th><th class="num">Avancement</th><th class="num">Détours</th><th class="num">Depuis</th></tr></thead><tbody>${
+    a.runs.map((r) => {
+      const act = r.active[0];
+      const state = !act ? '–' : act.blocked ? `<span class="st-bad">bloquée : ${esc(act.missing.join(' ; '))}</span>` : act.ready ? '<span class="st-ok">faisable</span>' : `<span class="st-wait">en attente : ${esc(act.missing.join(' ; '))}</span>`;
+      return `<tr><td>${esc(r.id)}<br><small style="color:var(--dim)">${esc(r.procedure)}</small></td>
+        <td>${r.actors.map((x) => `${esc(x.name)}${kindBadge(x)}`).join('<br>')}</td>
+        <td>${r.active.map((x) => `<b>${esc(x.step)}</b> <small style="color:var(--dim)">${esc(x.role)}</small>`).join('<br>') || '–'}</td><td>${state}</td>
+        <td class="num">${r.steps}/${r.total}</td><td class="num">${r.detours}${r.attempts ? ` · ${r.attempts} essai(s) raté(s)` : ''}</td><td class="num" data-since="${r.startedAt}"></td></tr>`;
+    }).join('')}</tbody></table>` : '<div class="empty">Aucune exécution en cours</div>';
+  const recent = a.recent.length ? `<div class="recinfo" style="padding-top:8px">Dernières exécutions : ${a.recent.map((r) => `<span title="${esc(r.id)}">${esc(r.procedure)} · ${r.actors.map((x) => esc(x.name)).join(', ')} · <span class="${r.status === 'success' ? 'st-ok' : 'st-wait'}">${PSTATUS[r.status] ?? r.status}</span> ${(r.durationMs / 1000).toFixed(1)} s</span>`).join(' — ')}</div>` : '';
+  const html = `${list}${runs}${recent}`;
+  if (html !== procHtml) { procHtml = html; $('proc-list').innerHTML = html; }
+  updateSince();
+}
+function updateSince() { for (const el of document.querySelectorAll('[data-since]')) el.textContent = dur(Date.now() - Number(el.dataset.since)); }
+setInterval(updateSince, 1000);
+$('proc').addEventListener('click', async (e) => {
+  const go = e.target.closest('[data-pstart]'), stop = e.target.closest('[data-pstop]');
+  if (!go && !stop) return;
+  const r = await procApi('POST', `/api/proc/${go ? 'start' : 'stop'}`, { procedure: (go ?? stop).dataset[go ? 'pstart' : 'pstop'] }).then((x) => x.json()).catch((err) => ({ ok: false, error: err.message }));
+  procMsg = r.ok ? '' : `Impossible : ${r.reason ?? r.error ?? 'refusé'}${r.missing?.length ? ` (${r.missing.join(' ; ')})` : ''}${r.skipped?.length ? ` — ${r.skipped.map((s) => `${s.actor} : ${s.reason}`).join(', ')}` : ''}`;
+  $('proc-info').textContent = procMsg;
+  if (r.ok && go && r.skipped?.length) $('proc-info').textContent = `${r.runs.length} exécution(s) démarrée(s) ; ignoré : ${r.skipped.map((s) => `${s.actor} (${s.reason})`).join(', ')}`;
+});
 
 function renderObjectChips() {
   const s = state;
@@ -229,7 +271,9 @@ async function loadRecordings() {
       <td><div class="acts">${r.active ? '' : `<button data-an="${esc(r.id)}">Analyse</button>
         <a href="/api/rec/${esc(r.id)}/analysis" download="${esc(r.id)}-analyse.json" title="Fichier d'analyse (JSON)">analyse.json</a>
         <a href="/api/rec/${esc(r.id)}/analysis.csv" title="Une ligne par joueur">joueurs.csv</a>
-        <a href="/api/rec/${esc(r.id)}/selections.csv" title="Une ligne par sélection">sélections.csv</a>
+        <a href="/api/rec/${esc(r.id)}/selections.csv" title="Une ligne par sélection">sélections.csv</a>${r.procedureRuns ? `
+        <a href="/api/rec/${esc(r.id)}/procedures.csv" title="Une ligne par exécution de procédure">procédures.csv</a>
+        <a href="/api/rec/${esc(r.id)}/steps.csv" title="Une ligne par étape exécutée">étapes.csv</a>` : ''}
         <a href="/api/rec/${esc(r.id)}/raw" title="Tous les événements (JSON Lines)">brut.jsonl</a>
         <button class="danger" data-del="${esc(r.id)}" title="Supprimer">✕</button>`}</div></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucun enregistrement</div>';
 }
@@ -266,8 +310,33 @@ async function showAnalysis(id) {
     ${a.users.some((u) => u.selection.sessions.length) ? `<table><thead><tr><th>Joueur</th><th>Objet</th><th>Début</th><th class="num">Durée (s)</th><th>Fin</th></tr></thead><tbody>${
       a.users.flatMap((u) => u.selection.sessions.map((s) => ({ u, s }))).sort((x, y) => x.s.startTs - y.s.startTs).map(({ u, s }) =>
         `<tr><td>${esc(u.name)}</td><td>${esc(s.label)}</td><td>${hhmmss(s.startTs)}</td><td class="num">${f1(s.sec)}</td><td>${{ deselect: 'désélection', leave: 'départ du joueur', end: 'fin de l’enregistrement' }[s.closedBy] ?? s.closedBy}</td></tr>`).join('')}</tbody></table>` : '<div class="hint">Aucune sélection.</div>'}
+    ${procAnalysisHtml(a, f1, pct)}
     <div class="hint">La marche est mesurée par pas d’une seconde (précision ≈ ±1 m sur une session courte) ; les téléportations sont comptées à part. « Immobile » : moins de 15 cm par seconde pendant au moins 2 s ; tourner la tête ne compte pas comme un mouvement.</div>
   </div>`;
+}
+
+/** Tableaux d'analyse des procédures (vide sans procédure : l'affichage d'avant ne change pas). */
+function procAnalysisHtml(a, f1, pct) {
+  const P = a.procedures;
+  if (!P) return '';
+  const D = (s) => (s?.n ? `${f1(s.mean)} (${f1(s.min)}–${f1(s.max)})` : '–');
+  const who = (x) => `${esc(x.name ?? x.id)}${kindBadge(x)}`;
+  return `<h3>Procédures — par procédure</h3>
+    <table><thead><tr><th>Procédure</th><th class="num">Exécutions</th><th class="num">Réussites</th><th class="num">Durée d’une réussite (moy. min–max, s)</th><th class="num">Détours</th><th class="num">Exécutions bloquées</th><th>Humains · agents</th></tr></thead><tbody>${
+      P.procedures.map((p) => `<tr><td><b>${esc(p.id)}</b> <small style="color:var(--dim)">${p.mode === 'shared' ? 'partagée' : 'individuelle'}</small></td><td class="num">${p.runs}</td><td class="num">${p.success} (${pct(p.successRate ?? 0)})</td><td class="num">${D(p.durationSec)}</td><td class="num">${p.detours}</td><td class="num">${p.blocked}</td>
+        <td>${Object.entries(p.byKind).map(([k, v]) => `${k === 'agent' ? 'agents' : 'humains'} : ${v.success}/${v.runs}`).join(' · ')}</td></tr>`).join('')}</tbody></table>
+    <h3>Procédures — par étape</h3>
+    <table><thead><tr><th>Procédure</th><th>Étape</th><th class="num">Terminée</th><th class="num">Durée (moy. min–max, s)</th><th class="num">Attente de faisabilité (s)</th><th class="num">Essais ratés</th><th class="num">Bloquée</th></tr></thead><tbody>${
+      P.procedures.flatMap((p) => p.stepStats.map((s) => `<tr><td>${esc(p.id)}</td><td><b>${esc(s.step)}</b> <small style="color:var(--dim)">${esc(s.role ?? '')}</small></td><td class="num">${s.completed}/${s.started}</td><td class="num">${D(s.sec)}</td><td class="num">${s.waitSec == null ? '–' : f1(s.waitSec)}</td><td class="num">${s.attempts}</td><td class="num">${s.blocked}</td></tr>`)).join('')}</tbody></table>
+    <h3>Procédures — par acteur</h3>
+    <table><thead><tr><th>Procédure</th><th>Acteur</th><th class="num">Exécutions</th><th class="num">Réussites</th><th class="num">Durée d’une réussite (s)</th><th class="num">Détours</th><th class="num">Bloquées</th></tr></thead><tbody>${
+      P.procedures.flatMap((p) => p.byActor.map((x) => `<tr><td>${esc(p.id)}</td><td>${who({ ...x.actor, name: x.name })}</td><td class="num">${x.runs}</td><td class="num">${x.success}</td><td class="num">${D(x.durationSec)}</td><td class="num">${x.detours}</td><td class="num">${x.blocked}</td></tr>`)).join('')}</tbody></table>
+    <h3>Procédures — exécutions (ordre réel des étapes)</h3>
+    <table><thead><tr><th>Exécution</th><th>Acteur(s)</th><th>Résultat</th><th class="num">Durée (s)</th><th>Ordre réel</th><th>Détours</th><th>Blocage</th></tr></thead><tbody>${
+      P.runs.map((r) => `<tr><td>${esc(r.runId)}<br><small style="color:var(--dim)">${esc(r.procedureId)}</small></td><td>${r.actors.map(who).join('<br>')}</td><td class="${r.success ? 'st-ok' : 'st-wait'}">${PSTATUS[r.status] ?? r.status}${r.partial ? ' (commencée avant l’enregistrement)' : ''}</td><td class="num">${f1(r.durationSec)}</td>
+        <td>${r.order.map(esc).join(' → ') || '–'}</td><td>${r.detours ? Object.entries(r.detourKinds).map(([k, n]) => `${{ repeat: 'répétition', 'out-of-order': 'hors ordre', 'off-model': 'hors modèle', role: 'mauvais rôle' }[k] ?? k} ×${n}`).join(', ') : '–'}</td>
+        <td>${r.blocked.length ? r.blocked.map((b) => `<span class="st-bad">${esc(b.step)}</span> (${esc(b.missing.join(' ; '))})`).join('<br>') : '–'}</td></tr>`).join('')}</tbody></table>
+    <div class="hint">Détours : « répétition » = étape déjà accomplie refaite ; « hors ordre » = action d’une étape qui n’est pas (encore) active ; « hors modèle » = action que la procédure ne prévoit pas. Les étapes ne sont jamais refusées : la procédure observe, elle n’empêche rien.</div>`;
 }
 
 loadRecordings();

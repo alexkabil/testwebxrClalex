@@ -250,11 +250,44 @@ nameInput.addEventListener('change', () => {
 
 const REASONS = { forbidden: 'non autorisé', 'unknown-class': 'classe inconnue', 'abstract-class': 'classe abstraite', 'not-editor': 'réservé aux éditeurs', 'rate-limit': 'trop vite', invalid: 'valeur invalide', 'out-of-bounds': 'hors de la zone', 'too-many': 'trop d’objets', 'unknown-object': 'objet inconnu', 'not-selectable': 'non sélectionnable', busy: 'déjà sélectionné', 'not-owner': 'pas à vous', 'not-selected': 'non sélectionné', 'already-selected': 'déjà à vous' };
 
+/* ------------------------------------------------- tâche en cours (procédures) */
+/** Les exécutions de procédure qui me concernent : run → { title, step, role, desc, index, total, missing, blocked, since, result }. */
+const tasks = new Map();
+const END_LABEL = { success: 'terminée avec succès', stopped: 'arrêtée', abandoned: 'abandonnée', timeout: 'délai écoulé' };
+function currentTask() { return [...tasks.values()].filter((t) => !t.result).at(-1) ?? [...tasks.values()].at(-1) ?? null; }
+function onStep(m) {
+  if (typeof m.run !== 'string') return;
+  let t = tasks.get(m.run);
+  if (!t) { t = { run: m.run, procedure: m.procedure, title: m.procedure, step: null, done: [], missing: [], total: m.total ?? 0 }; tasks.set(m.run, t); }
+  if (m.status === 'start') Object.assign(t, { step: m.step, role: m.role, desc: m.desc ?? '', index: m.index ?? t.index, total: m.total ?? t.total, missing: m.missing ?? [], blocked: false, since: performance.now() });
+  else if (m.status === 'update' && m.step === t.step) t.missing = m.missing ?? [];
+  else if (m.status === 'blocked' && m.step === t.step) { t.blocked = true; t.missing = m.missing ?? t.missing; }
+  else if (m.status === 'done') { if (!t.done.includes(m.step)) t.done.push(m.step); sfx.play('select'); }
+  else if (m.status === 'end') { t.result = m.result; t.step = null; t.missing = []; setTimeout(() => { if (tasks.get(m.run) === t) { tasks.delete(m.run); renderTask(); } }, 9000); }
+  log(m.status === 'blocked' ? 'warn' : 'info', 'activity', m.status === 'end' ? `Procédure « ${t.procedure} » ${END_LABEL[m.result] ?? m.result}` : `Étape « ${m.step} » : ${m.status === 'start' ? 'à faire' : m.status === 'done' ? 'accomplie' : m.status === 'blocked' ? 'bloquée' : 'mise à jour'}${m.missing?.length ? ` — il manque : ${m.missing.join(' ; ')}` : ''}`, { send: false });
+  if (renderer.xr.isPresenting && (m.status === 'start' || m.status === 'end')) hud.toast(m.status === 'end' && m.result !== 'success' ? 'warn' : 'info', m.status === 'end' ? `Procédure ${END_LABEL[m.result] ?? m.result}` : `Tâche : ${m.step}`);
+  renderTask();
+}
+function renderTask() {
+  const t = currentTask();
+  const box = $('task');
+  hud.setTask(t);
+  if (!t) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  box.className = t.result ? `end${t.result === 'success' ? '' : ' bad'}` : '';
+  const dots = Array.from({ length: t.total }, (_, i) => `<i class="${t.result === 'success' || (t.index && i < t.index - 1) ? 'on' : t.index && i === t.index - 1 ? 'cur' : ''}"></i>`).join('');
+  box.innerHTML = t.result
+    ? `<div class="tt">${esc(String(t.title ?? ''))}</div><div class="ts">Procédure ${esc(END_LABEL[t.result] ?? t.result)}</div><div class="tp">${dots}</div>`
+    : `<div class="tt">Tâche en cours · ${esc(String(t.title ?? ''))}</div><div class="ts">Étape ${t.index ?? '?'}/${t.total} : ${esc(String(t.step ?? ''))}<span class="tr">${esc(String(t.role ?? ''))}</span></div>
+       ${t.desc ? `<div class="td">${esc(String(t.desc))}</div>` : ''}${t.missing.length ? `<div class="tm${t.blocked ? ' blocked' : ''}">${t.blocked ? 'Bloquée — il manque' : 'À faire d’abord'} : ${t.missing.map(esc).join(' ; ')}</div>` : ''}<div class="tp">${dots}</div>`;
+}
+
 net
   .on('welcome', (m) => {
     Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'] });
     if (m.domain) domain = m.domain;
     entityStates.clear();
+    tasks.clear(); renderTask();
     for (const [id, st] of Object.entries(m.states ?? {})) entityStates.set(id, st);   // phase 2 : état des machines (informatif)
     users.clear();
     users.users.clear();
@@ -311,6 +344,8 @@ net
   // phase 2 (facultatif) : messages INFORMATIFS du moteur de comportements. Le client fonctionne sans eux (rien n'en dépend) : « sel » et « deny » restent la référence.
   .on('estate', (m) => { entityStates.set(m.id, m); })
   .on('notify', (m) => { if (m.text) log(m.level === 'warn' ? 'warn' : m.level === 'debug' ? 'debug' : 'info', 'interaction', m.text, { send: false }); })
+  // phase 3 (facultatif) : « Tâche en cours ». Le client fonctionne sans ces messages (rien n'en dépend) ; ils n'arrivent que si le domaine déclare des procédures.
+  .on('step', (m) => onStep(m))
   .on('sel', (m) => {
     const before = objects.items.get(m.id)?.sel ?? null;
     objects.setSelected(m.id, m.by);
@@ -501,6 +536,7 @@ renderer.setAnimationLoop((time) => {
     $('hud-info').textContent = `${users.count + 1} joueur(s) · ${net.rtt ?? '--'} ms · ${Math.round(fps)} fps`;
     setStatus();
   }
+  hud.inXR = renderer.xr.isPresenting;
   hud.update(time);
   menu.update(time);
   panel.update(camera.getWorldPosition(v), time);

@@ -145,3 +145,9 @@ Les CSV commencent par un BOM UTF-8 (Excel lit correctement les accents) et sont
 - **Vie privée** : l'enregistrement contient pseudos, positions et actions des personnes. Informez les participants, ne conservez que le nécessaire, et supprimez les sessions qui ne servent plus (bouton ✕).
 - **Pas de reconnexion automatique d'identité** : un joueur qui se reconnecte reçoit un nouvel identifiant (`u7` au lieu de `u3`) ; les deux apparaissent comme deux joueurs dans l'analyse (même pseudo).
 - **Pistes** : relecture visuelle de la session (trajectoires sur le plan), cartes de chaleur, enregistrement des mains, regroupement par pseudo.
+
+## Procédures (phase 3)
+
+Avec un domaine qui déclare des procédures, l'enregistrement contient en plus un en-tête `{"type":"procedures"}` et les événements `procedure.start` / `procedure.end` / `step.start` / `step.end` / `step.ready` / `step.attempt` / `step.detour` / `step.blocked`, et l'analyse
+gagne une section `procedures` (réussite, durée totale et par étape, ordre réel des étapes, détours, blocages, par procédure, par acteur et par genre humain / agent), les fichiers `procedures.csv` et `steps.csv`, et des colonnes `proc_*` à la fin de `joueurs.csv`.
+**Sans procédure, rien de cela n'apparaît.** Formats : [10 — activités et procédures](10-activites-et-procedures.md) § 5 et § 6.

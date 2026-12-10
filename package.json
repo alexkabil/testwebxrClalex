@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node test/analysis.test.mjs && node test/admin.test.mjs && node test/recording.test.mjs && node test/qol.test.mjs && node test/metamodel.test.mjs && node test/domain.test.mjs && node test/xmi.test.mjs && node test/expr.test.mjs && node test/behavior.test.mjs && node test/equivalence.test.mjs",
+    "test": "node test/analysis.test.mjs && node test/admin.test.mjs && node test/recording.test.mjs && node test/qol.test.mjs && node test/metamodel.test.mjs && node test/domain.test.mjs && node test/xmi.test.mjs && node test/expr.test.mjs && node test/behavior.test.mjs && node test/equivalence.test.mjs && node test/activity.test.mjs && node test/activity-e2e.test.mjs",
     "test:analysis": "node test/analysis.test.mjs",
     "test:metamodel": "node test/metamodel.test.mjs",
     "test:domain": "node test/domain.test.mjs",
@@ -15,6 +15,7 @@
     "test:expr": "node test/expr.test.mjs",
     "test:behavior": "node test/behavior.test.mjs",
     "test:equivalence": "node test/equivalence.test.mjs",
+    "test:activity": "node test/activity.test.mjs && node test/activity-e2e.test.mjs",
     "derive": "node tools/derive-domain.mjs",
     "xmi": "node tools/xmi-to-xrm.mjs",
     "derive:example": "node tools/derive-domain.mjs --default --name monde-initial --out domains"
