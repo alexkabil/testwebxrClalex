@@ -127,7 +127,7 @@ Le serveur n'accepte que du **glTF binaire (.glb)**, format autonome et vérifia
 - Autres formats (.obj, .gltf, .dae, .blend…) : les exporter en .glb depuis le logiciel d'origine. L'export/import **JSON de scène** (objets + modèles + tous leurs paramètres) reste le moyen de sauvegarder / transférer une scène complète.
 - Exemple de fichier : `test/fixtures/scene-exemple.fbx` (trois cubes avec paramètres dans leurs noms).
 
-## Modèle de domaine (MASCARET) — phases 0 et 1
+## Modèle de domaine (MASCARET) — phases 0, 1 et 1b
 
 Le monde est décrit par un **modèle de domaine** (M1, `.xrm.json` : classes, propriétés typées, rôles) et une **scène** (M0, `.xrs.json` : les instances). Un outil
 (`npm run derive`) en déduit un du monde actuel et prouve qu'ils le reconstruisent **exactement**. Depuis la phase 1, le **serveur peut le charger** :
@@ -142,6 +142,22 @@ $env:DOMAIN = "domains/monde-initial.xrm.json"; npm start     # la scène est do
   l'import de scène 3D rattache un nœud à une classe (`Chaise__class=Siege__temperature=21`). Un modèle invalide arrête le serveur avec le chemin JSON et la cause.
 - `world.json` reste lisible dans les deux sens (un ancien fichier sans `classId` donne des objets *Legacy*). Sans `world.json`, le monde est celui de la scène M0.
 
+### Importer un modèle UML (XMI) — phase 1b
+
+Un domaine peut aussi s'écrire dans un **modeleur UML** (Papyrus, Modelio…) avec un petit **profil UML** (stéréotypes `«entityClass»`, `«composition»`, `«roleClass»`…), puis s'importer :
+
+```powershell
+npm run xmi -- modele.xmi --out dossier --name mon-domaine        # → mon-domaine.xrm.json + .xrs.json + rapport de conversion (.conversion.json / .txt)
+npm run derive -- --verify dossier/mon-domaine.xrm.json dossier/mon-domaine.xrs.json
+$env:DOMAIN = "dossier/mon-domaine.xrm.json"; npm start
+npm run xmi -- --export domains/monde-initial.xrm.json --out dossier   # export inverse (XMI minimal)
+```
+
+Le convertisseur est **tolérant** (ce qu'il ne comprend pas est ignoré et listé dans le rapport : éléments ignorés, stéréotypes manquants, avertissements) et **sûr** : l'XMI est un fichier non fiable,
+lu par un analyseur XML maison **borné** (aucune DTD, aucune entité externe ni définie par le document, profondeur et taille limitées, erreurs avec ligne et colonne). Le domaine produit passe toujours
+`validateDomain`. Les gardes et contraintes importées restent des textes (évaluateur : phase 2). **Limite** : testé sur des fixtures écrites à la main « dans le style » de Papyrus et de Modelio, pas sur de
+vrais exports ; le modeleur n'est pas encore choisi. Spécification du profil, ce qui est converti ou non, sécurité : [docs/08](docs/08-profil-uml-et-import-xmi.md).
+
 Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et statut : [docs/06](docs/06-metamodele-mascaret.md).
 
 ## Tests
@@ -150,8 +166,8 @@ Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et stat
 npm test
 ```
 
-Six suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
-de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides).
+Sept suites : **analyse** (fonctions pures, sur une session à 2 utilisateurs), **administration** (serveur éphémère : protocole, assainissement, shaders, import
+de `.glb`, export/import, persistance, accès et sécurité, objets non sélectionnables, zone navigable) **enregistrement** (deux joueurs simulés, API, fichiers produits), **confort** (prise de sélection, survol partagé, couleurs, droit éditeur, mélange de couleurs, paramètres d'expérimentation, pointage de joueurs) **métamodèle** (validation, héritage, rétro-modélisation, round-trip, chargement du domaine, monde piloté par le modèle, acteurs humain / agent, import lié aux classes) et **domaine** (serveurs éphémères avec et sans `DOMAIN` : monde identique, propriétés validées, `writableBy`, pupitre, anciens `world.json`, modèles invalides) et **XMI** (analyseur XML borné, documents hostiles — XXE, « billion laughs », imbrication, fichier énorme, encodages, noms piégés —, conversion de deux XMI d'exemple, mutations aléatoires, ligne de commande, round-trip domaine → XMI → domaine, serveur chargeant la sortie).
 
 ## Architecture
 
@@ -164,6 +180,11 @@ server/
   admin.js   messages d'administration, import de modèles, export/import de scène
   store.js   persistance (data/world.json) et bibliothèque de modèles (data/models/)
   recorder.js, analysis.js   enregistrement des sessions (data/recordings/) et fonctions d'analyse
+tools/
+  derive-domain.mjs, derive-lib.mjs   rétro-modélisation du monde actuel (M1 + M0) et boucle de vérification
+  xmi-to-xrm.mjs, xmi-lib.mjs         import / export XMI (UML 2.x, profil XR-VEM) et rapport de conversion
+  xml-safe.mjs                        analyseur XML borné (sans DTD ni entité), seule porte d'entrée de fichiers XML
+domains/                              exemple versionné : monde-initial.xrm.json / .xrs.json
 public/
   index.html, js/main.js       rendu three.js, sessions WebXR VR/AR, boucle
   js/controls.js               locomotion + interaction (XR et clavier/souris)

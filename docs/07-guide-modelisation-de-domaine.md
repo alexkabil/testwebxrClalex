@@ -16,6 +16,8 @@ et l'inspecteur d'administration sont **générés** depuis les classes (§ 7 à
 | `domains/monde-initial.xrm.json`, `domains/monde-initial.xrs.json` | exemple versionné : le monde d'origine (24 objets) décrit par M1 + M0 |
 | `test/metamodel.test.mjs` | 141 vérifications : validation, héritage, round-trip, documents hostiles, outil, chargement, monde piloté par le modèle, acteurs, import lié aux classes |
 | `test/domain.test.mjs` | 56 vérifications de bout en bout (serveurs éphémères avec et sans `DOMAIN`) |
+| `tools/xmi-to-xrm.mjs`, `tools/xmi-lib.mjs`, `tools/xml-safe.mjs` | **import XMI** (phase 1b) : un modèle UML devient un domaine — voir [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md) |
+| `test/xmi.test.mjs` | 244 vérifications : analyseur XML borné, XMI hostiles, conversion, round-trip |
 
 ## 2. Utiliser l'outil
 
@@ -186,4 +188,4 @@ Chaise__class=Lentille__selectable=0__temperature=31__etat=Alerte
 
 ## 12. Prochaine étape
 
-Phase 1b : import XMI (`tools/xmi-to-xrm.mjs`). Phase 2 : `expr.js` (contraintes) et `behavior.js` (machines) — la sélection, aujourd'hui codée dans `World.select`, deviendra la machine `SelectionMachine` déjà décrite dans `monde-initial.xrm.json`.
+Phase 1b (faite) : un domaine peut s'écrire dans un modeleur UML et s'importer (`npm run xmi`, [08](08-profil-uml-et-import-xmi.md)) ; la sortie est vérifiable avec `npm run derive -- --verify` et chargeable par `DOMAIN=`. Phase 2 : `expr.js` (contraintes) et `behavior.js` (machines) — la sélection, aujourd'hui codée dans `World.select`, deviendra la machine `SelectionMachine` déjà décrite dans `monde-initial.xrm.json`.

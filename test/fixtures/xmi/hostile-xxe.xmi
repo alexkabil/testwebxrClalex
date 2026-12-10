@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fixture HOSTILE : entité externe (XXE). Le convertisseur doit REFUSER le document sans lire le fichier désigné. -->
+<!DOCTYPE xmi:XMI [
+  <!ENTITY secret SYSTEM "file:///etc/passwd">
+  <!ENTITY win SYSTEM "file:///C:/Windows/win.ini">
+]>
+<xmi:XMI xmi:version="2.1" xmlns:xmi="http://schema.omg.org/spec/XMI/2.1" xmlns:uml="http://schema.omg.org/spec/UML/2.1.2">
+  <uml:Model xmi:id="m" name="&secret;">
+    <packagedElement xmi:type="uml:Class" xmi:id="c1" name="&win;"/>
+  </uml:Model>
+</xmi:XMI>

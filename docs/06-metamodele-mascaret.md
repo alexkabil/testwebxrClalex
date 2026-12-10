@@ -1,6 +1,6 @@
 # 06 — Un métamodèle d'environnement virtuel instanciable et adaptable (démarche MASCARET)
 
-> **Statut : les phases 0 et 1 sont réalisées** (voir § 10 et § 11, et [07 — guide de modélisation](07-guide-modelisation-de-domaine.md)) ; la phase 1b (import XMI) et les phases 2 à 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
+> **Statut : les phases 0, 1 et 1b sont réalisées** (voir § 10, § 11 et § 12, [07 — guide de modélisation](07-guide-modelisation-de-domaine.md) et [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md)) ; les phases 2 à 6 restent à faire. Ce document décrit un métamodèle, le processus pour y arriver à partir de
 > l'application actuelle, et la liste des interfaces et fichiers à modifier. Il est rangé dans la sauvegarde `xr-multi-backup-2026-12-09`
 > comme demandé.
 >
@@ -392,7 +392,7 @@ sequenceDiagram
 | `server/actions.js` | registre des **comportements opaques** (liste blanche de fonctions nommées) |
 | `data/domains/*.xrm.json`, `data/scenes/*.xrs.json` | M1 et M0 (non versionnés par défaut, comme `data/`) |
 | `tools/derive-domain.mjs` | rétro-modélisation (§ 4, étapes 3–4) |
-| `tools/xmi-to-xrm.mjs` *(optionnel)* | import d'un XMI MASCARET/UML → `.xrm.json` |
+| `tools/xmi-to-xrm.mjs` + `xmi-lib.mjs` + `xml-safe.mjs` ✅ | import d'un XMI UML → `.xrm.json` (phase 1b, § 12) |
 | `public/js/modeleditor.js` + panneau dans `admin.html` | éditeur de M1 dans l'interface d'administration |
 | `test/metamodel.test.mjs`, `behavior.test.mjs`, `activity.test.mjs`, `expr.test.mjs`, `agents.test.mjs` | tests, avec la même méthode (serveur éphémère, joueurs simulés) |
 | `docs/07-…` | guide de modélisation de domaine |
@@ -514,7 +514,7 @@ Si vous me fournissez l'article de 2004, je mettrai à jour les paquetages `acti
 |---|---|---|---|
 | **0** ✅ | `metamodel.js`, `tools/derive-domain.mjs`, M1 brouillon du monde actuel, boucle de vérification | le monde actuel **décrit** par un modèle ; zéro changement de comportement | M |
 | **1** ✅ | classes + héritage, instanciation, `classId` dans les objets, inspecteur / tooltip générés depuis les propriétés ; **`AgentClass` et `ActorRef` (humain \| agent) dans le M2 et dans les interfaces dès maintenant** | « une classe = une interface » ; import 3D lié aux classes ; le modèle ne suppose jamais « acteur = humain » | M |
-| **1b** | **profil UML (stéréotypes) + `tools/xmi-to-xrm.mjs`** : import d'un XMI Papyrus / Modelio / MASCARET → `.xrm.json`, avec rapport de ce qui n'a pas pu être converti | un M1 écrit dans un modeleur UML devient un domaine chargeable | M |
+| **1b** ✅ | **profil UML (stéréotypes) + `tools/xmi-to-xrm.mjs`** : import d'un XMI Papyrus / Modelio / MASCARET → `.xrm.json`, avec rapport de ce qui n'a pas pu être converti | un M1 écrit dans un modeleur UML devient un domaine chargeable | M |
 | **2** | `expr.js` (contraintes) + `behavior.js` (machines) ; migration de la sélection | comportements éditables sans code ; la prise de contrôle devient un modèle | L |
 | **3** | `activity.js` : rôles, procédures, pré/post, HUD « tâche en cours », **journal et analyse par procédure** (priorité : expérimentation) | protocoles expérimentaux déclaratifs et mesurés (qui a trouvé quoi, en combien de temps, avec quels détours) | L |
 | **4** | `agents.js` : agents serveur, perception, communication (le socle d'interface existe depuis la phase 1) | participants virtuels guidés par le modèle, mêmes événements que les humains | L |
@@ -541,7 +541,7 @@ administration toujours limitée à la machine locale. (4) *Compatibilité* : `L
   Deux essais sur le même M0 produisent donc le même monde.
 - **Agents et expérimentation** : un agent est enregistré comme un participant (`ActorRef.kind = 'agent'`), distinguable dans l'analyse — utile pour comparer humains et agents sur la même procédure.
 - **Import XMI** : le convertisseur étant la seule porte d'entrée de fichiers XML, il fait l'objet d'un test dédié (`test/xmi.test.mjs`) avec des XMI hostiles (entités externes, profondeur excessive, fichier énorme).
-- **À reporter à une autre décision** : le format précis du **profil UML** dépend du modeleur retenu (Papyrus, Modelio ou le modeleur MASCARET d'origine). À fixer au début de la phase 1b.
+- **À reporter à une autre décision** : le format précis du **profil UML** dépend du modeleur retenu (Papyrus, Modelio ou le modeleur MASCARET d'origine). *Phase 1b : le profil est spécifié dans [08](08-profil-uml-et-import-xmi.md) de façon indépendante du modeleur et le convertisseur est tolérant ; il reste à l'ajuster sur de vrais exports quand le modeleur sera choisi (§ 12).*
 
 ---
 
@@ -606,5 +606,44 @@ les objets sont de classe implicite *Legacy*, `world.json` n'a aucun champ de pl
 - Les propriétés `string` / `color` / `ref` s'affichent dans l'info-bulle sans pouvoir y être modifiées (pas de clavier en VR) ; elles se modifient dans l'inspecteur.
 - Un monde déjà dérivé (`tools/derive-lib.mjs`) ne gère que les trois propriétés historiques : `values` n'est pas rétro-modélisé.
 - Vérification dans un casque : **non faite** (navigateur de bureau seulement : info-bulle, pupitre et inspecteur, clics à la souris).
-- Import XMI : phase 1b.
+- Import XMI : fait en phase 1b (§ 12).
 
+---
+
+## 12. Phase 1b : ce qui a été réalisé, et les écarts avec ce document
+
+**Un modèle UML devient un domaine.** `npm run xmi -- modele.xmi --out dossier --name id` lit un XMI UML 2.x et écrit `id.xrm.json` (M1), `id.xrs.json` (M0 : vide, ou une instance par classe
+avec `--demo-scene`), `id.conversion.json` / `.txt` (rapport). La sortie passe `npm run derive -- --verify` et se charge par `DOMAIN=…` (vérifié avec un serveur éphémère).
+**Aucun fichier du serveur ni du client n'est modifié** : le comportement de l'application est inchangé, avec ou sans `DOMAIN`.
+Spécification complète (stéréotypes, étiquettes, ce qui est converti ou non, sécurité, exemple) : **[08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md)**.
+
+### Livré
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Analyseur XML borné | `tools/xml-safe.mjs` (**nouveau**, sans dépendance) | pas de DTD, pas d'entité (5 prédéfinies + références numériques), analyse itérative, bornes de taille / profondeur / nombre / longueurs, encodages contrôlés, erreurs avec ligne et colonne, `Map` au lieu d'objets (noms piégés) |
+| Convertisseur | `tools/xmi-lib.mjs` (**nouveau**) | `convertXmi` (XMI → M1 + M0 + rapport), `domainToXmi` (exporteur minimal), `formatReport`, `sanitizeId` |
+| Ligne de commande | `tools/xmi-to-xrm.mjs`, `npm run xmi` | import, `--export`, `--demo-scene`, `--writable-by`, `--no-standard-roles`, `--max-size`, `--dry`, `--json` ; codes de sortie 0 / 1 / 2 |
+| Profil UML | [docs/08](08-profil-uml-et-import-xmi.md) | la table du § 3.3 promue en spécification : `«entityClass»`, `«xrProperty»`, `«topologicalProperty»`, `«composition»`, `«physicallyLinked»`, `«xrMachine»`, `«roleClass»`, `«agentClass»`, `«xrDomain»` et leurs valeurs étiquetées |
+| Fixtures | `test/fixtures/xmi/` | deux XMI **écrits à la main** (style Papyrus, style Modelio) + deux hostiles (XXE, « billion laughs ») |
+| Tests | `test/xmi.test.mjs` (**244**), `npm run test:xmi`, chaîné dans `npm test` | analyseur, hostiles, conversion, cas limites, 500 mutations, CLI, round-trip, serveur éphémère |
+
+### Décisions prises en cours de route (à valider)
+
+1. **Un analyseur XML maison plutôt qu'une dépendance** (consigne : pas de dépendance sans nécessité). ~300 lignes ; le prix est qu'il ne gère pas tout XML (pas de DTD, pas d'entités personnalisées, pas de XML 1.0 exotique) — un XMI de modeleur n'en a pas besoin.
+2. **Les signaux UML deviennent `on: "signal"` + une garde textuelle** `event.name = 'NomDuSignal'` : le métamodèle n'a pas de champ « nom de signal » dans une transition et la phase ne devait pas le modifier. Convention à confirmer avec l'évaluateur (phase 2).
+3. **Les actions s'écrivent dans le corps des `OpaqueBehavior`** (`setProperty target="self.etat" value="Ouvert"`, une par ligne) ; un comportement nommé au corps non reconnu devient une action `opaque` (le « comportement opaque » de MASCARET).
+4. **Rôles standard ajoutés par défaut** (`Participant`, `Editeur`, `Admin`, `Moniteur` s'ils manquent) et **droits par défaut `Participant, Admin`** pour une propriété sans étiquette `writableBy` : ce sont les rôles que tiennent les sessions du serveur ; sans eux un modèle UML « brut » donnerait des propriétés que personne ne peut écrire. Désactivable (`--no-standard-roles`, `--writable-by`).
+5. **Tolérance bornée par la validité** : le domaine produit passe toujours `validateDomain`. Une garde ou une contrainte trop longue est **ignorée, jamais tronquée** (un texte coupé serait faux) ; en dernier recours une valeur invalide est retirée et inscrite dans `repairs`.
+6. **L'agent n'est pas aussi une classe** : `«agentClass»` produit une entrée de `agents[]` (`extends` = sa classe parente d'entité), pas de `classes[]`.
+7. **Une scène est produite** (vide, ou de démonstration) parce que `DOMAIN=` et `--verify` en demandent une ; les `InstanceSpecification` UML ne sont pas converties en instances.
+8. **`«roleClass»` s'applique à `Class` ou `Interface`** (les modeleurs modélisent un rôle comme une interface).
+
+### Ce qui n'est PAS fait (et pourquoi)
+
+- **Aucun XMI réel** (Papyrus, Modelio, MASCARET) n'a été lu : les deux fixtures sont écrites d'après la structure connue d'UML 2.x / XMI 2.x et d'EMF UML2, **pas** copiées d'un export. Le convertisseur est tolérant sur les variantes prévisibles (préfixes d'espaces de noms, `href` ou `idref`, `ownedBehavior` ou `context`…), mais **le premier vrai export demandera probablement des ajustements**. Le modeleur n'étant pas choisi, le profil n'a pas été construit dans un outil.
+- Hors périmètre, non convertis et signalés : procédures (`Activity`, phase 3), générateurs (phase 5), instances (`InstanceSpecification`), régions multiples et états composites, héritage multiple, `doActivity`.
+- Les gardes, contraintes, buts restent des **textes non évalués** (phase 2). Aucun comportement du serveur n'a changé.
+- L'exporteur est **minimal** (pas de diagramme) et n'exporte ni procédures ni générateurs ; une cardinalité `*` seule revient en `0..*`.
+- Pas de limite de **temps** d'analyse : le coût est linéaire (mesuré : 100 000 éléments en moins de 3 s) mais pas plafonné en secondes.
+- Non vérifié : la lecture d'un fichier modifié pendant l'import ; les très gros modèles réels (le plafond est 200 classes, comme pour tout domaine).

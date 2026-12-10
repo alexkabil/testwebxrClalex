@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Fixture écrite À LA MAIN dans le style d'un export Modelio (XMI 2.1, UML 2.1/2.4) : ce n'est PAS un export réel de Modelio.
+  Particularités testées : préfixe de stéréotypes et espace de noms DIFFÉRENTS de ceux du profil (le rapport doit le signaler), types primitifs
+  définis dans le modèle (et non référencés par href), machine à états séparée reliée par `context`, déclencheurs CallEvent, comportements
+  opaques nommés, attributs `default`, extrémités d'association portées par l'association, éléments non supportés.
+-->
+<xmi:XMI xmi:version="2.1" xmlns:xmi="http://schema.omg.org/spec/XMI/2.1" xmlns:uml="http://schema.omg.org/spec/UML/2.1.2" xmlns:XRVEM="http://modelio.example/profiles/XR-VEM">
+  <xmi:Documentation exporter="Modelio" exporterVersion="3.8.0"/>
+  <uml:Model xmi:id="mdl1" name="Laboratoire d'optique" visibility="public">
+    <packagedElement xmi:type="uml:Package" xmi:id="pkgTypes" name="Types">
+      <packagedElement xmi:type="uml:PrimitiveType" xmi:id="tBool" name="boolean"/>
+      <packagedElement xmi:type="uml:PrimitiveType" xmi:id="tInt" name="int"/>
+      <packagedElement xmi:type="uml:PrimitiveType" xmi:id="tDouble" name="double"/>
+      <packagedElement xmi:type="uml:PrimitiveType" xmi:id="tStr" name="string"/>
+      <packagedElement xmi:type="uml:Enumeration" xmi:id="enumMode" name="Mode">
+        <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="litEteint" name="Eteint"/>
+        <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="litVeille" name="Veille"/>
+        <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="litActif" name="Actif"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Enumeration" xmi:id="enumVide" name="Inutile">
+        <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="litSeul" name="Seul"/>
+      </packagedElement>
+    </packagedElement>
+
+    <packagedElement xmi:type="uml:Package" xmi:id="pkgOrg" name="Organisation">
+      <packagedElement xmi:type="uml:Interface" xmi:id="roleEtudiant" name="Etudiant">
+        <ownedOperation xmi:type="uml:Operation" xmi:id="opEtu1" name="observer"/>
+        <ownedOperation xmi:type="uml:Operation" xmi:id="opEtu2" name="setParam"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Interface" xmi:id="roleTuteur" name="Tuteur"/>
+      <packagedElement xmi:type="uml:Collaboration" xmi:id="collabLabo" name="SeanceDeTP"/>
+    </packagedElement>
+
+    <packagedElement xmi:type="uml:Package" xmi:id="pkgLabo" name="Labo">
+      <packagedElement xmi:type="uml:Class" xmi:id="clsInstrument" name="Instrument" isAbstract="true">
+        <ownedAttribute xmi:type="uml:Property" xmi:id="aiMode" name="mode" type="enumMode" default="Veille"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="aiNum" name="numeroSerie" type="tStr" default="S-000"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Class" xmi:id="clsMicro" name="Microscope">
+        <generalization xmi:type="uml:Generalization" xmi:id="gMicro" general="clsInstrument"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="amGross" name="grossissement" type="tInt" default="40"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="amLum" name="luminosite" type="tDouble" default="0.5"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="amFoc" name="focalisé" type="tBool" default="no"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="amLentilles" name="lentilles" type="clsLentille" aggregation="composite" association="assLentilles">
+          <lowerValue xmi:type="uml:LiteralInteger" xmi:id="amLentilles_l" value="1"/>
+          <upperValue xmi:type="uml:LiteralUnlimitedNatural" xmi:id="amLentilles_u" value="*"/>
+        </ownedAttribute>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="amEch" name="echantillon" type="clsEchantillon" association="assEch"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="amInconnu" name="compteur" type="clsFantome"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Class" xmi:id="clsLentille" name="Lentille">
+        <ownedAttribute xmi:type="uml:Property" xmi:id="alFoc" name="focale" type="tDouble" default="infini"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="alRef" name="reference" type="tStr"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="alAnon" type="tStr"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Class" xmi:id="clsEchantillon" name="Échantillon">
+        <ownedComment xmi:type="uml:Comment" xmi:id="cmEch" annotatedElement="clsEchantillon"><body>Lame préparée, posée sur la platine.</body></ownedComment>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="aeCoul" name="teinte" type="tStr" default="#8844cc"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Class" xmi:id="clsMicro2" name="Microscope">
+        <generalization xmi:type="uml:Generalization" xmi:id="gMicro2" general="clsMicro"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Class" xmi:id="clsPupitre" name="__proto__">
+        <ownedAttribute xmi:type="uml:Property" xmi:id="apConstructor" name="constructor" type="tInt"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="apProto" name="__proto__" type="tInt"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="apToString" name="toString" type="tInt"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Class" xmi:id="clsRobot" name="RobotLabo">
+        <generalization xmi:type="uml:Generalization" xmi:id="gRobot" general="clsInstrument"/>
+      </packagedElement>
+
+      <packagedElement xmi:type="uml:Association" xmi:id="assLentilles" memberEnd="amLentilles assLentilles_e2">
+        <ownedEnd xmi:type="uml:Property" xmi:id="assLentilles_e2" type="clsMicro" association="assLentilles"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Association" xmi:id="assEch" memberEnd="amEch assEch_e2">
+        <ownedEnd xmi:type="uml:Property" xmi:id="assEch_e2" type="clsMicro" association="assEch"/>
+      </packagedElement>
+
+      <packagedElement xmi:type="uml:StateMachine" xmi:id="smMicro" name="CycleMicroscope" context="clsMicro">
+        <region xmi:type="uml:Region" xmi:id="smMicro_r" name="r1">
+          <subvertex xmi:type="uml:Pseudostate" xmi:id="smMicro_i" kind="initial"/>
+          <subvertex xmi:type="uml:State" xmi:id="smMicro_off" name="Eteint"/>
+          <subvertex xmi:type="uml:State" xmi:id="smMicro_on" name="Actif">
+            <entry xmi:type="uml:OpaqueBehavior" xmi:id="smMicro_on_en" name="Calibrer"/>
+            <exit xmi:type="uml:OpaqueBehavior" xmi:id="smMicro_on_ex"><body>notify to="event.user" text="Microscope éteint"</body></exit>
+          </subvertex>
+          <subvertex xmi:type="uml:State" xmi:id="smMicro_fin" name="Hors service"/>
+          <subvertex xmi:type="uml:FinalState" xmi:id="smMicro_end"/>
+          <subvertex xmi:type="uml:Pseudostate" xmi:id="smMicro_choice" name="choix" kind="choice"/>
+          <transition xmi:type="uml:Transition" xmi:id="smMicro_t0" source="smMicro_i" target="smMicro_off"/>
+          <transition xmi:type="uml:Transition" xmi:id="smMicro_t1" source="smMicro_off" target="smMicro_on">
+            <trigger xmi:type="uml:Trigger" xmi:id="smMicro_t1e" event="evAllumer"/>
+          </transition>
+          <transition xmi:type="uml:Transition" xmi:id="smMicro_t2" source="smMicro_on" target="smMicro_off">
+            <trigger xmi:type="uml:Trigger" xmi:id="smMicro_t2e" event="evEteindre"/>
+            <trigger xmi:type="uml:Trigger" xmi:id="smMicro_t2f" name="user.leave"/>
+            <guard xmi:type="uml:Constraint" xmi:id="smMicro_t2g"><specification xmi:type="uml:LiteralString" xmi:id="smMicro_t2gs" value="self.mode &lt;&gt; 'Veille'"/></guard>
+          </transition>
+          <transition xmi:type="uml:Transition" xmi:id="smMicro_t3" source="smMicro_on" target="smMicro_choice">
+            <trigger xmi:type="uml:Trigger" xmi:id="smMicro_t3e" event="evAllumer"/>
+          </transition>
+          <transition xmi:type="uml:Transition" xmi:id="smMicro_t4" source="smMicro_on" target="smMicro_fin">
+            <trigger xmi:type="uml:Trigger" xmi:id="smMicro_t4e" event="evTemps"/>
+          </transition>
+        </region>
+      </packagedElement>
+      <packagedElement xmi:type="uml:CallEvent" xmi:id="evAllumer" name="Allumer" operation="opAllumer"/>
+      <packagedElement xmi:type="uml:CallEvent" xmi:id="evEteindre" name="Eteindre"/>
+      <packagedElement xmi:type="uml:TimeEvent" xmi:id="evTemps" name="ApresDixMinutes"/>
+    </packagedElement>
+
+    <packagedElement xmi:type="uml:Component" xmi:id="cmpSoft" name="LogicielAcquisition"/>
+    <packagedElement xmi:type="uml:InstanceSpecification" xmi:id="inst1" name="micro1" classifier="clsMicro"/>
+    <packagedElement xmi:type="uml:Realization" xmi:id="real1" client="clsMicro" supplier="roleEtudiant"/>
+    <elementImport xmi:type="uml:ElementImport" xmi:id="ei1"/>
+    <xmi:Extension extender="Modelio"><modelio version="3.8" note="données propres à l'outil"/></xmi:Extension>
+  </uml:Model>
+
+  <XRVEM:EntityClass xmi:id="st1" base_Class="clsInstrument"/>
+  <XRVEM:EntityClass xmi:id="st2" base_Class="clsMicro" shape="cylinder" scale="0.6" color="#5588aa" category="animated" hoverable="true"/>
+  <XRVEM:EntityClass xmi:id="st3" base_Class="clsLentille" shape="torus" scale="0.2"/>
+  <XRVEM:EntityClass xmi:id="st4" base_Class="clsEchantillon" shape="sphere" blocksRay="no"/>
+  <XRVEM:EntityClass xmi:id="st5" base_Class="clsPupitre"/>
+  <XRVEM:AgentClass xmi:id="st6" base_Class="clsRobot" perceptionRadius="2000" perceptionFov="90"/>
+  <XRVEM:RoleClass xmi:id="st7" base_Interface="roleEtudiant" actorKind="human"/>
+  <XRVEM:RoleClass xmi:id="st8" base_Class="roleTuteur" actorKind="martien"/>
+  <XRVEM:TopologicalProperty xmi:id="st9" base_Property="alRef" axis="FrontAxis"/>
+  <XRVEM:XrProperty xmi:id="st10" base_Property="amGross" min="1" max="100" label="Grossissement" unit="x" writableBy="Etudiant,Tuteur"/>
+  <XRVEM:XrProperty xmi:id="st11" base_Property="amLum" min="1" max="0"/>
+  <XRVEM:XrProperty xmi:id="st12" base_Property="aiNum" writableBy=""/>
+  <XRVEM:Composition xmi:id="st13" base_Association="assLentilles"/>
+  <XRVEM:CollaborationUse xmi:id="st14" base_Collaboration="collabLabo"/>
+  <XRVEM:Organisation xmi:id="st15" base_Package="pkgOrg"/>
+</xmi:XMI>

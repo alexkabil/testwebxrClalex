@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Fixture écrite À LA MAIN dans le style d'un export Papyrus (EMF UML2 5.x, XMI 20131001) : ce n'est PAS un export réel de Papyrus.
+  Elle sert à tester le convertisseur (tools/xmi-lib.mjs). Contenu : un bureau avec table, tiroirs, pieds ; le tiroir de l'article MASCARET
+  (machine Ferme → EnSortie → Ouvert → EnRentree) ; rôles ; un agent ; des éléments volontairement non supportés (activité, cas d'utilisation…).
+-->
+<xmi:XMI xmi:version="20131001" xmlns:xmi="http://www.omg.org/spec/XMI/20131001" xmlns:uml="http://www.eclipse.org/uml2/5.0.0/UML" xmlns:xrvem="http://xr-multi.local/profile/xr-vem/1.0">
+  <uml:Model xmi:id="_model" name="Bureau">
+    <packageImport xmi:type="uml:PackageImport" xmi:id="_imp1">
+      <importedPackage xmi:type="uml:Model" href="pathmap://UML_LIBRARIES/UMLPrimitiveTypes.library.uml#_0"/>
+    </packageImport>
+    <ownedComment xmi:type="uml:Comment" xmi:id="_cm0" annotatedElement="_model">
+      <body>Un bureau d'exemple : table, tiroirs coulissants, pieds.</body>
+    </ownedComment>
+
+    <!-- Événements (signaux) -->
+    <packagedElement xmi:type="uml:Signal" xmi:id="_sigPull" name="PullSignal"/>
+    <packagedElement xmi:type="uml:Signal" xmi:id="_sigPush" name="PushSignal"/>
+    <packagedElement xmi:type="uml:SignalEvent" xmi:id="_evPull" name="PullEvent" signal="_sigPull"/>
+    <packagedElement xmi:type="uml:SignalEvent" xmi:id="_evPush" name="PushEvent" signal="_sigPush"/>
+    <packagedElement xmi:type="uml:ChangeEvent" xmi:id="_evChange" name="OuvertureChange"/>
+
+    <!-- Énumération -->
+    <packagedElement xmi:type="uml:Enumeration" xmi:id="_enumEtat" name="EtatTiroir">
+      <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="_litFerme" name="Ferme"/>
+      <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="_litSortie" name="EnSortie"/>
+      <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="_litOuvert" name="Ouvert"/>
+      <ownedLiteral xmi:type="uml:EnumerationLiteral" xmi:id="_litRentree" name="En rentrée"/>
+    </packagedElement>
+
+    <!-- Rôles (organisation) -->
+    <packagedElement xmi:type="uml:Class" xmi:id="_roleParticipant" name="Participant">
+      <ownedOperation xmi:type="uml:Operation" xmi:id="_op1" name="select"/>
+      <ownedOperation xmi:type="uml:Operation" xmi:id="_op2" name="setParam"/>
+    </packagedElement>
+    <packagedElement xmi:type="uml:Class" xmi:id="_roleAdmin" name="Admin"/>
+    <packagedElement xmi:type="uml:Class" xmi:id="_roleMoniteur" name="Moniteur"/>
+
+    <packagedElement xmi:type="uml:Package" xmi:id="_pkgMobilier" name="Mobilier">
+      <packagedElement xmi:type="uml:Class" xmi:id="_Objet" name="Objet" isAbstract="true">
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Objet_found" name="found">
+          <type xmi:type="uml:PrimitiveType" href="pathmap://UML_LIBRARIES/UMLPrimitiveTypes.library.uml#Boolean"/>
+          <defaultValue xmi:type="uml:LiteralBoolean" xmi:id="_Objet_found_dv" value="false"/>
+        </ownedAttribute>
+      </packagedElement>
+
+      <packagedElement xmi:type="uml:Class" xmi:id="_Meuble" name="Meuble" isAbstract="true">
+        <generalization xmi:type="uml:Generalization" xmi:id="_g1" general="_Objet"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Meuble_couleur" name="couleur">
+          <type xmi:type="uml:PrimitiveType" href="pathmap://UML_LIBRARIES/UMLPrimitiveTypes.library.uml#String"/>
+          <defaultValue xmi:type="uml:LiteralString" xmi:id="_Meuble_couleur_dv" value="#aa7744"/>
+        </ownedAttribute>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Meuble_poids" name="poids">
+          <type xmi:type="uml:PrimitiveType" href="http://example.org/types.xmi#Poids"/>
+        </ownedAttribute>
+      </packagedElement>
+
+      <packagedElement xmi:type="uml:Class" xmi:id="_Table" name="Table">
+        <generalization xmi:type="uml:Generalization" xmi:id="_g2" general="_Meuble"/>
+        <ownedRule xmi:type="uml:Constraint" xmi:id="_Table_r1" name="auMoinsTroisPieds">
+          <specification xmi:type="uml:OpaqueExpression" xmi:id="_Table_r1s">
+            <language>OCL</language>
+            <body>self.pieds->size() >= 3</body>
+          </specification>
+        </ownedRule>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Table_hauteur" name="hauteur">
+          <type xmi:type="uml:PrimitiveType" href="pathmap://UML_LIBRARIES/UMLPrimitiveTypes.library.uml#Real"/>
+          <defaultValue xmi:type="uml:LiteralReal" xmi:id="_Table_hauteur_dv" value="0.75"/>
+        </ownedAttribute>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Table_axe" name="axeVertical">
+          <type xmi:type="uml:PrimitiveType" href="pathmap://UML_LIBRARIES/UMLPrimitiveTypes.library.uml#String"/>
+        </ownedAttribute>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Table_pieds" name="pieds" type="_Pied" aggregation="composite" association="_A_table_pied">
+          <lowerValue xmi:type="uml:LiteralInteger" xmi:id="_Table_pieds_lo" value="3"/>
+          <upperValue xmi:type="uml:LiteralUnlimitedNatural" xmi:id="_Table_pieds_hi" value="4"/>
+        </ownedAttribute>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Table_tiroirs" name="tiroirs" type="_Tiroir" association="_A_table_tiroir">
+          <lowerValue xmi:type="uml:LiteralInteger" xmi:id="_Table_tiroirs_lo" value="0"/>
+          <upperValue xmi:type="uml:LiteralUnlimitedNatural" xmi:id="_Table_tiroirs_hi" value="2"/>
+        </ownedAttribute>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Table_lampe" name="lampe" type="_Lampe" association="_A_table_lampe">
+          <lowerValue xmi:type="uml:LiteralInteger" xmi:id="_Table_lampe_lo" value="0"/>
+          <upperValue xmi:type="uml:LiteralUnlimitedNatural" xmi:id="_Table_lampe_hi" value="1"/>
+        </ownedAttribute>
+      </packagedElement>
+
+      <packagedElement xmi:type="uml:Class" xmi:id="_Pied" name="Pied">
+        <generalization xmi:type="uml:Generalization" xmi:id="_g3" general="_Objet"/>
+      </packagedElement>
+
+      <packagedElement xmi:type="uml:Class" xmi:id="_Lampe" name="Lampe">
+        <generalization xmi:type="uml:Generalization" xmi:id="_g4" general="_Objet"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Lampe_allumee" name="allumée">
+          <type xmi:type="uml:PrimitiveType" href="pathmap://UML_LIBRARIES/UMLPrimitiveTypes.library.uml#Boolean"/>
+        </ownedAttribute>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Lampe_puissance" name="puissance">
+          <type xmi:type="uml:PrimitiveType" href="pathmap://UML_LIBRARIES/UMLPrimitiveTypes.library.uml#Integer"/>
+          <defaultValue xmi:type="uml:LiteralInteger" xmi:id="_Lampe_puissance_dv" value="40"/>
+        </ownedAttribute>
+      </packagedElement>
+
+      <packagedElement xmi:type="uml:Class" xmi:id="_Tiroir" name="Tiroir">
+        <generalization xmi:type="uml:Generalization" xmi:id="_g5" general="_Meuble"/>
+        <ownedRule xmi:type="uml:Constraint" xmi:id="_Tiroir_r1" name="bornes">
+          <specification xmi:type="uml:OpaqueExpression" xmi:id="_Tiroir_r1s"><body>self.ouverture &gt;= 0 and self.ouverture &lt;= 1</body></specification>
+        </ownedRule>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Tiroir_ouvert" name="ouvert">
+          <type xmi:type="uml:PrimitiveType" href="pathmap://UML_LIBRARIES/UMLPrimitiveTypes.library.uml#Boolean"/>
+          <defaultValue xmi:type="uml:LiteralBoolean" xmi:id="_Tiroir_ouvert_dv" value="false"/>
+        </ownedAttribute>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Tiroir_ouverture" name="ouverture">
+          <type xmi:type="uml:PrimitiveType" href="pathmap://UML_LIBRARIES/UMLPrimitiveTypes.library.uml#Real"/>
+          <defaultValue xmi:type="uml:LiteralReal" xmi:id="_Tiroir_ouverture_dv" value="0"/>
+        </ownedAttribute>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Tiroir_etat" name="etat" type="_enumEtat">
+          <defaultValue xmi:type="uml:InstanceValue" xmi:id="_Tiroir_etat_dv" instance="_litFerme"/>
+        </ownedAttribute>
+        <ownedOperation xmi:type="uml:Operation" xmi:id="_Tiroir_op" name="tirer"/>
+        <ownedBehavior xmi:type="uml:StateMachine" xmi:id="_smTiroir" name="DrawerMachine">
+          <region xmi:type="uml:Region" xmi:id="_smTiroir_r" name="Region1">
+            <subvertex xmi:type="uml:Pseudostate" xmi:id="_ps0" name="Initial1" kind="initial"/>
+            <subvertex xmi:type="uml:State" xmi:id="_stFerme" name="Closed"/>
+            <subvertex xmi:type="uml:State" xmi:id="_stSortie" name="SlidingOut">
+              <entry xmi:type="uml:OpaqueBehavior" xmi:id="_stSortie_en" name="debutSortie">
+                <body>setPresentation halo="holder.color"</body>
+              </entry>
+            </subvertex>
+            <subvertex xmi:type="uml:State" xmi:id="_stOuvert" name="Open"/>
+            <subvertex xmi:type="uml:State" xmi:id="_stRentree" name="SlidingIn"/>
+            <transition xmi:type="uml:Transition" xmi:id="_t0" source="_ps0" target="_stFerme"/>
+            <transition xmi:type="uml:Transition" xmi:id="_t1" source="_stFerme" target="_stSortie">
+              <trigger xmi:type="uml:Trigger" xmi:id="_t1tr" name="PullEvent" event="_evPull"/>
+              <effect xmi:type="uml:OpaqueBehavior" xmi:id="_t1ef" name="sortir"><body>setProperty target="self.etat" value="EnSortie"</body></effect>
+            </transition>
+            <transition xmi:type="uml:Transition" xmi:id="_t2" source="_stSortie" target="_stOuvert">
+              <trigger xmi:type="uml:Trigger" xmi:id="_t2tr" name="OuvertureChange" event="_evChange"/>
+              <guard xmi:type="uml:Constraint" xmi:id="_t2g"><specification xmi:type="uml:OpaqueExpression" xmi:id="_t2gs"><body>self.ouverture &gt;= 1</body></specification></guard>
+              <effect xmi:type="uml:OpaqueBehavior" xmi:id="_t2ef"><body>setProperty target="self.ouvert" value=true
+setProperty target="self.etat" value="Ouvert"</body></effect>
+            </transition>
+            <transition xmi:type="uml:Transition" xmi:id="_t3" source="_stOuvert" target="_stRentree">
+              <trigger xmi:type="uml:Trigger" xmi:id="_t3tr" name="PushEvent" event="_evPush"/>
+            </transition>
+            <transition xmi:type="uml:Transition" xmi:id="_t4" source="_stRentree" target="_stFerme">
+              <trigger xmi:type="uml:Trigger" xmi:id="_t4tr" name="user.select"/>
+              <guard xmi:type="uml:Constraint" xmi:id="_t4g"><specification xmi:type="uml:OpaqueExpression" xmi:id="_t4gs"><body>self.ouverture &lt; 0.05</body></specification></guard>
+            </transition>
+            <transition xmi:type="uml:Transition" xmi:id="_t5" source="_stFerme" target="_stFerme"/>
+          </region>
+        </ownedBehavior>
+      </packagedElement>
+
+      <!-- Classe SANS stéréotype «entityClass» : convertie quand même, signalée dans le rapport -->
+      <packagedElement xmi:type="uml:Class" xmi:id="_Chaise" name="Chaise">
+        <generalization xmi:type="uml:Generalization" xmi:id="_g6" general="_Meuble"/>
+        <ownedAttribute xmi:type="uml:Property" xmi:id="_Chaise_table" name="tableProche" type="_Table" association="_A_chaise_table">
+          <lowerValue xmi:type="uml:LiteralInteger" xmi:id="_Chaise_table_lo" value="0"/>
+          <upperValue xmi:type="uml:LiteralUnlimitedNatural" xmi:id="_Chaise_table_hi" value="1"/>
+        </ownedAttribute>
+      </packagedElement>
+
+      <packagedElement xmi:type="uml:Class" xmi:id="_Bureau" name="Bureau d'angle">
+        <generalization xmi:type="uml:Generalization" xmi:id="_g7" general="_Table"/>
+        <generalization xmi:type="uml:Generalization" xmi:id="_g8" general="_Chaise"/>
+      </packagedElement>
+
+      <packagedElement xmi:type="uml:Interface" xmi:id="_IMesurable" name="IMesurable"/>
+
+      <packagedElement xmi:type="uml:Association" xmi:id="_A_table_pied" memberEnd="_Table_pieds _A_table_pied_e2">
+        <ownedEnd xmi:type="uml:Property" xmi:id="_A_table_pied_e2" type="_Table" association="_A_table_pied"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Association" xmi:id="_A_table_tiroir" memberEnd="_Table_tiroirs _A_table_tiroir_e2">
+        <ownedEnd xmi:type="uml:Property" xmi:id="_A_table_tiroir_e2" type="_Table" association="_A_table_tiroir"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Association" xmi:id="_A_table_lampe" memberEnd="_Table_lampe _A_table_lampe_e2">
+        <ownedEnd xmi:type="uml:Property" xmi:id="_A_table_lampe_e2" type="_Table" association="_A_table_lampe"/>
+      </packagedElement>
+      <packagedElement xmi:type="uml:Association" xmi:id="_A_chaise_table" memberEnd="_Chaise_table _A_chaise_table_e2">
+        <ownedEnd xmi:type="uml:Property" xmi:id="_A_chaise_table_e2" type="_Chaise" association="_A_chaise_table"/>
+      </packagedElement>
+      <!-- association sans extrémité navigable : ignorée -->
+      <packagedElement xmi:type="uml:Association" xmi:id="_A_orph" name="orpheline" memberEnd="_A_orph_e1 _A_orph_e2">
+        <ownedEnd xmi:type="uml:Property" xmi:id="_A_orph_e1" type="_Pied" association="_A_orph"/>
+        <ownedEnd xmi:type="uml:Property" xmi:id="_A_orph_e2" type="_Lampe" association="_A_orph"/>
+      </packagedElement>
+    </packagedElement>
+
+    <!-- Agent -->
+    <packagedElement xmi:type="uml:Class" xmi:id="_Assistant" name="Assistant">
+      <generalization xmi:type="uml:Generalization" xmi:id="_g9" general="_Objet"/>
+      <ownedRule xmi:type="uml:Constraint" xmi:id="_Assistant_g1" name="but1">
+        <specification xmi:type="uml:OpaqueExpression" xmi:id="_Assistant_g1s"><body>self.found</body></specification>
+      </ownedRule>
+    </packagedElement>
+
+    <!-- Éléments NON supportés en phase 1b -->
+    <packagedElement xmi:type="uml:Activity" xmi:id="_actRanger" name="RangerLeBureau">
+      <group xmi:type="uml:ActivityPartition" xmi:id="_part1" name="Participant"/>
+      <node xmi:type="uml:OpaqueAction" xmi:id="_node1" name="Fermer le tiroir"/>
+    </packagedElement>
+    <packagedElement xmi:type="uml:Actor" xmi:id="_actor1" name="Utilisateur"/>
+    <packagedElement xmi:type="uml:UseCase" xmi:id="_uc1" name="Ranger"/>
+    <packagedElement xmi:type="uml:InstanceSpecification" xmi:id="_inst1" name="tiroir1" classifier="_Tiroir"/>
+    <packagedElement xmi:type="uml:Dependency" xmi:id="_dep1" client="_Table" supplier="_Tiroir"/>
+    <profileApplication xmi:type="uml:ProfileApplication" xmi:id="_pa1">
+      <eAnnotations xmi:type="ecore:EAnnotation" xmi:id="_ea1" source="http://www.eclipse.org/uml2/2.0.0/UML"/>
+      <appliedProfile xmi:type="uml:Profile" href="xrvem.profile.uml#_profile"/>
+    </profileApplication>
+  </uml:Model>
+
+  <!-- Applications du profil XR-VEM (stéréotypes), comme les écrit Papyrus : un élément par application, base_<métaclasse> = xmi:id -->
+  <xrvem:xrDomain xmi:id="_s0" base_Model="_model" domainId="bureau" displayName="Bureau d'exemple"/>
+  <xrvem:roleClass xmi:id="_s1" base_Class="_roleParticipant" actorKind="any"/>
+  <xrvem:roleClass xmi:id="_s2" base_Class="_roleAdmin" actorKind="human"/>
+  <xrvem:roleClass xmi:id="_s3" base_Class="_roleMoniteur" actorKind="human"/>
+  <xrvem:entityClass xmi:id="_s4" base_Class="_Objet"/>
+  <xrvem:entityClass xmi:id="_s5" base_Class="_Meuble" shape="box" scale="0.5" color="#aa7744"/>
+  <xrvem:entityClass xmi:id="_s6" base_Class="_Table" displayName="Table de bureau" shape="box" scale="1.2" category="static" machine="" foo="1"/>
+  <xrvem:entityClass xmi:id="_s7" base_Class="_Pied" selectable="false" blocksRay="false"/>
+  <xrvem:entityClass xmi:id="_s8" base_Class="_Lampe" shape="cone" scale="0.3" color="#ffee88"/>
+  <xrvem:entityClass xmi:id="_s9" base_Class="_Tiroir" machine="DrawerMachine" representation="{&quot;shape&quot;:&quot;box&quot;,&quot;s&quot;:0.4,&quot;material&quot;:{&quot;color&quot;:&quot;#c8a070&quot;}}"/>
+  <xrvem:entityClass xmi:id="_s10" base_Class="_Bureau"/>
+  <xrvem:agentClass xmi:id="_s11" base_Class="_Assistant" perceptionRadius="6" perceptionFov="90" languages="fipa-acl"/>
+  <xrvem:xrProperty xmi:id="_s12" base_Property="_Objet_found" label="Trouvé" observable="true" writableBy="Participant,Admin"/>
+  <xrvem:xrProperty xmi:id="_s13" base_Property="_Tiroir_ouverture" label="Ouverture" unit="m" min="0" max="1" observable="true" writableBy="Participant,Admin"/>
+  <xrvem:xrProperty xmi:id="_s14" base_Property="_Tiroir_etat" label="État" writableBy="Admin" valueLabels="{&quot;Ferme&quot;:&quot;Fermé&quot;,&quot;Ouvert&quot;:&quot;Ouvert&quot;}"/>
+  <xrvem:xrProperty xmi:id="_s15" base_Property="_Meuble_couleur" type="color" label="Couleur"/>
+  <xrvem:xrProperty xmi:id="_s16" base_Property="_Lampe_puissance" label="Puissance" unit="W" min="0" max="100" writableBy="Participant,Fantome"/>
+  <xrvem:topologicalProperty xmi:id="_s17" base_Property="_Table_axe" axis="VerticalUp"/>
+  <xrvem:composition xmi:id="_s18" base_Association="_A_table_pied"/>
+  <xrvem:physicallyLinked xmi:id="_s19" base_Association="_A_table_lampe"/>
+  <xrvem:xrMachine xmi:id="_s20" base_StateMachine="_smTiroir" status="declared"/>
+</xmi:XMI>
