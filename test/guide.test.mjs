@@ -16,7 +16,8 @@ import { validateDomain, validateScene } from '../public/js/metamodel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
-const read = (p) => readFileSync(p, 'utf8');
+// Fins de ligne ramenées à LF : sous Windows (core.autocrlf), un extrait de dépôt peut être en CRLF.
+const read = (p) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 let failures = 0, total = 0;
 const check = (ok, label, extra = '') => { total++; console.log(`${ok ? '  ok ' : ' FAIL'}  ${label}${ok ? '' : `  → ${extra}`}`); if (!ok) failures++; };
 const section = (t) => console.log(`\n${t}`);
