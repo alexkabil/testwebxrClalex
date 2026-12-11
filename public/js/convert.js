@@ -13,9 +13,9 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { normalizeParams, parseNameParams, parseValueFor, UNITS, MODEL_EXTENSIONS } from './sceneparams.js';
+import { normalizeParams, parseNameParams, parseValueFor, applyClassDefaults, CLASS_INTERACTION_KEYS, UNITS, MODEL_EXTENSIONS } from './sceneparams.js';
 
-export { normalizeParams, parseNameParams, parseValueFor, UNITS, MODEL_EXTENSIONS };
+export { normalizeParams, parseNameParams, parseValueFor, applyClassDefaults, CLASS_INTERACTION_KEYS, UNITS, MODEL_EXTENSIONS };
 
 /* ---------------------------------------------------------------- lecture */
 /** Attend que les textures chargées en arrière-plan (FBX : images intégrées) soient prêtes : sinon elles seraient exportées vides. */

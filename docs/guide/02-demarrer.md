@@ -77,7 +77,7 @@ $env:DATA_DIR = "$env:TEMP\xr-essai"; npm start
 
    À l’écran (émulation mobile 375 × 812) : le monde 3D, la pastille du joueur, le bouton Menu et le journal, comme sur ordinateur ; aucun panneau de tâche, car aucune procédure n’est démarrée pour ce joueur.
 
-> **Non vérifié** sur un vrai téléphone : tactile réel (glisser pour regarder, toucher pour sélectionner), performances, comportement du navigateur d’un téléphone réel. Le texte d’aide en bas de l’écran parle encore de clavier même sur téléphone.
+> **Non vérifié** sur un vrai téléphone : tactile réel (glisser pour regarder, toucher pour sélectionner), performances, comportement du navigateur d’un téléphone réel. Le texte d’aide en bas de l’écran s’adapte à l’appareil déclaré (« Toucher : sélectionner / se téléporter · glisser le doigt : regarder » sur smartphone et tablette ; vu en émulation mobile, après correction) ; le tableau « Commandes » de l’écran d’accueil masque alors les lignes clavier et affiche la ligne tactile. Ce n’est qu’un texte : aucun droit ni comportement ne change.
 
 ## 5. Pourquoi HTTPS, et l’avertissement de certificat
 

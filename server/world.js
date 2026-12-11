@@ -521,7 +521,9 @@ export class World {
       if (!c.ok) return { ok: false, reason: 'invalid', detail: `${prop.name} : ${c.error}` };
       next = c.value;
     }
-    if (sameJson(next, getPropValue(o, prop))) return { ok: false, reason: 'unchanged' };
+    // Réglage ACCEPTÉ (propriétaire, droit, valeur valide) mais identique à la valeur actuelle : refusé comme modification (`ok:false`, rien n’est écrit
+    // ni diffusé) ; l’objet et la valeur sont rendus pour que le moteur d’activités sache que l’acteur A bien agi (étape `Evaluer` d’un objet déjà « trouvé »)
+    if (sameJson(next, getPropValue(o, prop))) return { ok: false, reason: 'unchanged', obj: this.publicObject(o), key, value: next };
     setPropValue(o, prop, next);
     return { ok: true, obj: this.publicObject(o), key, value: next };
   }

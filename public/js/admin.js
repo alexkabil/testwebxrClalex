@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { SceneObjects, applyEnvironmentMap } from './scene.js';
 import { MIX_MODES } from './colormix.js';
-import { readModelFile, wholeToGlb, sceneNodes, nodeToGlb, normalizeParams, parseValueFor, MODEL_EXTENSIONS, UNITS } from './convert.js';
+import { readModelFile, wholeToGlb, sceneNodes, nodeToGlb, normalizeParams, parseValueFor, applyClassDefaults, CLASS_INTERACTION_KEYS, MODEL_EXTENSIONS, UNITS } from './convert.js';
 import {
   CATEGORY_LABELS, SELECTION_MODES, MIX_MODE_KEYS, MATERIAL_TYPES, SHADER_PRESETS, ANIM_PRESETS, CUSTOM_TEMPLATE, LIMITS, SHAPES, validateGlsl, LEGACY_CLASS, classIdOf,
 } from './shared.js';
@@ -22,7 +22,7 @@ const state = {
   generators: null, genPreview: null,                                    // générateurs d'environnement (phase 5) : déclarations du modèle ; aperçu en cours { req, items, report }
   agents: null,                                                          // agents (phase 4) : { classes, declared, agents, stats } — absent si le domaine n'en déclare pas
   domain: { id: null, active: false, classes: {}, instantiable: [] },   // le modèle de domaine (classes, propriétés) : reçu dans « admin:init »
-  filter: 'all', search: '', tab: 'object', snap: true, selectNext: false, connected: false,
+  filter: 'all', search: '', tab: 'object', snap: true, selectNext: false, connected: false, ready: false,
 };
 const view = { cx: 0, cz: 0, k: 22 };       // plan : centre (m) et échelle (pixels par mètre)
 
@@ -73,10 +73,29 @@ function connect() {
   const q = (TOKEN ? `&token=${encodeURIComponent(TOKEN)}` : '') + (WANT_META ? '&level=meta' : '');
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=admin${q}`);
   ws.onopen = () => { state.connected = true; setConn(); };
-  ws.onclose = () => { state.connected = false; setConn(); setTimeout(connect, 1500); };
+  ws.onclose = () => { state.connected = false; state.ready = false; setConn(); syncReady(); setTimeout(connect, 1500); };
   ws.onmessage = (ev) => { try { onMessage(JSON.parse(ev.data)); } catch (e) { console.error(e); } };
 }
 
+/**
+ * « Prêt » = connecté ET niveau d'accès reçu (`admin:level`, dernier message envoyé à la connexion). Avant, les fenêtres qui ont besoin du serveur (Domaines, Banc d'essai)
+ * ne peuvent pas s'ouvrir : elles afficheraient « (bibliothèque vide) » et un niveau « Admin » par défaut, faux pour un MetaAdmin. Si une fenêtre est déjà ouverte
+ * (reconnexion), elle redemande ses données à ce moment.
+ */
+function syncReady() {
+  for (const id of ['#btn-domains', '#btn-bench']) {
+    const b = $(id);
+    if (!b) continue;
+    b.disabled = !state.ready;
+    if (!b.dataset.title) b.dataset.title = b.title;
+    b.title = state.ready ? b.dataset.title : 'Disponible une fois connecté au serveur…';
+  }
+}
+function onReady() {
+  state.ready = true; syncReady();
+  if ($('#ddlg')) send({ t: 'a:domain', op: 'list' });
+  if ($('#bdlg')) { send({ t: 'a:domain', op: 'list' }); send({ t: 'a:bench', op: 'status' }); send({ t: 'a:bench', op: 'last' }); renderBench(); }
+}
 function setConn() {
   const c = $('#conn');
   c.textContent = state.connected ? 'connecté' : 'déconnecté — nouvelle tentative…';
@@ -145,7 +164,7 @@ function onMessage(m) {
     case 'admin:agents': state.agents = m; renderAgents(); break;
     case 'admin:generate': onGenerate(m); break;
     case 'admin:domain': onDomain(m); break;
-    case 'admin:level': state.meta = !!m.meta; renderLevel(); break;
+    case 'admin:level': state.meta = !!m.meta; renderLevel(); onReady(); break;
     case 'admin:bench': onBench(m); break;
     case 'admin:testsession': onTestSession(m); break;
     case 'admin:saved': setSaved(`✓ Sauvegardé ${hms(m.at)}`, 'ok'); break;
@@ -613,7 +632,7 @@ function renderAgents() {
 /* ------------------------------------------------------------------------ domaines (lot 1) */
 // Bibliothèque de domaines et changement à chaud : le serveur liste les domaines de ses dossiers configurés (validés, sans être chargés) ; on les désigne par
 // IDENTIFIANT, jamais par un chemin. Charger / recharger / retirer le domaine remplace le monde (sauvegarde faite avant) ; un domaine invalide ne change rien.
-const dom = { data: null, msg: null, busy: false, state: 'scene', force: false, report: null };
+const dom = { data: null, msg: null, busy: false, state: 'scene', force: false, report: null, backupId: null };
 const fmtErr = (e) => `${e.file ? `${e.file} — ` : ''}${e.path ? `${e.path} : ` : ''}${e.msg}`;
 function renderDomainBox() {
   const d = state.domain, box = $('#dom-name');
@@ -623,11 +642,11 @@ function renderDomainBox() {
   $('#dom-badge').textContent = d.active ? d.id : '–';
 }
 function openDomains() {
-  if ($('#ddlg')) return;
+  if ($('#ddlg') || !state.ready) return;
   const dlg = h('div', { id: 'ddlg', class: 'dlg' }, h('div', { class: 'box' }));
   dlg.addEventListener('pointerdown', (e) => { if (e.target === dlg) closeDomains(); });
   dlg.addEventListener('click', onDomainClick);
-  dlg.addEventListener('change', (e) => { if (e.target.id === 'dom-state') dom.state = e.target.value; if (e.target.id === 'dom-force') dom.force = e.target.checked; });
+  dlg.addEventListener('change', (e) => { if (e.target.id === 'dom-state') dom.state = e.target.value; if (e.target.id === 'dom-force') dom.force = e.target.checked; if (e.target.id === 'dom-backup') dom.backupId = e.target.value; });
   document.body.appendChild(dlg);
   dom.msg = null; dom.report = null;
   renderDomains();
@@ -649,7 +668,11 @@ function renderDomains() {
       <td class="act"><button data-dact="validate" data-id="${esc(e.id)}" title="Revalide les fichiers (modèle, scène, générateurs, machines) sans rien changer">Valider</button>
         <button data-dact="load" data-id="${esc(e.id)}" class="${isCur ? '' : 'primary'}" ${e.ok && !dom.busy ? '' : 'disabled'} title="${isCur ? 'Recharge ce domaine depuis ses fichiers' : 'Met ce domaine en service'}">${isCur ? 'Recharger' : 'Charger'}</button></td></tr>`;
   }).join('');
-  const backups = (D?.backups ?? []).slice(0, 10).map((b) => `<div>${esc(b.id)} · ${esc(b.from ?? 'aucun')} → ${esc(b.to ?? 'aucun')} · ${b.objects ?? '?'} objets</div>`).join('');
+  const backupList = D?.backups ?? [];
+  if (!backupList.some((b) => b.id === dom.backupId)) dom.backupId = backupList[0]?.id ?? null;
+  const backupLabel = (b) => `${b.id} · domaine ${b.from ?? 'aucun'} · ${b.objects ?? '?'} objets (avant ${b.op ?? 'changement'} → ${b.to ?? 'aucun'})`;
+  const backups = backupList.length ? `<div class="bar" style="padding:0;border:0;margin-top:6px"><select id="dom-backup" style="flex:1;min-width:0" title="Une sauvegarde du monde, du plus récent au plus ancien">${backupList.map((b) => `<option value="${esc(b.id)}" ${b.id === dom.backupId ? 'selected' : ''}>${esc(backupLabel(b))}</option>`).join('')}</select>
+        <button data-dact="restore" class="danger" ${dom.busy ? 'disabled' : ''} title="Remet le monde de cette sauvegarde, dans son domaine (confirmation demandée ; le monde actuel est sauvegardé avant)">Restaurer une sauvegarde…</button></div>` : ' aucune';
   box.innerHTML = `<div style="font-weight:700;font-size:15px">Domaines de modèle</div>
     <div class="msg ${cur.active ? 'ok' : 'info'}">En service : ${cur.active ? `<b>${esc(cur.name || cur.id)}</b> (${esc(cur.id)})${cur.classes != null ? ` · ${cur.classes} classes` : ''}` : 'aucun domaine — monde d’origine'}${cur.objects != null ? ` · ${cur.objects} objets` : ''}${cur.recording ? ' · <b>enregistrement en cours</b>' : ''}</div>
     <div class="body">
@@ -665,7 +688,7 @@ function renderDomains() {
       <div id="dom-msg" class="msg ${dom.msg?.kind ?? 'info'}" ${dom.msg ? '' : 'hidden'} style="white-space:pre-wrap">${esc(dom.msg?.text ?? '')}</div>
       ${D ? `<table class="dtable"><thead><tr><th></th><th>Domaine</th><th>Contenu</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="empty">Aucun domaine dans les dossiers configurés</td></tr>'}</tbody></table>
         <div class="msg info">Dossiers : ${(D.dirs ?? []).map((x) => `<b>${esc(x.label)}</b> (${esc(x.dir)}${x.exists ? '' : ' — absent'})`).join(' · ')}. Un domaine = <code>nom.xrm.json</code> + <code>nom.xrs.json</code>. Seuls ces dossiers sont lus ; rien n’est désigné par un chemin.</div>
-        <div class="msg info"><b>Sauvegardes du monde</b> (créées avant chaque changement, ${D.keepBackups} gardées, dossier <code>backups/</code> des données) :${backups || ' aucune'}</div>` : '<div class="empty">Chargement…</div>'}
+        <div class="msg info"><b>Sauvegardes du monde</b> (créées avant chaque changement, ${D.keepBackups} gardées, dossier <code>backups/</code> des données) :${backups}</div>` : '<div class="empty">Chargement…</div>'}
     </div>
     <div class="btns" style="display:flex;justify-content:flex-end"><button class="primary" data-dact="close">Fermer</button></div>`;
 }
@@ -676,6 +699,7 @@ async function onDomainClick(e) {
   if (act === 'close') return closeDomains();
   if (act === 'refresh') { dom.msg = null; send({ t: 'a:domain', op: 'list' }); return; }
   if (act === 'validate') { dom.msg = { kind: 'info', text: `Validation de « ${id} »…` }; renderDomains(); send({ t: 'a:domain', op: 'validate', id }); return; }
+  if (act === 'restore') return restoreBackup();
   const e0 = (dom.data?.library ?? []).find((x) => x.id === id);
   const keep = dom.state === 'keep';
   const what = act === 'none' ? 'Retirer le domaine : retour au monde d’origine (24 objets, aucune classe) ?' : act === 'reload' ? `Recharger le domaine « ${state.domain.id} » depuis ses fichiers ?` : e0 && dom.data?.current?.libraryId === id ? `Recharger le domaine « ${id} » depuis ses fichiers ?` : `Charger le domaine « ${id} » ?`;
@@ -684,6 +708,15 @@ async function onDomainClick(e) {
   if (!(await modal(text, [['Annuler', false], ['Changer de domaine', true, 'danger']]))) return;
   dom.busy = true; dom.msg = { kind: 'info', text: 'Changement en cours…' }; renderDomains();
   send({ t: 'a:domain', op: act === 'none' ? 'none' : act === 'reload' ? 'reload' : 'load', ...(act === 'load' ? { id } : {}), state: dom.state, force: dom.force });
+}
+/** Restaurer la sauvegarde choisie : confirmation explicite, puis `a:domain restore` (le serveur sauvegarde d'abord le monde actuel ; tout ou rien). */
+async function restoreBackup() {
+  const b = (dom.data?.backups ?? []).find((x) => x.id === dom.backupId);
+  if (!b) return;
+  const text = `Restaurer la sauvegarde « ${b.id} » ?\n\nLe monde actuel (${state.objects.size} objets) sera REMPLACÉ par celui de la sauvegarde (${b.objects ?? '?'} objets, domaine ${b.from ? `« ${b.from} »` : 'aucun (monde d’origine)'}${b.from && b.from !== dom.data?.current?.id ? ' : ce domaine sera remis en service' : ''}).\nUne sauvegarde du monde actuel est faite AVANT (dossier backups/ des données) : la restauration peut elle-même être annulée en restaurant cette nouvelle sauvegarde.\nSi quelque chose cloche (sauvegarde illisible, domaine absent de la bibliothèque), rien n’est modifié.\nLes procédures en cours sont terminées, les agents retirés, les sélections libérées. Les joueurs restent connectés.${dom.force ? '\nUn enregistrement en cours reçoit un événement « domain.change ».' : ''}`;
+  if (!(await modal(text, [['Annuler', false], ['Restaurer cette sauvegarde', true, 'danger']]))) return;
+  dom.busy = true; dom.msg = { kind: 'info', text: 'Restauration en cours…' }; renderDomains();
+  send({ t: 'a:domain', op: 'restore', id: b.id, force: dom.force });
 }
 function onDomain(m) {
   if (m.op === 'list') { dom.data = m; dom.busy = false; renderDomains(); return; }
@@ -744,7 +777,7 @@ function download(name, text, type) {
   document.body.appendChild(a); a.click(); a.remove();
 }
 function openBench() {
-  if ($('#bdlg')) return;
+  if ($('#bdlg') || !state.ready) return;
   const dlg = h('div', { id: 'bdlg', class: 'dlg' }, h('div', { class: 'box bench', style: 'width:min(980px,96vw);max-height:92vh;overflow:auto' }));
   dlg.addEventListener('pointerdown', (e) => { if (e.target === dlg) $('#bdlg')?.remove(); });
   dlg.addEventListener('click', onBenchClick);
@@ -992,18 +1025,19 @@ function openSceneDialog(fileName, parsed, nodes) {
   const room = Math.max(0, state.maxObjects - state.objects.size);
   const withClass = state.domain.active;            // avec un domaine : chaque nœud se rattache à une CLASSE (clé « class= » du nom, ou choix ici)
   const classKnown = (id) => state.domain.instantiable.some((c) => c.id === id);
-  /** La classe choisie donne leurs valeurs de départ à Sélect. / Rayon / Forme (sinon un décor deviendrait sélectionnable). */
-  const applyClass = (r) => { const k = state.domain.classes[r.classId]; for (const key of ['selectable', 'blocksRay', 'morph']) r[key] = k?.interaction?.[key] ?? true; };
+  /** La classe choisie donne leurs valeurs de départ à Sélect. / Rayon / Forme (sinon un décor deviendrait sélectionnable) ; ce qui a été posé explicitement (nom du nœud, .json, case cochée) reste. */
+  const applyClass = (r) => applyClassDefaults(r, state.domain.classes[r.classId]?.interaction);
   /** Paramètres lus (nom du nœud, fichier .json) → ligne. La classe d'abord (ses valeurs de départ), puis les paramètres explicites par-dessus. */
   const applyParams = (r, q) => {
     if (withClass && q.classId !== undefined && classKnown(q.classId)) { r.classId = q.classId; applyClass(r); }
     Object.assign(r, Object.fromEntries(Object.entries(q).filter(([k]) => !['exp', 'classId', 'extra'].includes(k))), q.exp ?? {});
+    for (const k of CLASS_INTERACTION_KEYS) if (q[k] !== undefined) r.explicit.add(k);   // posé explicitement : un changement de classe ne l'écrasera plus
     if (q.extra) r.extra = { ...r.extra, ...q.extra };
     for (const k of Object.keys(q.exp ?? {})) r.touched.add(k);
   };
   const rowValues = rowValuesOf;
   const rows = nodes.map((n, i) => {
-    const r = { node: n.node, on: i < room, name: n.name, classId: '', selectable: true, blocksRay: true, morph: true, found: false, level: 0, tag: 'none', extra: {}, touched: new Set() };
+    const r = { node: n.node, on: i < room, name: n.name, classId: '', selectable: true, blocksRay: true, morph: true, found: false, level: 0, tag: 'none', extra: {}, touched: new Set(), explicit: new Set() };
     applyParams(r, n.params);
     return r;
   });
@@ -1014,7 +1048,7 @@ function openSceneDialog(fileName, parsed, nodes) {
   const body = h('div', { style: 'max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:8px' });
   const info = h('div', { class: 'msg info' });
   const importBtn = h('button', { class: 'primary' });
-  const cb = (r, key) => { const c = h('input', { type: 'checkbox' }); c.checked = !!r[key]; c.onchange = () => { r[key] = c.checked; refresh(); }; return c; };
+  const cb = (r, key) => { const c = h('input', { type: 'checkbox' }); c.checked = !!r[key]; c.onchange = () => { r[key] = c.checked; if (CLASS_INTERACTION_KEYS.includes(key)) r.explicit.add(key); refresh(); }; return c; };
   function renderRows() {
     const head = h('div', { class: 'srow shead', style: `grid-template-columns:${cols}` }, ...(withClass ? ['', 'Nom', 'Classe', 'Sélect.', 'Rayon', 'Forme', 'Valeurs lues'] : ['', 'Nom', 'Sélect.', 'Rayon', 'Forme', 'Trouvé', 'Conf.', 'Étiquette']).map((t) => h('span', { text: t })));
     body.replaceChildren(head, ...rows.map((r) => {
@@ -1573,7 +1607,7 @@ bindUi();
     if (u?.head) { view.cx = u.head[0]; view.cz = u.head[2]; requestRender(); }
   };
 })();
-renderFilters(); setConn(); resizeMap(); fitView(); buildInspector();
+renderFilters(); setConn(); syncReady(); resizeMap(); fitView(); buildInspector();
 (function frame() { if (needsRender) draw(); requestAnimationFrame(frame); })();
 connect();
 window.__admin = { state, send, preview, select, view };

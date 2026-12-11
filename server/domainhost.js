@@ -38,7 +38,7 @@ export function createEngines({ world, domain, listActors, agentHost, wireBehavi
 }
 
 /** Sauvegarde du monde courant dans `<dataDir>/backups/<horodatage>/` (world.json + meta.json), écrite à part puis renommée ; borne le nombre de sauvegardes. */
-export function writeBackup({ dataDir, worldJson, meta, keep = DEFAULT_KEEP_BACKUPS, at = new Date() }) {
+export function writeBackup({ dataDir, worldJson, meta, keep = DEFAULT_KEEP_BACKUPS, at = new Date(), protect = [] }) {
   const root = path.join(dataDir, 'backups');
   fs.mkdirSync(root, { recursive: true });
   const stamp = `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}-${pad(at.getMilliseconds(), 3)}`;
@@ -50,17 +50,17 @@ export function writeBackup({ dataDir, worldJson, meta, keep = DEFAULT_KEEP_BACK
   fs.writeFileSync(path.join(tmp, 'world.json'), JSON.stringify(worldJson));
   fs.writeFileSync(path.join(tmp, 'meta.json'), JSON.stringify({ version: 1, id, at: at.toISOString(), ...meta }, null, 2));
   fs.renameSync(tmp, target);
-  pruneBackups(root, keep);
+  pruneBackups(root, keep, protect);
   return { id, dir: target };
 }
 
 /** Ne garde que les `keep` sauvegardes les plus récentes (ne touche qu'aux dossiers dont le nom est un identifiant de sauvegarde). */
-export function pruneBackups(root, keep = DEFAULT_KEEP_BACKUPS) {
+export function pruneBackups(root, keep = DEFAULT_KEEP_BACKUPS, protect = []) {
   let names;
   try { names = fs.readdirSync(root); } catch { return 0; }
   for (const n of names) if (n.endsWith('.tmp') && BACKUP_ID.test(n.slice(0, -4))) fs.rmSync(path.join(root, n), { recursive: true, force: true });   // écriture interrompue
   const ids = names.filter((n) => BACKUP_ID.test(n)).sort();
-  const drop = ids.slice(0, Math.max(0, ids.length - Math.max(1, keep)));
+  const drop = ids.slice(0, Math.max(0, ids.length - Math.max(1, keep))).filter((id) => !protect.includes(id));   // `protect` : une sauvegarde qu'on est en train de restaurer ne disparaît pas avec la sauvegarde préalable
   for (const id of drop) fs.rmSync(path.join(root, id), { recursive: true, force: true });
   return drop.length;
 }
@@ -77,7 +77,8 @@ export function listBackups(dataDir) {
   });
 }
 
-const REASON_STATUS = { 'invalid-request': 400, 'unknown-domain': 404, 'invalid-domain': 422, 'recording-active': 409, 'no-domain': 409, 'backup-failed': 500, internal: 500 };
+export const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
+const REASON_STATUS = { 'invalid-request': 400, 'unknown-domain': 404, 'unknown-backup': 404, 'invalid-backup': 422, 'invalid-domain': 422, 'recording-active': 409, 'no-domain': 409, 'backup-failed': 500, internal: 500 };
 export const statusOfResult = (r) => (r.ok ? 200 : REASON_STATUS[r.reason] ?? 400);
 
 /**
@@ -146,6 +147,46 @@ export function createDomainHost(ctx) {
       return refuse('invalid-domain', `domaine « ${cur.id} » invalide : ${describe(errors[0])}`, { errors, id: cur.id });
     }
   }
+  /** Le domaine (par son identifiant de MODÈLE) tel qu'il existe maintenant dans la bibliothèque ; `hint` : l'identifiant de bibliothèque noté dans la sauvegarde (essayé d'abord). */
+  function entryForDomainId(domainId, hint) {
+    const entries = library.scan();
+    const order = [...entries.filter((e) => e.id === hint), ...entries.filter((e) => e.id !== hint)];
+    for (const e of order) { const rep = library.inspect(e); if (rep.ok && rep.domainId === domainId) return e; }
+    return null;
+  }
+
+  /**
+   * Restauration d'une SAUVEGARDE du monde (`backups/<id>/`) : le monde, les réglages et les droits d'éditeur de la sauvegarde, dans le domaine pour lequel elle a été écrite
+   * (celui de son `world.json`) ; sans domaine noté : le monde d'origine. L'identifiant est celui d'un dossier de sauvegarde (jamais un chemin). Rien n'est modifié ici.
+   * @returns {{ok:true, domain:Domain, worldJson:object, meta:object}|{ok:false, ...}}
+   */
+  function resolveRestore(req) {
+    const id = req.id;
+    if (typeof id !== 'string' || !BACKUP_ID.test(id)) return refuse('invalid-request', 'identifiant de sauvegarde attendu (ex. 20261211-101500-123), jamais un chemin');
+    const dir = path.join(dataDir, 'backups', id);
+    let worldJson, meta = {};
+    try {
+      const file = path.join(dir, 'world.json');
+      const st = fs.statSync(file);
+      if (!st.isFile() || st.size > MAX_BACKUP_BYTES) return refuse('invalid-backup', `la sauvegarde « ${id} » est illisible (fichier trop gros ou inattendu) : rien n’a été modifié`);
+      worldJson = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (e) {
+      return e?.code === 'ENOENT' ? refuse('unknown-backup', `sauvegarde inconnue : « ${id} » (elle n’est pas dans le dossier backups/)`) : refuse('invalid-backup', `la sauvegarde « ${id} » est illisible (${e.message}) : rien n’a été modifié`);
+    }
+    if (!worldJson || typeof worldJson !== 'object' || !Array.isArray(worldJson.objects)) return refuse('invalid-backup', `la sauvegarde « ${id} » n’est pas un monde (liste d’objets absente) : rien n’a été modifié`);
+    try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')) ?? {}; } catch { /* meta.json facultatif pour la restauration */ }
+    const saved = typeof worldJson.domain === 'string' ? worldJson.domain : null;
+    if (!saved) return { ok: true, domain: Domain.legacy(), worldJson, meta };   // une sauvegarde sans domaine : le monde d'origine
+    if (world.domain.active && world.domain.id === saved) {                       // le domaine en service est déjà le bon : relu depuis ses fichiers, comme « recharger »
+      const r = resolveRequest({ op: 'reload' });
+      return r.ok ? { ok: true, domain: r.domain, worldJson, meta } : r;
+    }
+    const entry = entryForDomainId(saved, meta.from?.source?.model);
+    if (!entry) return refuse('unknown-domain', `le domaine « ${saved} » de cette sauvegarde n’est plus dans la bibliothèque : ajoutez ses fichiers (.xrm.json et .xrs.json) à un dossier de domaines, puis réessayez. Rien n’a été modifié.`);
+    const r = library.load(entry);
+    if (!r.ok) return refuse('invalid-domain', `domaine « ${entry.id} » invalide : ${describe(r.errors[0])}`, { errors: r.errors, id: entry.id });
+    return { ok: true, domain: r.domain, worldJson, meta };
+  }
   const describe = (e) => `${e.file ? `${e.file} — ` : ''}${e.path ? `${e.path} : ` : ''}${e.msg}`;
 
   /** Mise en ordre de ce qui tourne : procédures terminées (raison « domain-changed »), agents retirés, sélections et survols libérés. Chaque étape est isolée. */
@@ -164,7 +205,9 @@ export function createDomainHost(ctx) {
   }
 
   /**
-   * Change de domaine. @param {{op:'load'|'reload'|'none', id?:string, state?:'scene'|'keep', force?:boolean}} req
+   * Change de domaine. @param {{op:'load'|'reload'|'none'|'restore', id?:string, state?:'scene'|'keep', force?:boolean}} req
+   *   op « restore » (id = identifiant d'une SAUVEGARDE) : remet le monde de cette sauvegarde, dans son domaine (voir resolveRestore) ; comme tout changement, il est
+   *   TOUT OU RIEN et sauvegarde d'abord le monde courant (la restauration est donc elle-même réversible).
    *   state « scene » (défaut) : le monde repart de l'ÉTAT INITIAL du domaine (scène M0 + générateurs ; les 24 objets d'origine sans domaine) ;
    *   state « keep » : les objets et réglages actuels sont gardés et ramenés dans les classes du nouveau domaine (classe inconnue → Legacy).
    *   force : change même si un enregistrement est en cours (il reçoit alors un événement `domain.change`) ; sans force, c'est refusé.
@@ -172,12 +215,13 @@ export function createDomainHost(ctx) {
    */
   function change(req) {
     const t0 = performance.now();
-    if (!['load', 'reload', 'none'].includes(req?.op)) return refuse('invalid-request', 'op « load », « reload » ou « none » attendu');
+    if (!['load', 'reload', 'none', 'restore'].includes(req?.op)) return refuse('invalid-request', 'op « load », « reload », « none » ou « restore » attendu');
     if (req.state !== undefined && !['scene', 'keep'].includes(req.state)) return refuse('invalid-request', 'state « scene » ou « keep » attendu');
-    const state = req.state ?? 'scene';
+    const restoring = req.op === 'restore';
+    const state = restoring ? 'keep' : req.state ?? 'scene';   // une restauration remet les objets de la sauvegarde, jamais l'état initial
 
     // 1) charger et valider le nouveau domaine (rien n'est modifié)
-    const r = resolveRequest(req);
+    const r = restoring ? resolveRestore(req) : resolveRequest(req);
     if (!r.ok) return r;
     const domain = r.domain;
 
@@ -189,7 +233,7 @@ export function createDomainHost(ctx) {
     // 3) monde candidat et nouveaux moteurs, construits À PART
     let candidate, engines;
     try {
-      candidate = World.candidate(domain, state === 'keep' ? { keepFrom: world } : {});
+      candidate = World.candidate(domain, restoring ? { keepFrom: { toJSON: () => r.worldJson } } : state === 'keep' ? { keepFrom: world } : {});
       engines = makeEngines(domain);
     } catch (e) {
       if (e instanceof DomainError) return refuse('invalid-domain', `domaine invalide : ${describe(e.errors[0])}`, { errors: e.errors.map((x) => ({ ...x, file: x.file ? path.basename(x.file) : x.file })) });
@@ -203,7 +247,7 @@ export function createDomainHost(ctx) {
     const prevJson = JSON.parse(JSON.stringify(world.toJSON()));   // l'état EN MÉMOIRE (la sauvegarde différée du fichier peut être en retard)
     let backup;
     try {
-      backup = writeBackup({ dataDir, worldJson: prevJson, keep: keepBackups, at: new Date(now()), meta: { op: req.op, state, from, to, objects: prevJson.objects.length, forced: !!req.force } });
+      backup = writeBackup({ dataDir, worldJson: prevJson, keep: keepBackups, at: new Date(now()), meta: { op: req.op, state, from, to, objects: prevJson.objects.length, forced: !!req.force, ...(restoring ? { restoredFrom: req.id } : {}) }, protect: restoring ? [req.id] : [] });
     } catch (e) {
       slog('error', 'domain', `sauvegarde impossible : ${e.message}`);
       return refuse('backup-failed', `sauvegarde de l’ancien monde impossible (${e.message}) : rien n’a été modifié`);
@@ -277,7 +321,7 @@ export function createDomainHost(ctx) {
     return { ok: true, report };
   }
 
-  /** Point d'entrée commun aux messages WebSocket (`a:domain`) et à l'API HTTP : { op: 'list' | 'validate' | 'load' | 'reload' | 'none' | 'backups', … }. */
+  /** Point d'entrée commun aux messages WebSocket (`a:domain`) et à l'API HTTP : { op: 'list' | 'validate' | 'load' | 'reload' | 'none' | 'restore' | 'backups', … }. */
   function handle(req) {
     const op = req?.op;
     if (op === 'list') return { ok: true, op, current: status(), library: library.list(), dirs: library.describeDirs(), backups: listBackups(dataDir), keepBackups };

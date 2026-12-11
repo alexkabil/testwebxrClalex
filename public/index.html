@@ -42,6 +42,9 @@
   summary { cursor: pointer; color: var(--text); }
   table { border-collapse: collapse; width: 100%; margin-top: 8px; }
   td { padding: 4px 0; vertical-align: top; } td:first-child { width: 42%; color: var(--text); }
+  .touch-only { display: none; }
+  body.touch .touch-only { display: table-row; }
+  body.touch .kbd-only { display: none; }
   kbd { background: #1b2336; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; font: 12px ui-monospace, monospace; }
 
   #hud { position: fixed; top: 12px; left: 12px; z-index: 5; display: flex; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 8px 6px 12px; font-size: 13px; }
@@ -122,9 +125,10 @@
         <tr><td>Stick droit ←/→</td><td>Tourner par crans de 30°</td></tr>
         <tr><td>Stick droit ↑ ou grip (relâcher)</td><td>Téléportation (arc)</td></tr>
         <tr><td>X / Y</td><td>Afficher / masquer le journal</td></tr>
-        <tr><td><kbd>Z Q S D</kbd> / <kbd>W A S D</kbd></td><td>Se déplacer (<kbd>Maj</kbd> = vite) · <kbd>E</kbd>/<kbd>R</kbd> tourner</td></tr>
-        <tr><td>Clic / glisser</td><td>Sélectionner ou se téléporter / regarder</td></tr>
-        <tr><td><kbd>L</kbd></td><td>Journal</td></tr>
+        <tr class="kbd-only"><td><kbd>Z Q S D</kbd> / <kbd>W A S D</kbd></td><td>Se déplacer (<kbd>Maj</kbd> = vite) · <kbd>E</kbd>/<kbd>R</kbd> tourner</td></tr>
+        <tr class="kbd-only"><td>Clic / glisser</td><td>Sélectionner ou se téléporter / regarder</td></tr>
+        <tr class="touch-only"><td>Toucher / glisser le doigt</td><td>Sélectionner ou se téléporter / regarder</td></tr>
+        <tr class="kbd-only"><td><kbd>L</kbd></td><td>Journal</td></tr>
       </table>
     </details>
   </div>

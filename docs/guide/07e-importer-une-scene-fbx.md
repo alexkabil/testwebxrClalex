@@ -78,10 +78,10 @@ Sol__rayon=0__selectable=0
 
 **Résultat réel** : `obj-24` (LentilleC) de classe `Lentille` avec `regle = true` et `temperature = 31` ; `obj-25` (MiroirD) de classe `Miroir` avec `temperature = 18` ; `obj-26` (Sol) sans classe, non sélectionnable. Un joueur qui tient la lentille voit dans son info-bulle *Réglée* et *Température* **sans que le code de l’application sache ce qu’est une lentille** : tout vient du domaine.
 
-### Deux pièges constatés
+### Deux points à connaître
 
-- **La classe dans le nom, pas dans la liste déroulante.** Dans la fenêtre, **choisir une classe dans la liste déroulante** remet *Sélect.*, *Rayon* et *Forme* aux valeurs par défaut de la classe : essayé avec le fichier d’exemple original (`Chaise__selectable=0__found=1`) et le domaine `labo`, la case *Sélect.* de la chaise s’est **recochée** et le `selectable=0` du nom a été perdu. Avec `class=` **dans le nom**, la classe s’applique d’abord et les paramètres explicites passent **par-dessus** (cas 2 ci-dessus). Écrivez donc la classe dans le nom.
-- **Clés ignorées.** Les clés que la classe ne connaît pas sont ignorées (l’infobulle de la colonne *Valeurs lues* les liste). Avec un domaine, les clés historiques `found`, `level`, `tag` ne sont valables que si la classe les déclare (`labo` ne le fait pas). La fenêtre cite aussi, pour chaque nœud, une clé « originalName » parmi les « ignorés » : c’est une information interne du chargeur, sans conséquence (voir le [chapitre 10](10-limites-et-suite.md)).
+- **La liste déroulante respecte le nom.** *Sélect.*, *Rayon* et *Forme* partent des valeurs de la classe ; ce que le nom du nœud (`selectable=0`, `rayon=0`…), un fichier `.json` ou une case cochée à la main a posé **reste** quand on change de classe dans la liste (l’ordre est toujours « la classe d’abord, les paramètres explicites par-dessus », que la classe vienne du nom ou de la liste). Rejoué avec `paillasse.fbx` et le domaine `labo` : `Sol__rayon=0__selectable=0` garde *Sélect.* et *Rayon* décochés après le choix de la classe *Miroir* ; avant le correctif, les deux cases se recochaient.
+- **Clés ignorées.** Les clés que la classe ne connaît pas sont ignorées (l’infobulle de la colonne *Valeurs lues* les liste). Avec un domaine, les clés historiques `found`, `level`, `tag` ne sont valables que si la classe les déclare (`labo` ne le fait pas). Les informations internes du chargeur (`originalName` d’un FBX…) ne sont plus citées parmi les « ignorés ».
 
 ## Ce qu’on lit ensuite
 

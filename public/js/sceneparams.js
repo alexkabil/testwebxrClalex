@@ -17,6 +17,10 @@ const TAGS = { none: 'none', aucune: 'none', aucun: 'none', target: 'target', ci
 
 const CLASS_ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 const PROP_KEY = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
+/** Clés posées par les CHARGEURS (FBX : `originalName` sur chaque nœud…), jamais par une personne : ce ne sont pas des paramètres, elles ne sont pas non plus « ignorées ». */
+const LOADER_KEYS = new Set(['originalname', 'transformdata', 'unitscalefactor', 'gltfextensions', 'gltfextras']);
+/** Les trois réglages d'interaction que la classe donne en valeurs de départ à une ligne d'import. */
+export const CLASS_INTERACTION_KEYS = ['selectable', 'blocksRay', 'morph'];
 
 /**
  * Paramètres bruts (clé → valeur, de n'importe quelle source) → champs d'un objet XR.
@@ -27,6 +31,7 @@ const PROP_KEY = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 export function normalizeParams(raw) {
   const out = {}, exp = {}, extra = {};
   for (const [k0, v] of Object.entries(raw || {})) {
+    if (LOADER_KEYS.has(k0.toLowerCase())) continue;
     const k = k0.toLowerCase().replace(/[^a-z]/g, '');
     if (k === 'class' || k === 'classe') { const c = String(v).trim(); if (CLASS_ID.test(c)) out.classId = c; }
     else if (k === 'selectable' || k === 'selectionnable') { const b = toBool(v); if (b !== undefined) out.selectable = b; }
@@ -42,6 +47,16 @@ export function normalizeParams(raw) {
   if (Object.keys(exp).length) out.exp = exp;
   if (Object.keys(extra).length) out.extra = extra;
   return out;
+}
+
+/**
+ * Donne à une ligne d'import les valeurs de départ de sa classe (Sélect. / Rayon / Forme), SAUF celles que la personne ou le fichier a posées
+ * explicitement (`row.explicit`, un Set de clés) : l'ordre est toujours « la classe d'abord, les paramètres explicites par-dessus », que la classe
+ * vienne de `class=` dans le nom du nœud ou de la liste déroulante. @param {{explicit?:Set<string>}} row @param {object} [interaction] `interaction` de la classe
+ */
+export function applyClassDefaults(row, interaction) {
+  for (const key of CLASS_INTERACTION_KEYS) if (!row.explicit?.has(key)) row[key] = interaction?.[key] ?? true;
+  return row;
 }
 
 /**

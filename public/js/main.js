@@ -16,6 +16,7 @@ import { PointAlert } from './pointalert.js';
 import { mixColors } from './colormix.js';
 import { Fade } from './fade.js';
 import { detectSystem, readEnv, systemForMode } from './system.js';
+import { helpFor } from './help.js';
 
 installErrorHooks();
 
@@ -421,6 +422,14 @@ net
 
 // lot A : appareil DÉCLARÉ (estimation, jamais vérifiée par le serveur ; voir system.js). `device` reste envoyé tel quel pour les serveurs anciens.
 let sysBase = detectSystem(readEnv(window));
+/** Texte d'aide (bas de l'écran, tableau « Commandes ») selon la classe d'appareil : toucher sur smartphone / tablette, clavier et souris sinon. Ne change aucun droit ni comportement. */
+function applyHelp() {
+  const h = helpFor(sysBase.kind);
+  const el = $('hint'); if (el) el.textContent = h.hint;
+  const bd = $('btn-desktop'); if (bd) bd.textContent = h.desktopButton;
+  document.body.classList.toggle('touch', h.touch);
+}
+applyHelp();
 const sysFor = (mode) => (mode === 'desktop' ? sysBase : systemForMode(sysBase.kind, mode));   // la page 2D garde la détection fine ; VR / AR : valeurs par mode
 // lot 3 : billet de session de test (« jouer en tant que ») : `/?ticket=<billet>`. Il est retiré de l'adresse (à usage unique) et joint au premier hello seulement.
 const ticket = (() => {
@@ -467,6 +476,7 @@ async function probeXR() {
   const refined = detectSystem(readEnv(window, { vr: supports.vr, ar: supports.ar }));
   if (refined.kind !== sysBase.kind) {
     sysBase = refined;
+    applyHelp();
     net.hello.system = sysBase;
     if (me.mode === 'desktop') net.send({ t: 'mode', mode: 'desktop', system: sysBase });
   }

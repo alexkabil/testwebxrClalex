@@ -914,7 +914,7 @@ des dossiers configurés ; l'administration les désigne **par identifiant, jama
 
 ### 18.3 Ce qui n'est PAS fait (et pourquoi)
 
-- **Restauration d'une sauvegarde depuis l'interface** : la sauvegarde existe, pas le bouton (procédure manuelle, docs/14 § 5).
+- **Restauration d'une sauvegarde depuis l'interface** : faite par le lot « correctifs » (docs/14 § 5 bis).
 - **Éditeur graphique du M1, multi-domaines (plusieurs mondes ou imports), génération assistée par modèle de langage, `Role.allowedActions` (fait au lot 2), nouvelles actions 3D** : hors périmètre du lot.
 - **Migration des agents / procédures** à travers un changement : tout repart de zéro (décision n° 5).
 - **Surveillance des fichiers** (rechargement automatique quand un fichier change) : le rechargement est demandé par l'administrateur.

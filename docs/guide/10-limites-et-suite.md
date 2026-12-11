@@ -2,7 +2,7 @@
 
 [← Guide](../00-guide-utilisateur.md) · précédent : [9 — Dépannage](09-depannage.md)
 
-Ce chapitre dit **ce qui n’est pas vérifié**, **ce qui est repoussé**, l’**état de chaque fonction**, et les **défauts rencontrés en écrivant ce guide**. Tout ce qui est dans `todo/` est « à venir ou décidé plus tard » : **rien de cela n’est disponible aujourd’hui**.
+Ce chapitre dit **ce qui n’est pas vérifié**, **ce qui est repoussé**, l’**état de chaque fonction**, et les **défauts rencontrés en écrivant ce guide** (corrigés depuis). Tout ce qui est dans `todo/` est « à venir ou décidé plus tard » : **rien de cela n’est disponible aujourd’hui**.
 
 ## 1. Ce qui n’est pas vérifié
 
@@ -27,7 +27,7 @@ Ce chapitre dit **ce qui n’est pas vérifié**, **ce qui est repoussé**, l’
 | Administration : plan, inspecteur, import `.glb` / `.fbx`, scène 3D, export / import JSON, annuler / rétablir | stable (protocole testé) ; interface **vue à la main**, sans test automatisé |
 | Enregistrement, analyse, CSV (joueurs, sélections, procédures, étapes) | stable |
 | Domaine : chargement, validation, propriétés typées, interfaces générées | stable |
-| Changement de domaine **à chaud**, bibliothèque, sauvegardes | stable ; pas de bouton « restaurer » |
+| Changement de domaine **à chaud**, bibliothèque, sauvegardes, restauration d’une sauvegarde | stable (la restauration n’a été vue que sur ordinateur) |
 | Machines à états (la prise de contrôle des objets) | stable |
 | Procédures et tâches mesurées | stable ; observent sans jamais refuser |
 | Agents | stable (un agent suit une procédure, poursuit un but ou réagit) ; **pas** d’intelligence artificielle ; ajout et messages non rejoués à la main pour ce guide |
@@ -58,15 +58,23 @@ Ces chantiers sont **volontairement non faits** ; les notes de reprise sont dans
 
 ## 4. Problèmes rencontrés en écrivant ce guide
 
-Aucun n’a été « corrigé » dans le code de l’application : ce lot ne modifie que la documentation, les exemples et les tests. Ils sont aussi notés dans [`todo/TODO.md`](../../todo/TODO.md).
+Ces sept défauts ont été **reproduits** en écrivant le guide, puis traités par le lot « correctifs » (branche `lot-correctifs`). Chacun a un test qui échoue avant et réussit après (`test/correctifs.test.mjs`, `test/correctifs-e2e.test.mjs`) ; les chapitres qui contournaient un défaut ont été corrigés et les exemples concernés rejoués. Voir aussi [`todo/TODO.md`](../../todo/TODO.md).
 
-1. **Port occupé : le serveur ne s’arrête pas.** Un second `npm start` sur des ports pris écrit deux `uncaughtException … EADDRINUSE` puis **continue de tourner sans écouter**. Il faut le fermer à la main. *Reproduit.*
-2. **Humain et agent sur le même objet : l’étape `Evaluer` ne peut pas être accomplie.** Si l’objet est déjà « trouvé », régler « Trouvé = Oui » ne change rien et le serveur ignore le réglage (`unchanged`) : aucun événement, l’étape reste active et l’exécution finit **abandonnée**. Cela fausse la mesure dès que deux acteurs partagent des objets. *Reproduit* (7b).
-3. **Banc d’essai, couche « Interfaces » : avertissements trompeurs avec un rôle personnalisé.** Dans une variante du domaine `labo` où le droit d’écriture était donné à un rôle `Etudiant` (affecté à tout joueur par `assignments`), le banc a averti « le rôle Participant peut régler mais aucune propriété ne lui est modifiable » alors que la procédure a bien réussi dans le même rapport (`réussie par Banc-Etudiant`). *Cause probable* : la couche ne regarde que les rôles de session (`Participant`, `Editeur`) et ignore ceux des affectations de scène. *Contournement* : utiliser les rôles standard dans `writableBy`, comme `docs/guide/exemples/labo.xrm.json`.
-4. **Import de scène 3D : la liste déroulante des classes écrase `selectable=0` du nom du nœud**, alors qu’un `class=` écrit dans le nom l’applique avant les paramètres explicites. Et la fenêtre cite une clé interne `originalName` parmi les « ignorés » à chaque nœud (bruit sans conséquence). *Reproduit* (7e).
-5. **Fenêtres de l’administration ouvertes trop tôt** : le banc d’essai ouvert avant la connexion affiche « (bibliothèque vide) » et « niveau Admin ». *Reproduit* ; il suffit d’attendre « connecté » et de rouvrir.
-6. **Aide « clavier » sur smartphone** : le texte d’aide en bas de l’écran parle de clic, glisser et ZQSD même sur un téléphone (vu en émulation mobile).
-7. **Aucun bouton pour restaurer une sauvegarde du monde** : la procédure est manuelle (copier `backups/<id>/world.json` sur `data/world.json`). Déjà connu ([docs/14](../14-rechargement-et-bibliotheque-de-domaines.md)).
+| # | Défaut | État | Ce qui a été fait |
+|---|---|---|---|
+| 1 | **Port occupé : le serveur ne s’arrête pas** | **corrigé** | un port HTTP ou HTTPS pris (ou interdit) donne un message qui nomme le port et la variable à changer, puis la sortie avec le code 1 ([dépannage](09-depannage.md)) |
+| 2 | **Humain et agent sur le même objet : l’étape `Evaluer` ne s’accomplit pas** | **corrigé** | un réglage accepté mais sans changement de valeur prévient le moteur d’activités **seulement pour accomplir une étape active** ; il n’est ni enregistré (`param`), ni diffusé, ni transmis aux machines ; `step.end` porte `unchanged: true`. Effets sur l’analyse : [docs/10 § 3](../10-activites-et-procedures.md) et [7b](07b-humains-et-agents.md) |
+| 3 | **Banc d’essai, couche « Interfaces » : avertissements trompeurs avec un rôle personnalisé** | **corrigé** | la couche tient compte des rôles issus des affectations de la scène ([docs/17 § 3.7](../17-banc-d-essai-metaadmin.md)) ; le contournement (« utiliser les rôles standard dans `writableBy` ») n’est plus nécessaire, et l’avertissement reste pour un vrai problème |
+| 4 | **Import de scène 3D : la liste déroulante écrase `selectable=0` ; clé `originalName` citée** | **corrigé** | l’ordre est « la classe d’abord, les paramètres explicites par-dessus » aussi pour la liste ; les clés internes des chargeurs ne sont plus citées ([7e](07e-importer-une-scene-fbx.md)) |
+| 5 | **Fenêtres d’administration ouvertes avant la connexion** | **corrigé** | « Domaines… » et « Banc d’essai… » sont grisés tant que la page n’est pas connectée et n’a pas reçu son niveau d’accès ; une fenêtre ouverte à la reconnexion redemande ses données ([dépannage](09-depannage.md)) |
+| 6 | **Aide « clavier » affichée sur smartphone** | **corrigé** | le texte d’aide, le bouton « Continuer sur écran » et le tableau « Commandes » suivent la **classe d’appareil déclarée** (toucher sur smartphone et tablette) ; texte seul : aucun droit ni comportement ne change. Vu en émulation mobile ; jamais sur un vrai téléphone |
+| 7 | **Aucun bouton pour restaurer une sauvegarde du monde** | **corrigé** | bouton **Restaurer une sauvegarde…** dans « Domaines… », avec confirmation, sauvegarde préalable du monde actuel, tout ou rien ([docs/14 § 5 bis](../14-rechargement-et-bibliotheque-de-domaines.md), [chapitre 5](05-environnements-domaines.md)) |
+
+**Limites de ces correctifs** (voir aussi la section 1) :
+
+- Le défaut 2 est corrigé **côté serveur** pour le geste « même valeur » ; il ne rend pas la prise de contrôle plus douce : si un humain prend l’objet qu’un agent tient encore, l’étape de l’agent devient infaisable ([docs/11](../11-agents.md)). Répartir les objets reste une bonne pratique d’expérience, plus une condition pour que la mesure soit juste.
+- Les défauts 5 et 6 sont de l’**interface** : vérifiés à la main dans le navigateur intégré (émulation mobile pour le 6, arrêt puis redémarrage du serveur pour le 5) ; les tests automatiques ne contrôlent que la structure du code et les fonctions pures, **pas** l’affichage.
+- Le défaut 7 n’a été vu que sur ordinateur ; une sauvegarde dont le domaine a disparu de la bibliothèque est **refusée** (rien n’est modifié), elle n’est pas restaurée « au mieux ».
 
 ## 5. Pour la suite
 

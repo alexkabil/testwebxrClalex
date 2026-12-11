@@ -22,7 +22,8 @@
 //   {"ts","e":"procedure.start","runId","procedureId","mode","actors":[ActorRef],"entry"}          une exécution commence (existing : déjà en cours)
 //   {"ts","e":"step.start","runId","procedureId","step","role","actor?","pre":{ok,missing?}}        une étape devient active
 //   {"ts","e":"step.ready"|"step.blocked"|"step.attempt"|"step.detour", ...}                       faisable / bloquée / essai raté / détour
-//   {"ts","e":"step.end","runId","procedureId","step","role","actor","pre","post","durationMs"}    étape accomplie
+//   {"ts","e":"step.end","runId","procedureId","step","role","actor","pre","post","durationMs"}    étape accomplie ; `unchanged:true` (aussi sur step.attempt) : réglage accepté sans changement
+//                                                                                              de valeur (docs/10 § 3) : aucun événement `param` ne l'accompagne
 //   {"ts","e":"procedure.end","runId","procedureId","status","actors","durationMs","pending?"}     success | stopped | abandoned | timeout
 // ActorRef = { kind: 'human' | 'agent', id } : l'analyse distingue les humains des agents.
 // Appareil (lot A, docs/15-appareil-utilisateur-systeme.md) : `join`, `mode` et `system` portent `kind` (computer | smartphone | tablet | xr-headset | other) et `caps`

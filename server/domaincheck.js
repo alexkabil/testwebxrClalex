@@ -335,23 +335,32 @@ function layerInterfaces(ctx) {
   const classes = model.classes.filter((k) => !k.abstract).map((k) => resolveClass(model, k.id));
   const view = [];
   const playerRoles = obtainable.filter((o) => ![ROLE.ADMIN, ROLE.MONITOR, ROLE.METAADMIN].includes(o.id));
+  // Un joueur cumule ses rôles : Participant (toujours, par sa session) + Editeur (a:grant) + les rôles que la scène lui affecte (`assignments`). Le droit de
+  // régler (setParam) peut donc venir du Participant alors que la propriété n’est écrivable que par un rôle affecté (« Etudiant ») : on le tient pour modifiable.
+  const participantSets = roleCan(roles, ROLE.PARTICIPANT, 'setParam');
   for (const o of playerRoles) {
     const def = roles.find((r) => r.id === o.id);
     const can = (a) => roleCan(roles, o.id, a);
+    const canSet = can('setParam') || (o.id !== ROLE.PARTICIPANT && participantSets);
     const row = { role: o.id, defined: !!def, via: o.via, can: { select: can('select'), setParam: can('setParam'), addObject: can('addObject'), removeObject: can('removeObject'), setColor: can('setColor'), rename: can('rename') }, classes: [] };
     for (const k of classes) {
       const selectable = k.interaction.selectable !== false;
       const tooltip = k.properties.filter((p) => p.type !== 'ref');
-      const editable = k.properties.filter((p) => p.writableBy.includes(o.id) && can('setParam'));
+      const editable = k.properties.filter((p) => p.writableBy.includes(o.id) && canSet);
       row.classes.push({ class: k.id, selectable, canSelect: selectable && can('select'), tooltip: tooltip.map((p) => p.name), editable: editable.map((p) => p.name), panel: o.id === ROLE.EDITOR && can('addObject') && selectable });
     }
     view.push(row);
-    if (o.id === ROLE.PARTICIPANT || !o.defined || !['Editeur'].includes(o.id)) {
+  }
+  // Les constats se jugent APRÈS avoir construit tous les rôles (l’ordre des rôles ne doit pas changer le verdict : un rôle affecté vient après Participant)
+  const anyEditable = view.some((r) => r.classes.some((c) => c.editable.length));
+  for (const row of view) {
+    const o = row.role;
+    if (o === ROLE.PARTICIPANT || !row.defined || !['Editeur'].includes(o)) {
       // un joueur cumule ses rôles (Participant + Editeur…) : on juge chaque rôle qui n'est pas un simple « complément » (Editeur)
-      if (can('setParam') && classes.length && !row.classes.some((c) => c.editable.length) && !view.some((r) => r !== row && r.can.setParam && r.classes.some((c) => c.editable.length))) L.warn('no-editable', `rôle ${o.id}`, 'peut régler (setParam) mais aucune propriété d’aucune classe ne lui est modifiable (writableBy) : l’info-bulle est toujours en lecture seule', 'ajoutez ce rôle à writableBy des propriétés à régler');
-      if (can('select') && !row.classes.some((c) => c.canSelect)) L.warn('nothing-selectable', `rôle ${o.id}`, 'peut sélectionner mais aucune classe concrète n’est sélectionnable', 'vérifiez interaction.selectable des classes');
+      if (row.can.setParam && classes.length && !row.classes.some((c) => c.editable.length) && !anyEditable) L.warn('no-editable', `rôle ${o}`, 'peut régler (setParam) mais aucune propriété d’aucune classe ne lui est modifiable (writableBy) : l’info-bulle est toujours en lecture seule', 'ajoutez ce rôle à writableBy des propriétés à régler');
+      if (row.can.select && !row.classes.some((c) => c.canSelect)) L.warn('nothing-selectable', `rôle ${o}`, 'peut sélectionner mais aucune classe concrète n’est sélectionnable', 'vérifiez interaction.selectable des classes');
     }
-    if (o.id === ROLE.EDITOR && can('addObject') && !row.classes.some((c) => c.panel)) L.warn('empty-panel', 'rôle Editeur', 'le pupitre 3D n’offrirait aucune classe (aucune classe concrète sélectionnable)', 'déclarez au moins une classe concrète sélectionnable');
+    if (o === ROLE.EDITOR && row.can.addObject && !row.classes.some((c) => c.panel)) L.warn('empty-panel', 'rôle Editeur', 'le pupitre 3D n’offrirait aucune classe (aucune classe concrète sélectionnable)', 'déclarez au moins une classe concrète sélectionnable');
   }
   const panel = classes.filter((k) => k.interaction.selectable !== false).map((k) => k.id);
   L.data = { rows: view, panelClasses: panel };

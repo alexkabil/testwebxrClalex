@@ -371,7 +371,7 @@ export class ActivityEngine {
       if (run.status !== 'running' || !run.actors.has(actor.id)) continue;
       handled += this.handle(run, actor, ev) ? 1 : 0;
     }
-    this.refresh();
+    if (handled || !ev.unchanged) this.refresh();   // un réglage sans changement n’a rien changé au monde : pas de réévaluation s’il n’a servi à rien
     return { handled };
   }
 
@@ -399,19 +399,22 @@ export class ActivityEngine {
       const st = proc.steps.get(stepId);
       if (!ActivityEngine.matches(st, ev) || !this.classOk(st, ev.entity)) continue;
       if (!actor.roles.includes(st.role)) {
+        if (ev.unchanged) return false;   // sans changement et sans le rôle : comme avant, rien (pas de détour)
         this.detour(run, proc, actor, ev, 'role', st.id);   // la bonne action, par quelqu'un qui n'a pas le rôle de l'étape
         return true;
       }
       const post = this.evalList(st.post, this.context(actor, obj, ev), `post ${st.id}`);
       if (!post.ok) {
         a.attempts++; run.attempts++;
-        this.emit({ rec: { ts: this.now(), e: 'step.attempt', runId: run.id, procedureId: proc.id, step: st.id, role: st.role, actor: refOf(actor), ...(ev.entity ? { entity: ev.entity } : {}), via: ev.kind, post: { ok: false, missing: post.failed.map((f) => f.src) } } });
+        this.emit({ rec: { ts: this.now(), e: 'step.attempt', runId: run.id, procedureId: proc.id, step: st.id, role: st.role, actor: refOf(actor), ...(ev.entity ? { entity: ev.entity } : {}), via: ev.kind, ...(ev.unchanged ? { unchanged: true } : {}), post: { ok: false, missing: post.failed.map((f) => f.src) } } });
         return true;
       }
       this.complete(run, proc, st, a, actor, ev, post);
       return true;
     }
     // 2. aucune étape active : un détour (étape déjà faite, étape pas encore active, action hors modèle)
+    //    … sauf pour un réglage ACCEPTÉ MAIS SANS CHANGEMENT (`ev.unchanged`) : il n’a rien fait, il n’est utile que pour accomplir une étape active (ci-dessus)
+    if (ev.unchanged) return false;
     let kind = 'off-model', step = null;
     for (const stepId of proc.order) {
       const st = proc.steps.get(stepId);
@@ -438,7 +441,7 @@ export class ActivityEngine {
     run.doneCount++;
     run.done.push({ step: st.id, role: st.role, actor: refOf(actor), startedAt: a.since, endedAt: t, durationMs: t - a.since, preOk: pre.ok });
     if (run.done.length > this.limits.doneSteps) run.done.shift();
-    this.emit({ rec: { ts: t, e: 'step.end', runId: run.id, procedureId: proc.id, step: st.id, role: st.role, actor: refOf(actor), ...(ev.entity ? { entity: ev.entity } : {}), via: ev.kind, pre, post: { ok: true }, durationMs: t - a.since, ...(a.readyAt !== null && a.readyAt !== a.since ? { waitMs: a.readyAt - a.since } : {}), ...(a.attempts ? { attempts: a.attempts } : {}), next: st.next.slice() } });
+    this.emit({ rec: { ts: t, e: 'step.end', runId: run.id, procedureId: proc.id, step: st.id, role: st.role, actor: refOf(actor), ...(ev.entity ? { entity: ev.entity } : {}), via: ev.kind, ...(ev.unchanged ? { unchanged: true } : {}), pre, post: { ok: true }, durationMs: t - a.since, ...(a.readyAt !== null && a.readyAt !== a.since ? { waitMs: a.readyAt - a.since } : {}), ...(a.attempts ? { attempts: a.attempts } : {}), next: st.next.slice() } });
     this.send(run, proc, st, 'done', [], { to: this.audience(run, st), next: st.next.slice() });
     // la suite : les étapes de `next` deviennent actives ; sans suite, ou si les postconditions de la procédure sont vraies : succès
     const procPost = proc.post.length ? this.evalList(proc.post, this.context(actor, null, ev), `post ${proc.id}`).ok : false;

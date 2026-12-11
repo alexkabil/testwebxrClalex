@@ -61,7 +61,7 @@ Pas besoin de redémarrer ni de déconnecter les joueurs. Dans l’administratio
 Garanties constatées :
 
 - **Tout ou rien.** Un domaine invalide ne change rien et renvoie l’erreur précise ; un identifiant piégé (`..`, chemin absolu) est refusé.
-- **Sauvegarde du monde avant chaque changement** : `data/backups/<horodatage>/` contient `world.json` (le monde tel qu’il était) et `meta.json` (l’opération, le domaine de départ et d’arrivée). Les 10 dernières sont gardées (`DOMAIN_BACKUPS`). **Il n’y a pas encore de bouton « restaurer »** : pour revenir en arrière, arrêtez le serveur, copiez `backups/<id>/world.json` sur `data/world.json` et relancez.
+- **Sauvegarde du monde avant chaque changement** : `data/backups/<horodatage>/` contient `world.json` (le monde tel qu’il était) et `meta.json` (l’opération, le domaine de départ et d’arrivée). Les 10 dernières sont gardées (`DOMAIN_BACKUPS`). Pour **revenir en arrière**, ouvrez **Domaines…** : la liste des sauvegardes est sous les domaines, avec le bouton **Restaurer une sauvegarde…** (fenêtre de confirmation ; le monde actuel est d’abord sauvegardé, la restauration se défait donc en restaurant cette nouvelle sauvegarde ; le domaine de la sauvegarde doit encore être dans la bibliothèque, sinon c’est refusé sans rien modifier). L’ancienne procédure manuelle (copier `backups/<id>/world.json` sur `data/world.json`, serveur arrêté) reste possible.
 - **Les joueurs restent connectés** : ils reçoivent le nouveau domaine, leur info-bulle est reconstruite ; les procédures en cours sont terminées, les agents du domaine précédent retirés.
 - **Pendant un enregistrement**, le changement est **refusé** sauf si l’on coche « même pendant un enregistrement ».
 

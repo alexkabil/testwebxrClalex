@@ -41,7 +41,7 @@ Le domaine d’exemple `domains/monde-agents` déclare trois classes d’agent e
 
 ## Déroulé
 
-1. **Faites entrer un participant humain.** Ici, un participant simulé (ordinateur) qui vise un objet **loin de celui de l’agent** (`--decalage 12`, voir l’encadré plus bas) :
+1. **Faites entrer un participant humain.** Ici, un participant simulé (ordinateur) qui vise un objet **loin de celui de l’agent** (`--decalage 12`, voir l’encadré plus bas : ce n’est plus nécessaire pour que la tâche réussisse) :
 
    ```powershell
    node docs/guide/exemples/simuler-participants.mjs --serveur http://localhost:8080 --participants "Alice:computer" --decalage 12
@@ -67,7 +67,8 @@ Le domaine d’exemple `domains/monde-agents` déclare trois classes d’agent e
    [ 14.2 s] Alice   procédure terminée : success, 11.2 s
    ```
 
-   Le même moment vu depuis l’agent, dans le fichier d’enregistrement brut (`dataecordings<session>.jsonl` ; temps écoulé depuis le démarrage de la procédure) :
+   Le même moment vu depuis l’agent, dans le fichier d’enregistrement brut (`data
+ecordings<session>.jsonl` ; temps écoulé depuis le démarrage de la procédure) :
 
    ```text
      2.1 s ag-chercheur1 select obj-0
@@ -75,7 +76,7 @@ Le domaine d’exemple `domains/monde-agents` déclare trois classes d’agent e
      3.8 s ag-chercheur1 param obj-0 tag neutral
    ```
 
-> **Piège — deux acteurs, un même objet.** Dans le monde, un objet ne peut être tenu que par un joueur à la fois et, **par défaut, le dernier qui sélectionne prend l’objet** (« prise de contrôle »). Si l’humain et l’agent visent le **même** objet, la tâche de l’humain peut échouer : essayé avec un humain simulé qui visait `obj-0` comme `Robbie`, l’agent a fini en 3,6 s et marqué l’objet « trouvé » ; l’humain a pris l’objet à l’agent, mais son réglage « Trouvé = Oui » **ne change plus rien** (la valeur l’est déjà), le serveur l’ignore, l’étape `Evaluer` n’est jamais accomplie et son exécution finit **abandonnée**. Le simulateur a donc l’option `--decalage` pour viser un autre objet. Dans une vraie séance, répartissez les objets (ou faites la tâche avec des scènes différentes) quand des agents sont présents. Voir aussi [Problèmes rencontrés en écrivant ce guide](10-limites-et-suite.md).
+> **Deux acteurs, un même objet.** Dans le monde, un objet ne peut être tenu que par un joueur à la fois et, **par défaut, le dernier qui sélectionne prend l’objet** (« prise de contrôle »). Si l’humain et l’agent visent le **même** objet, la tâche de l’humain **réussit** : l’agent a fini en 3,7 s et marqué `obj-0` « trouvé » ; l’humain simulé le reprend à 7,5 s, règle « Trouvé = Oui » (la valeur l’est déjà), et l’étape `Evaluer` est **accomplie quand même** ; son exécution finit en succès (11,2 s). Rejoué avec le simulateur sans `--decalage` (les deux visent `obj-0`) sur la version corrigée. Dans le fichier d’enregistrement, le `step.end` de `Evaluer` de l’humain porte `unchanged: true` et **aucun événement `param`** n’est écrit pour ce réglage (rien n’a changé dans le monde) ; les durées, les détours et les réussites sont donc fidèles, mais le décompte des réglages par objet et par joueur ne voit pas ce geste. Détail du choix : [docs/10 § 3](../10-activites-et-procedures.md). Avant ce correctif, l’exécution finissait « abandonnée » et il fallait répartir les objets ; l’option `--decalage` du simulateur reste utile pour **éviter qu’un humain reprenne l’objet que l’agent tient encore** (la prise de contrôle fait perdre l’objet à l’agent, dont l’étape devient infaisable, [docs/11](../11-agents.md)).
 
 ## Résultat attendu
 

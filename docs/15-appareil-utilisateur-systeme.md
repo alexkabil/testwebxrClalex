@@ -74,6 +74,8 @@ Le monitoring (`/api/state`) ajoute `system` aux clients **qui en ont un** (jama
 
 L’appareil est **déclaré** : le serveur ne peut rien vérifier. Il ne sert **qu’à l’analyse** (et, aux étapes suivantes, à *adapter* ou *restreindre*). **Aucun code serveur ne décide d’un droit, d’un rôle, d’une limite de débit ou d’un refus d’après lui.** Vérifié de trois façons :
 
+**Seule adaptation actuelle (lot « correctifs »)** : le **texte d’aide** de la page de jeu (`public/js/help.js`) suit la classe détectée côté client — « Toucher : sélectionner / se téléporter · glisser le doigt : regarder » sur `smartphone` et `tablet`, texte clavier / souris pour les autres classes, tableau « Commandes » et bouton « Continuer sur écran » assortis. C’est un texte : le serveur ne le connaît pas, aucun droit ni comportement n’en dépend.
+
 - analyse statique (`test/system.test.mjs`, § 6) : l’appareil n’est lu que par `index.js` (mémoriser, enregistrer, monitoring), `agents.js`, `recorder.js` et `analysis.js` ; aucune ligne qui le lit ne parle de droit, de rôle ou de limite ; `world.js` (rôles, droit d’édition) ne le connaît pas ;
 - bout en bout (`test/system-e2e.test.mjs`, § 3) : un client qui se dit casque, éditeur, administrateur (clés `canEdit`, `roles`, `isAdmin`, `__proto__`) a les **mêmes rôles** qu’un ordinateur, se voit **refuser** l’ajout d’objet (`not-editor`), et sa dernière déclaration est seulement retenue pour l’analyse ;
 - aucun autre module du client n’importe `system.js` que `main.js` : aucune adaptation de l’interface dans ce lot.

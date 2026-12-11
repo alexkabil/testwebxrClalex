@@ -20,15 +20,15 @@ Chaque entrée dit son **statut** : **reproduit** (le problème a été provoqu�
 
 ## Démarrage du serveur
 
-### Port occupé : le serveur ne dit pas « arrêt », il reste là sans écouter
-**Statut : reproduit.** Deux serveurs sur le même port : le second écrit, pour chaque port, une erreur puis **continue de tourner sans écouter** (il n’est pas arrêté) :
+### Port occupé : « Impossible de démarrer : le port … est déjà utilisé »
+**Statut : corrigé** (lot « correctifs » ; avant, le second serveur écrivait `uncaughtException … EADDRINUSE` puis restait vivant sans écouter). Un second `npm start` sur des ports pris **s’arrête tout de suite avec le code 1** et dit quel port est occupé et quoi faire :
 
 ```text
-[error] [server] uncaughtException: Error: listen EADDRINUSE: address already in use 0.0.0.0:18091
-[error] [server] uncaughtException: Error: listen EADDRINUSE: address already in use 0.0.0.0:18491
+Impossible de démarrer : le port HTTP 8080 est déjà utilisé (adresse 0.0.0.0).
+  Un autre serveur XR multi est probablement déjà lancé : fermez-le, ou choisissez d’autres ports (variable HTTP_PORT, par exemple HTTP_PORT=8081).
 ```
 
-**Cause** : un autre serveur (souvent le même programme lancé deux fois) occupe déjà 8080 ou 8443. **Remède** : trouvez le processus qui écoute, arrêtez-le, ou changez les ports.
+(Rejoué sur deux serveurs : code de sortie 1 dans les deux cas. HTTP et HTTPS ont chacun leur message — si seul 8443 est pris, le message nomme `HTTPS 8443` et `HTTPS_PORT` ; un port interdit — `EACCES` — a le sien.) **Cause** : un autre serveur (souvent le même programme lancé deux fois) occupe déjà 8080 ou 8443. **Remède** : trouvez le processus qui écoute et arrêtez-le, ou changez les ports (`HTTP_PORT`, `HTTPS_PORT`).
 
 ```powershell
 Get-NetTCPConnection -LocalPort 8080,8443 -State Listen | Select-Object LocalPort, OwningProcess
@@ -62,8 +62,8 @@ Erreur de modèle :
 
 ## Administration et domaines
 
-### Le banc d’essai affiche « (bibliothèque vide) » ou « l’administration est ouverte au niveau Admin »
-**Statut : reproduit.** **Cause** : le bouton a été cliqué **avant** que la page soit connectée au serveur (la page affichait « déconnecté — nouvelle tentative… »). **Remède** : attendez le badge vert « connecté » (et « MetaAdmin » avec `?level=meta`), fermez la fenêtre et rouvrez-la.
+### Les boutons « Domaines… » et « Banc d’essai… » sont grisés
+**Statut : corrigé** (lot « correctifs » ; avant, ces fenêtres s’ouvraient trop tôt et affichaient « (bibliothèque vide) » et « l’administration est ouverte au niveau Admin »). **Cause** : la page n’est pas encore (ou plus) connectée au serveur (badge « déconnecté — nouvelle tentative… »). Les deux boutons ne s’activent qu’une fois la connexion établie **et** le niveau d’accès reçu (« MetaAdmin » avec `?level=meta`) ; après une coupure du serveur, ils se grisent puis se réactivent tout seuls, et une fenêtre restée ouverte redemande ses données. **Remède** : attendre le badge vert « connecté ».
 
 ### « Charger pour de bon » et « Jouer en tant que » sont grisés
 **Statut : reproduit.** **Cause** : le rapport est en échec, ou le domaine du rapport n’est pas le domaine en service. **Remède** : corrigez et relancez le banc ; chargez le domaine avant de jouer « en tant que » ([chapitre 7d](07d-tester-un-domaine.md)).
@@ -94,7 +94,7 @@ Erreur de modèle :
 **Statut : reproduit** (client arrivé après le clic sur **▶ Démarrer** : aucun panneau). **Cause** : une exécution est créée pour chaque participant **connecté au moment du démarrage**. **Remède** : démarrez la procédure quand tout le monde est là, ou mettez `"autoStart": true` à la procédure du domaine ; la liste `skipped` de la réponse `POST /api/proc/start` indique les participants écartés.
 
 ### L’exécution d’un participant finit « abandonnée » alors qu’il a tout fait
-**Statut : reproduit** ([7b](07b-humains-et-agents.md)). **Cause** : l’objet qu’il a pris était déjà « trouvé » (par un agent ou un autre participant) : régler « Trouvé = Oui » ne change rien, le serveur ignore le réglage et l’étape `Evaluer` n’est jamais accomplie. **Remède** : répartissez les objets entre participants et agents.
+**Statut : corrigé** ([7b](07b-humains-et-agents.md) ; lot « correctifs »). Avant, si l’objet pris était déjà « trouvé » (par un agent ou un autre participant), régler « Trouvé = Oui » ne changeait rien et l’étape `Evaluer` n’était jamais accomplie. Maintenant ce réglage identique accomplit l’étape active (marqué `unchanged: true` dans l’enregistrement, sans événement `param`). Si une exécution finit encore « abandonnée », c’est que l’acteur a quitté (ou perdu l’objet : prise de contrôle par un autre joueur) avant la fin : lisez `pending` dans `procedure.end`.
 
 ### Accents illisibles (`Ã©`) dans un fichier ou dans PowerShell
 **Statut : reproduit.** `Get-Content` lit en codage « ANSI » par défaut et affiche `connectÃ©` pour un fichier UTF-8. **Remède** : `Get-Content fichier -Encoding UTF8`. Les CSV de l’application commencent par un BOM UTF-8 : Excel les ouvre correctement.

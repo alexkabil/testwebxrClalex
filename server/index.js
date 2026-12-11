@@ -535,7 +535,10 @@ function handleClientMessage(conn, msg) {
           behavior.dispatch({ kind: 'property.changed', entity: r.obj.id, actor, property: r.key, value: r.value });
         }
         if (activity) track(() => activity.notify({ kind: 'user.param', entity: r.obj.id, actor: world.actorOf(user.id), property: r.key, key: r.key, value: r.value }));
-      } else if (r.reason !== 'unchanged') {
+      } else if (r.reason === 'unchanged') {
+        // accepté mais sans changement : ni enregistrement « param », ni diffusion, ni machine ; seul le moteur d’activités est prévenu (une étape active peut ainsi s’accomplir)
+        if (activity) track(() => activity.notify({ kind: 'user.param', entity: r.obj.id, actor: world.actorOf(user.id), property: r.key, key: r.key, value: r.value, unchanged: true }));
+      } else {
         send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: null });
         slog('warn', 'interaction', `Réglage d'objet refusé (${r.reason}${r.detail ? ` — ${r.detail}` : ''})`, user, { to: user });
       }
@@ -945,6 +948,24 @@ const { key, cert, reused } = await ensureCert(path.join(ROOT, 'certs'), lan.map
 const httpsServer = https.createServer({ key, cert }, requestHandler);
 httpsServer.on('upgrade', onUpgrade);
 
+// Port occupé (ou interdit) : message clair et sortie en erreur, au lieu d’un « uncaughtException » suivi d’un processus vivant qui n’écoute rien
+function onListenError(proto, port) {
+  const portVar = proto === 'HTTPS' ? 'HTTPS_PORT' : 'HTTP_PORT';
+  return (err) => {
+    const b = '\x1b[1m', r = '\x1b[0m';
+    if (err?.code === 'EADDRINUSE') {
+      console.error(`\n${b}Impossible de démarrer : le port ${proto} ${port} est déjà utilisé${r} (adresse ${BIND_HOST}).`);
+      console.error(`  Un autre serveur XR multi est probablement déjà lancé : fermez-le, ou choisissez d’autres ports (variable ${portVar}, par exemple ${portVar}=${proto === 'HTTPS' ? 8444 : 8081}).\n`);
+    } else if (err?.code === 'EACCES') {
+      console.error(`\n${b}Impossible de démarrer : le port ${proto} ${port} n’est pas autorisé${r} (adresse ${BIND_HOST}). Choisissez un port supérieur à 1024 (variable ${portVar}).\n`);
+    } else {
+      console.error(`\n${b}Impossible de démarrer : erreur sur le port ${proto} ${port}${r} : ${err?.message || err}\n`);
+    }
+    process.exit(1);
+  };
+}
+httpServer.on('error', onListenError('HTTP', HTTP_PORT));
+httpsServer.on('error', onListenError('HTTPS', HTTPS_PORT));
 httpServer.listen(HTTP_PORT, BIND_HOST);
 httpsServer.listen(HTTPS_PORT, BIND_HOST, () => {
   const b = '\x1b[1m', r = '\x1b[0m', g = '\x1b[32m';

@@ -99,7 +99,17 @@ Les **10 dernières** sont gardées (`DOMAIN_BACKUPS`) ; l'élagage ne touche qu
 Si la sauvegarde échoue, le changement est **refusé** (`backup-failed`).
 
 **Ce que la sauvegarde couvre — et ne couvre pas.** « La scène éditée » est le monde (`world.json`) : c'est la seule donnée qui n'existe nulle part ailleurs. Les fichiers M1 / M0 sont des fichiers texte du développeur (gérés par git) et ne sont pas copiés ; les modèles `.glb` sont dans `data/models/`
-et ne sont jamais supprimés par un changement de domaine. **Il n'y a pas (encore) de bouton « restaurer »** : pour revenir à une sauvegarde, arrêter le serveur, copier `backups/<id>/world.json` sur `data/world.json`, relancer (avec le bon `DOMAIN`, ou `DOMAIN_RESET` absent).
+et ne sont jamais supprimés par un changement de domaine. **Restaurer une sauvegarde** (correctif du lot « correctifs ») : voir le § 5 bis. La procédure manuelle (arrêter le serveur, copier `backups/<id>/world.json` sur `data/world.json`) reste possible mais n'est plus nécessaire.
+
+### 5 bis. Restaurer une sauvegarde du monde
+
+Dans **Domaines…** (administration), sous la liste des domaines : une liste des sauvegardes (la plus récente d'abord : identifiant, domaine, nombre d'objets, opération qui l'a provoquée) et le bouton **Restaurer une sauvegarde…**. Une **fenêtre de confirmation** dit ce qui sera remplacé (objets actuels → objets de la sauvegarde), dans quel domaine, et qu'une sauvegarde du monde actuel est faite avant. Message WebSocket : `{ t: 'a:domain', op: 'restore', id: '<identifiant de sauvegarde>', force? }` ; HTTP : `POST /api/admin/domain` avec le même corps (statuts : 404 `unknown-backup` / `unknown-domain`, 422 `invalid-backup` / `invalid-domain`, 400 `invalid-request`, 409 `recording-active`).
+
+- **Ce qui est remis** : les objets, les réglages du monde (zone navigable, mode de sélection, mélange des couleurs, pupitre) (le compteur d'identifiants, lui, ne redescend jamais), tels qu'ils étaient ; dans **le domaine pour lequel la sauvegarde a été écrite** (le champ `domain` de son `world.json` ; absent = le monde d'origine). Ce domaine doit être **dans la bibliothèque** : s'il n'y est plus, la restauration est refusée (`unknown-domain`) et le message dit lequel ajouter. Si c'est le domaine en service, il est relu depuis ses fichiers, comme « Recharger ».
+- **Sauvegarde préalable** : comme tout changement, la restauration écrit d'abord le monde **actuel** dans une nouvelle sauvegarde (`meta.json` : `op: "restore"`, `restoredFrom: "<id>"`). Une restauration se défait donc en restaurant cette nouvelle sauvegarde. La sauvegarde qu'on restaure n'est jamais supprimée par l'élagage de cette occasion (la liste peut dépasser `DOMAIN_BACKUPS` d'une unité).
+- **Tout ou rien** : l'identifiant doit être celui d'un dossier de `backups/` (jamais un chemin : `invalid-request`) ; la sauvegarde doit exister (`unknown-backup`), être lisible, faire au plus 32 Mo et contenir une liste d'objets (`invalid-backup`). Le domaine est chargé et validé, le monde candidat et les moteurs sont construits **avant** de toucher à quoi que ce soit ; un refus ne modifie ni le monde, ni les moteurs, ni les sauvegardes.
+- **Le reste est comme un changement de domaine** : refusée pendant un enregistrement sauf « même pendant un enregistrement » (événement `domain.change`, `op: "restore"`) ; procédures en cours terminées (`domain-changed`), agents retirés, sélections libérées ; les joueurs restent connectés ; `a:domain` n'est jamais refusé à l'administrateur (anti-verrouillage inchangé : aucun droit nouveau n'est créé ni retiré).
+- **Ce que la restauration ne rend pas** : les droits d'éditeur accordés depuis (ils restent ceux d'aujourd'hui, comme pour un changement de domaine), les fichiers M1 / M0 et les modèles `.glb` (jamais sauvegardés ici), l'état des machines et des procédures (non persisté).
 
 ## 6. Enregistrement en cours
 
@@ -118,7 +128,7 @@ Un enregistrement (monitoring) décrit **un monde** : sa tête contient la scèn
 
 ### Administrateur → serveur (WebSocket `?role=admin`)
 
-`{ t: 'a:domain', op, id?, state?, force? }` — `op` : `list` · `validate` (+ `id`) · `load` (+ `id`) · `reload` · `none` · `backups`. `state` : `scene` (défaut) ou `keep`. `force` : booléen.
+`{ t: 'a:domain', op, id?, state?, force? }` — `op` : `list` · `validate` (+ `id`) · `load` (+ `id`) · `reload` · `none` · `restore` (+ `id` de sauvegarde) · `backups`. `state` : `scene` (défaut) ou `keep`. `force` : booléen.
 
 ### Serveur → administrateur
 
@@ -152,7 +162,7 @@ les **objets**, les états de machines, les rôles et le droit d'édition, le pa
 
 ## 9. Limites et ce qui n'est pas fait
 
-- **Pas de « restaurer une sauvegarde »** dans l'interface (procédure manuelle au § 5).
+- **Restaurer une sauvegarde** : bouton ajouté par le lot « correctifs » (§ 5 bis) ; jamais vu dans un casque, ni avec un domaine dont les fichiers ont changé depuis la sauvegarde au-delà de ce que `keep` ramène (classe absente → Hérité).
 - **Un seul monde** à la fois ; pas de multi-domaines ni de fusion de domaines.
 - Les **agents** retirés ne sont pas « migrés » : ceux du nouveau domaine démarrent de zéro. Les procédures interrompues ne reprennent pas.
 - **Fichiers énormes / liens** : bornés et confinés ; **jamais testé** sous Linux ou macOS (le test de lien symbolique s'ignore si le système l'interdit ; sous Windows, il faut les droits de création de lien).

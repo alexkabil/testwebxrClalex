@@ -97,6 +97,17 @@ réévalue la faisabilité des étapes actives après chaque action et chaque se
 | action que **aucune étape** ne prévoit | `step.detour`, `kind: "off-model"` |
 | bonne action par quelqu'un qui n'a **pas le rôle** | `step.detour`, `kind: "role"` |
 
+**Réglage accepté mais sans changement** (correctif du lot « correctifs »). Régler une propriété à la valeur qu'elle a déjà (« Trouvé = Oui » sur un objet déjà trouvé par un agent ou un autre participant) est un geste **accepté** (propriétaire, droit, valeur valide) mais qui ne modifie rien : le serveur ne l'enregistre pas comme modification (aucun `param`), ne le diffuse pas et ne prévient pas les machines. Avant le correctif, il disparaissait aussi pour le moteur d'activités : l'étape `Evaluer` ne pouvait pas être accomplie, l'exécution finissait « abandonnée » et la mesure était faussée. **Choix retenu** : le moteur d'activités est prévenu de ce geste (`user.param` avec `unchanged: true`), **uniquement pour accomplir une étape active** :
+
+| Cas d'un réglage sans changement | Résultat |
+|---|---|
+| une étape **active** attend ce réglage, bon rôle, `post` vraie | l'étape est accomplie ; `step.end` porte `unchanged: true` |
+| une étape active l'attend mais `post` fausse | `step.attempt` (avec `unchanged: true`), comme pour un vrai changement |
+| aucune étape active ne correspond, ou mauvais rôle | **rien** (pas de détour, pas d'événement) : le comportement d'avant |
+| aucune procédure (ou aucun domaine) | **rien** : sans procédure, le comportement observable est celui d'avant |
+
+Effets sur l'analyse : l'exécution de la personne finit en **succès** avec la durée réelle de ses gestes ; son `step.end` compte comme n'importe quel autre. En revanche **aucun événement `param`** n'est enregistré pour ce geste : les décomptes de réglages par objet et par joueur (qui comptent les `param`) ne le voient pas, et c'est voulu — rien n'a changé dans le monde. La colonne `unchanged` n'existe pas dans les CSV ; le champ est visible dans le fichier d'enregistrement brut (`.jsonl`), pour qui veut distinguer un geste « utile » d'un geste qui confirme une valeur déjà posée.
+
 Une étape **bloquée** : active, jamais faisable. Après 30 s : `step.blocked` (+ message `blocked`) ; à la fin de l'exécution, `procedure.end.pending` dit quelles étapes restaient actives, si elles étaient faisables, et ce qui manquait.
 
 ## 4. Protocole
@@ -126,8 +137,8 @@ En tête, le **modèle** des procédures (l'analyse n'en a pas d'autre source) :
 | `procedure.start` | `runId`, `procedureId`, `mode`, `actors:[ActorRef]`, `entry` ; `existing` + `startedAtRun` si l'exécution précède l'enregistrement |
 | `step.start` | `runId`, `procedureId`, `step`, `role`, `actor?` (exécution individuelle), `from?`, `pre:{ ok, missing? }` |
 | `step.ready` | `step`, `waitMs` : la précondition est devenue vraie après `waitMs` |
-| `step.end` | `step`, `role`, `actor` (ActorRef de **celui qui l'a faite**), `entity`, `via`, `pre:{ ok, missing? }`, `post:{ ok }`, `durationMs`, `waitMs?`, `attempts?`, `next` |
-| `step.attempt` | `step`, `actor`, `post:{ ok:false, missing }` |
+| `step.end` | `step`, `role`, `actor` (ActorRef de **celui qui l'a faite**), `entity`, `via`, `unchanged?` (réglage accepté sans changement de valeur : voir § 3), `pre:{ ok, missing? }`, `post:{ ok }`, `durationMs`, `waitMs?`, `attempts?`, `next` |
+| `step.attempt` | `step`, `actor`, `unchanged?`, `post:{ ok:false, missing }` |
 | `step.detour` | `kind` (`repeat` / `out-of-order` / `off-model` / `role`), `step?`, `actor`, `via`, `property?`, `entity?` |
 | `step.blocked` | `step`, `missing`, `sinceMs` |
 | `procedure.end` | `status`, `actors`, `durationMs`, `steps`, `detours`, `attempts?`, `pending?:[{ step, role, ready, missing?, sinceMs }]` |
