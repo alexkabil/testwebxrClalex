@@ -26,3 +26,13 @@ Point d’entrée pour utiliser l’application : **[00 — Guide d’utilisatio
 Chapitres du guide d’utilisation (`guide/`) : [1 Vue d’ensemble](guide/01-vue-d-ensemble.md) · [2 Démarrer](guide/02-demarrer.md) · [3 Jouer](guide/03-jouer.md) · [4 Administrer](guide/04-administrer-la-scene.md) · [5 Domaines](guide/05-environnements-domaines.md) · [6 Rôles et appareils](guide/06-roles-droits-appareils.md) · [7a](guide/07a-experience-recherche-de-cibles.md) · [7b](guide/07b-humains-et-agents.md) · [7c](guide/07c-environnement-reproductible.md) · [7d](guide/07d-tester-un-domaine.md) · [7e](guide/07e-importer-une-scene-fbx.md) · [8 Référence](guide/08-reference-rapide.md) · [9 Dépannage](guide/09-depannage.md) · [10 Limites](guide/10-limites-et-suite.md).
 
 Chantiers repoussés : [`../todo/TODO.md`](../todo/TODO.md).
+
+## Lire cette documentation au format HTML
+
+Ces documents Markdown se lisent plus confortablement en pages HTML (menu, recherche dans les titres, diagrammes dessinés, mode clair / sombre, copie des blocs de code, impression). Après `npm install` (une fois), lancez :
+
+```powershell
+npm run docs
+```
+
+puis ouvrez la page `index.html` du dossier docs-html (créé à la racine du projet, hors Git : il se régénère à volonté). La génération vérifie tous les liens et toutes les ancres ; elle fonctionne sans réseau. Les sources restent les fichiers `.md` : on ne modifie jamais les pages HTML à la main.

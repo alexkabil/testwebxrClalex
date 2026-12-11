@@ -1,6 +1,6 @@
 # XR Multi — espace WebXR partagé (Quest 3, Pico 4 Ultra, PC)
 
-> **Guide d’utilisation de la version finale** (démarrer, jouer, administrer, environnements, expériences de bout en bout avec exemples rejoués, dépannage) : [`docs/00-guide-utilisateur.md`](docs/00-guide-utilisateur.md). Index de toute la documentation : [`docs/README.md`](docs/README.md).
+> **Guide d’utilisation de la version finale** (démarrer, jouer, administrer, environnements, expériences de bout en bout avec exemples rejoués, dépannage) : [`docs/00-guide-utilisateur.md`](docs/00-guide-utilisateur.md). Index de toute la documentation : [`docs/README.md`](docs/README.md). Version HTML (menu, recherche, diagrammes) : `npm run docs`, puis ouvrir `docs-html/index.html`.
 
 Serveur local + client web : plusieurs utilisateurs se connectent par le navigateur (casque ou écran),
 voient les autres en temps réel, sélectionnent / désélectionnent des objets et se déplacent
