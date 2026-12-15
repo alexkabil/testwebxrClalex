@@ -64,7 +64,7 @@ des espaces ni des `_`** (`entityClass`, `EntityClass` et `entity_class` sont le
 | `«xrMachine»` | `StateMachine` | `status`, `description` de la machine | |
 | *(OpaqueBehavior)* | `OpaqueBehavior` | `Action` | « comportement opaque » : action `opaque` si le corps n'est pas reconnu |
 | `«roleClass»` | `Class` **ou** `Interface` | `Role` (`organisation.roles[]`) | opérations → `allowedActions` (vocabulaire fermé, [16](16-droits-par-role.md) ; un nom inconnu est signalé par un avertissement ; liste vide = rôle sans restriction) |
-| `«agentClass»` | `Class` | `AgentClass` (`agents[]`) | n'est **pas** en plus une classe d'entité |
+| `«agentClass»` | `Class` | `AgentClass` (`agents[]`) | n'est **pas** en plus une classe d'entité ; étiquettes dont (lot D) `simulates` : la classe d'appareil que l'agent simule (inconnue : avertissement, ignorée ; aller-retour identique). Les **exigences d'appareil des procédures** (`deviceKinds`, `requiresCaps`) n'ont pas de profil : les procédures ne passent pas par l'XMI |
 | `«systemUser»` (lot B) | `Class` **ou** `Actor` | `DeviceClass` (`devices[]`) | un appareil de l'utilisateur-système : `deviceKind` + `capabilities` ; `generalization` vers un autre `«systemUser»` = `extends` ; n'est **pas** une classe d'entité (§ 2.2) |
 | `«xrDomain»` | `Model` | `id`, `name`, `description` du domaine | facultatif |
 | *(contraintes OCL / VRX-OCL)* | `Constraint` (`ownedRule`) | `constraints[]` d'une classe, `goals[]` d'un agent | **texte** ; analysé par `validateDomain` depuis la phase 2 (erreur de syntaxe = domaine refusé ; les contraintes ne sont pas encore évaluées) |

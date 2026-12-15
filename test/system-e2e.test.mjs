@@ -248,6 +248,9 @@ try {
   check(aNew.meta.events - aOld.meta.events === sysEv.length, 'seul le nombre d’événements (meta.events) diffère : exactement les événements « system » ajoutés', `${aNew.meta.events} / ${aOld.meta.events} / ${sysEv.length}`);
   aNew.meta.events = aOld.meta.events;
   delete aNew.byDevice; for (const u of aNew.users) { delete u.system; delete u.modeSec; }
+  // lot D : les procédures gagnent, avec un appareil, la comparaison par appareil (procedures[].byDevice) et l'appareil de chaque exécution (runs[].devices) : des champs NOUVEAUX de plus
+  for (const p of aNew.procedures?.procedures ?? []) { delete p.byDevice; for (const r of p.runList ?? []) delete r.devices; }
+  for (const r of aNew.procedures?.runs ?? []) delete r.devices;
   if (J(aNew) !== J(JSON.parse(J(aOld)))) { const x = JSON.parse(J(aOld)); for (const k of new Set([...Object.keys(aNew), ...Object.keys(x)])) if (J(aNew[k]) !== J(x[k])) console.log('   différence dans', k, J(aNew[k])?.slice(0, 300), ' ≠ ', J(x[k])?.slice(0, 300)); }
   check(J(aNew) === J(JSON.parse(J(aOld))), 'mêmes résultats, au champ nouveau près (JSON identique, joueur par joueur et pour les procédures)');
   const csvOld = usersCsv(aOld).replace(/^﻿/, '').split('\r\n').filter(Boolean);

@@ -28,6 +28,7 @@ import {
 } from '../public/js/metamodel.js';
 import { defaultObject } from '../public/js/shared.js';
 import { hash32, mulberry32 } from '../public/js/prng.js';
+import { simulatedDevice, simulatedLocomotion, kindLabel } from '../public/js/system.js';
 
 export const AGENT_LIMITS = {
   agents: 20,            // agents vivants en même temps
@@ -165,6 +166,7 @@ export class AgentRuntime {
     this.goalCache = new Map();
     for (const c of this.classes.values()) {
       if (c.behavior && !behavior?.machines.has(c.behavior)) this.warnings.push(`agent « ${c.id} » : la machine « ${c.behavior} » n’est pas active (status: "active") : l’agent n’aura pas de comportement réactif`);
+      if (c.simulates && c.locomotion && simulatedLocomotion(simulatedDevice(c.simulates)?.caps, c.locomotion) !== c.locomotion) this.warnings.push(`agent « ${c.id} » : locomotion « ${c.locomotion} » impossible pour l’appareil qu’il simule (${kindLabel(c.simulates)}) : l’appareil restreint, il se déplacera en « ${simulatedLocomotion(simulatedDevice(c.simulates).caps, c.locomotion)} »`);
       if (c.mode === 'procedure' && !activity) this.warnings.push(`agent « ${c.id} » : mode « procedure » mais le domaine ne déclare aucune procédure`);
     }
     if (behavior) behavior.onChange((changes) => this.onChanges(changes));
@@ -196,18 +198,22 @@ export class AgentRuntime {
     const seed = Number.isInteger(o.seed) ? o.seed : hash32(`${this.sceneSeed}:${defId}`);
     const rng = mulberry32(seed);
     const now = this.now();
+    // lot D : l'appareil que la classe SIMULE (fixé par le modèle, jamais par un client) : lu par les rôles à deviceKinds, les expressions (actor.device, hasCap) et les exigences des procédures ; il RESTREINT ou ADAPTE, il ne donne rien
+    const sim = cls.simulates ? simulatedDevice(cls.simulates) : null;
+    const sys = sim ? { ...sim, declared: true, simulated: true } : null;
     const conn = { virtual: true, ws: null, ip: 'agent', msgIn: 0, msgOut: 0, isMonitor: false, isAdmin: false, alive: true, user: null, captured: null, onMessage: null };
     const user = {
-      id, name, device: 'agent', mode: 'desktop', xr: false, ua: 'agent', system: null,   // lot A : un agent n’a pas d’appareil (regroupé sous « agent » dans l’analyse)
+      id, name, device: 'agent', mode: 'desktop', xr: false, ua: 'agent', system: sys,   // lot A : un agent n’a pas d’appareil (regroupé sous « agent » dans l’analyse) ; lot D : sauf s’il en simule un (simulates)
       rtt: null, fps: null, pose: null, poseDirty: false,
       connectedAt: now, errors: 0, bucket: 30, bucketAt: now, conn, agentId: defId, agentClass: cls.id, extraRoles: o.role ? [o.role] : [],
+      ...(sim ? { simulates: sim.kind } : {}),
     };
     conn.user = user;
     const a = {
       id, defId, name, cls, seed, rng, user, conn, role: o.role ?? null, source: o.source ?? 'admin', paused: false,
       mode: cls.mode ?? (this.activity ? 'procedure' : cls.goals.length ? 'goal' : 'wander'),
       pos: { x: 0, z: 0 }, yaw: 0, plan: [], inbox: [], state: 'idle', stepInfo: null, explore: 0, nextDecideAt: now, lastPoseAt: -Infinity, poseDirty: true,
-      speed: cls.speed ?? 1.6, locomotion: cls.locomotion ?? 'walk', blocked: new Map(), last: { sig: null, n: 0 }, nearest: null, perceivedCount: 0,
+      speed: cls.speed ?? 1.6, locomotion: cls.locomotion ?? 'walk', interaction: {}, turnScale: 1, device: sim, blocked: new Map(), last: { sig: null, n: 0 }, nearest: null, perceivedCount: 0,
       stats: { decisions: 0, acts: 0, denied: 0, messages: 0 }, entity: null, hosted: false, wasIdle: false, goalOf: null,
     };
     // position de départ : celle de la scène, sinon sur un cercle autour du centre (tirée dans la graine : reproductible)
@@ -216,6 +222,12 @@ export class AgentRuntime {
     else { const ang = rng() * TAU, r = Math.min(R, 3.5 + rng() * 2.5); a.pos.x = round2(Math.sin(ang) * r); a.pos.z = round2(-Math.cos(ang) * r); }
     if (!this.world.inZone(a.pos.x, a.pos.z)) return { ok: false, reason: 'out-of-zone', detail: `départ hors de la zone navigable (rayon ${this.world.settings.floorRadius} m)` };
     a.yaw = normYaw(yawTo(-a.pos.x, -a.pos.z));
+    if (sim) {   // lot D : ce que l'appareil simulé change à la façon d'agir (locomotion, vitesse, regard, retour de survol) — jamais un droit
+      a.locomotion = simulatedLocomotion(sim.caps, cls.locomotion);
+      a.interaction = this.domain.interactionFor?.(sim) ?? {};
+      if (typeof a.interaction.speedScale === 'number') a.speed = Math.round(a.speed * a.interaction.speedScale * 1000) / 1000;
+      if (typeof a.interaction.lookSpeed === 'number') a.turnScale = a.interaction.lookSpeed;
+    }
     conn.onMessage = (m) => this.onDirect(a, m);
     const joined = this.host.join(user);
     if (!joined) return { ok: false, reason: 'refused', detail: 'le monde a refusé l’agent' };
@@ -404,7 +416,7 @@ export class AgentRuntime {
       } else if (it.op === 'turn' || it.op === 'face') {
         const target = it.op === 'turn' ? normYaw(it.yaw) : yawTo(it.x - a.pos.x, it.z - a.pos.z);
         const diff = normYaw(target - a.yaw);
-        const step = (this.limits.turnRate * Math.PI / 180) * dt;
+        const step = (this.limits.turnRate * a.turnScale * Math.PI / 180) * dt;
         if (a.locomotion === 'teleport' || Math.abs(diff) <= step) { a.yaw = normYaw(target); a.poseDirty = true; a.plan.shift(); }
         else { a.yaw = normYaw(a.yaw + Math.sign(diff) * step); a.poseDirty = true; return; }
       } else if (it.op === 'goto') {
@@ -545,6 +557,7 @@ export class AgentRuntime {
   }
 
   selectItems(a, id) {
+    if (a.interaction.hoverFeedback === false) return [{ op: 'act', msg: { t: 'select', id } }];   // lot D : l'appareil simulé n'a pas de retour de survol (interaction.byDevice) : l'agent ne pointe pas avant de sélectionner
     return [
       { op: 'act', msg: { t: 'hover', ids: [id] }, trace: false },
       { op: 'wait', ms: 150 },
@@ -770,14 +783,14 @@ export class AgentRuntime {
   }
 
   classesView() {
-    return [...this.classes.values()].map((c) => ({ id: c.id, description: c.description ?? '', mode: c.mode ?? null, radius: c.perception.radius, fov: c.perception.fov, behavior: c.behavior ?? null, languages: c.languages.slice(), locomotion: c.locomotion ?? 'walk', goals: c.goals.length }));
+    return [...this.classes.values()].map((c) => ({ id: c.id, description: c.description ?? '', mode: c.mode ?? null, ...(c.simulates ? { simulates: c.simulates } : {}), radius: c.perception.radius, fov: c.perception.fov, behavior: c.behavior ?? null, languages: c.languages.slice(), locomotion: c.locomotion ?? 'walk', goals: c.goals.length }));
   }
 
   declaredView() { return this.declared.map((d) => ({ id: d.id, class: d.class, autoStart: d.autoStart !== false, running: this.agents.has(`ag-${d.id}`) })); }
 
   agentsView() {
     return [...this.agents.values()].map((a) => ({
-      id: a.id, agentId: a.defId, name: a.name, class: a.cls.id, mode: a.mode, state: a.paused ? 'paused' : a.state, paused: a.paused, source: a.source, seed: a.seed, role: a.role,
+      id: a.id, agentId: a.defId, name: a.name, class: a.cls.id, mode: a.mode, ...(a.device ? { simulates: a.device.kind, locomotion: a.locomotion } : {}), state: a.paused ? 'paused' : a.state, paused: a.paused, source: a.source, seed: a.seed, role: a.role,
       pos: [round2(a.pos.x), round2(a.pos.z)], yaw: Math.round((a.yaw * 180) / Math.PI), step: a.stepInfo ? `${a.stepInfo.step ?? ''}${a.stepInfo.status ? ` (${a.stepInfo.status})` : ''}`.trim() : null,
       machine: a.hosted ? (this.behavior?.stateOf(a.id)?.state ?? null) : null, perceived: a.perceivedCount, plan: a.plan.length, inbox: a.inbox.length, stats: { ...a.stats },
     }));

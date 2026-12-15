@@ -42,7 +42,7 @@ export const TAGS = {
   entityclass: ['displayName', 'description', 'machine', 'selectable', 'blocksRay', 'hoverable', 'morph', 'representation', 'shape', 'scale', 'category', 'color', 'model', 'stereotypes'],
   roleclass: ['actorKind', 'description', 'deviceKinds'],
   systemuser: ['deviceKind', 'capabilities', 'tags', 'description'],
-  agentclass: ['perceptionRadius', 'perceptionFov', 'behavior', 'languages', 'description', 'mode', 'locomotion', 'speed'],
+  agentclass: ['perceptionRadius', 'perceptionFov', 'behavior', 'languages', 'description', 'mode', 'locomotion', 'speed', 'simulates'],
   xrproperty: ['label', 'unit', 'type', 'min', 'max', 'writableBy', 'editableOn', 'observable', 'display', 'legacyPath', 'valueLabels'],
   topologicalproperty: ['axis'],
   composition: [], physicallylinked: [],
@@ -737,6 +737,8 @@ function convertInner(input, opts, report) {
     const amode = tagOf(app, 'mode'), aloc = tagOf(app, 'locomotion'), aspeed = parseNum(tagOf(app, 'speed'));
     if (amode !== undefined) { if (AGENT_MODES.includes(amode)) ag.mode = amode; else report.warn('agent-mode', `agent « ${id} » : mode « ${String(amode).slice(0, 20)} » inconnu (${AGENT_MODES.join(', ')}) : ignoré`, id, lineOf(c)); }
     if (aloc !== undefined) { if (AGENT_LOCOMOTIONS.includes(aloc)) ag.locomotion = aloc; else report.warn('agent-locomotion', `agent « ${id} » : locomotion « ${String(aloc).slice(0, 20)} » inconnue (${AGENT_LOCOMOTIONS.join(', ')}) : ignorée`, id, lineOf(c)); }
+    const asim = tagOf(app, 'simulates');   // lot D : la classe d'appareil que l'agent SIMULE (vocabulaire fermé)
+    if (asim !== undefined) { if (DEVICE_KINDS.includes(asim)) ag.simulates = asim; else report.warn('device-kind', `agent « ${id} » : simulates « ${String(asim).slice(0, 20)} » inconnu (${DEVICE_KINDS.join(', ')}) : ignoré`, id, lineOf(c)); }
     if (aspeed !== undefined) { if (aspeed >= 0.2 && aspeed <= 6) ag.speed = aspeed; else report.warn('agent-speed', `agent « ${id} » : speed hors de [0,2 ; 6] : ignorée`, id, lineOf(c)); }
     for (const rule of kids(c, 'ownedRule')) { const t = exprText(bodyOf(rule)); if (t) ag.goals.push(t); else if (t === null) report.warn('goal', `agent « ${id} » : but trop long : ignoré`, id, lineOf(rule)); }
     ag.goals = ag.goals.slice(0, M_LIMITS.constraints);
@@ -1020,7 +1022,7 @@ export function domainToXmi(domainInput) {
     if (a.extends) w(3, `<generalization xmi:type="uml:Generalization" xmi:id="gen_agent_${a.id}" general="c_${a.extends}"/>`);
     a.goals.forEach((g, i) => rule(3, `goal_${a.id}_${i}`, `but${i + 1}`, g));
     w(2, '</packagedElement>');
-    app('agentClass', 'Class', `agent_${a.id}`, { perceptionRadius: a.perception.radius, perceptionFov: a.perception.fov, behavior: a.behavior, languages: a.languages.join(','), description: a.description, mode: a.mode, locomotion: a.locomotion, speed: a.speed });
+    app('agentClass', 'Class', `agent_${a.id}`, { perceptionRadius: a.perception.radius, perceptionFov: a.perception.fov, behavior: a.behavior, languages: a.languages.join(','), description: a.description, mode: a.mode, locomotion: a.locomotion, speed: a.speed, simulates: a.simulates });
   }
   // machines à états
   for (const m of d.machines) {

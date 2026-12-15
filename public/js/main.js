@@ -15,7 +15,7 @@ import { Tooltip, propLabel as propLabelOf } from './tooltip.js';
 import { PointAlert } from './pointalert.js';
 import { mixColors } from './colormix.js';
 import { Fade } from './fade.js';
-import { detectSystem, readEnv, systemForMode } from './system.js';
+import { detectSystem, readEnv, systemForMode, kindLabel } from './system.js';
 import { helpFor } from './help.js';
 
 installErrorHooks();
@@ -497,7 +497,7 @@ function showTestBadge(test, ended = null) {
   if (ended) { el.textContent = ended; el.classList.add('ended'); el.classList.remove('hidden'); return; }
   el.classList.remove('ended');
   if (!test) { el.classList.add('hidden'); return; }
-  el.textContent = `SESSION DE TEST · rôle${test.roles.length > 1 ? 's' : ''} : ${test.roles.join(', ')}${test.kind ? ` · appareil : ${test.kind} / ${test.mode}` : ''}`;
+  el.textContent = `SESSION DE TEST · rôle${test.roles.length > 1 ? 's' : ''} : ${test.roles.join(', ')}${test.kind ? ` · appareil FORCÉ : ${kindLabel(test.kind)} / ${test.mode}` : ''}`;   // lot D : « forcé » = imposé par le billet, pas déclaré par ce navigateur
   el.classList.remove('hidden');
 }
 net.connect({ token, name: nameInput.value.trim(), device: 'desktop', ua: navigator.userAgent, system: sysBase, ...(ticket ? { ticket } : {}) });

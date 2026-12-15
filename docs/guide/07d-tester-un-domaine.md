@@ -137,5 +137,5 @@ Les sessions de test sont enregistrées comme les autres si un enregistrement es
 ## Limites à connaître
 
 - Le banc est **un filet de sécurité, pas une preuve** : il joue **une** procédure avec **un** participant simulé et l’horloge réelle (pas d’accélération) ; il ne remplace pas un essai avec de vraies personnes.
-- La couche **Appareils** dit seulement qu’**aucun droit ni comportement ne dépend de l’appareil** : l’interaction par appareil n’existe pas encore (voir [chapitre 10](10-limites-et-suite.md)).
+- La couche **Appareils** vérifie que l’appareil **déclaré** ne donne jamais un droit de plus ; depuis le lot D elle signale aussi une procédure qu’**aucun appareil déclaré** ne peut accomplir et un agent qui **simule** un appareil que le domaine ne prévoit pas, et elle joue « en tant que casque XR » (billet de test) dans le serveur éphémère : voir [chapitre 6, § 8](06-roles-droits-appareils.md#8-comparer-un-poste-et-un-casque-avec-des-participants-simulés-lot-d). Ce que le banc ne fait pas : essayer un vrai casque (voir [chapitre 10](10-limites-et-suite.md)).
 - Détails et protocole : [docs/17](../17-banc-d-essai-metaadmin.md).

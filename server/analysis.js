@@ -42,6 +42,8 @@ export const DEFAULTS = {
   teleportTolMs: 600,  // tolérance entre l'événement « teleport » et le saut de position correspondant
 };
 
+import { simulatedDevice } from '../public/js/system.js';   // lot D : le mode d'un appareil simulé (vocabulaire fermé, module pur)
+
 const round = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
 
 /* ------------------------------------------------------------------ lecture */
@@ -322,6 +324,7 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
       const i = r.open.get(e.step) ?? instance(r, { ...e, ts: e.ts - (e.durationMs ?? 0) });
       r.open.delete(e.step);
       i.endTs = e.ts; i.actor = e.actor ?? i.actor; i.pre = e.pre ?? null; i.post = e.post ?? null; i.via = e.via ?? null; i.entity = e.entity ?? null;
+      if (e.device) { i.device = e.device; r.hasDev = true; }   // lot D : l'appareil de l'acteur quand il a accompli une étape qui en EXIGE un
       if (i.readyTs === null) i.readyTs = i.startTs;
     } else if (e.e === 'procedure.end') { r.endTs = e.ts; r.status = e.status; r.pending = e.pending ?? null; if (e.actors?.length) r.actors = e.actors; }
   }
@@ -350,11 +353,13 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
       order, repeated: [...counts].filter(([, n]) => n > 1).map(([st]) => st),
       detours: r.detours.length, detourKinds, detourList: r.detours, attempts: r.attempts, blocked,
       preViolations: done.filter((i) => i.pre && i.pre.ok === false).length,
+      ...(r.hasDev ? { offDevice: done.filter((i) => i.device && i.device.ok === false).length } : {}),   // lot D : étapes accomplies depuis un appareil qui ne convenait pas (seulement si le domaine en exige un)
       steps: r.steps.map((i) => ({
         step: i.step, role: i.role, actor: i.actor ? { kind: i.actor.kind, id: i.actor.id, name: nameOf(i.actor) } : null, startTs: i.startTs, endTs: i.endTs,
         done: i.endTs !== null, sec: i.endTs !== null ? round((i.endTs - i.startTs) / 1000, 2) : null,
         waitSec: i.readyTs !== null ? round((i.readyTs - i.startTs) / 1000, 2) : null, ready: i.readyTs !== null,
         attempts: i.attempts, blocked: i.blocked || (i.endTs === null && i.readyTs === null), preOk: i.pre ? i.pre.ok !== false : null, partial: i.partial,
+        ...(i.device ? { device: i.device } : {}),
       })),
     });
   }
@@ -365,7 +370,7 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
   for (const run of out) { if (!byProc.has(run.procedureId)) byProc.set(run.procedureId, []); byProc.get(run.procedureId).push(run); }
   const summarize = (list) => {
     const ok = list.filter((x) => x.success);
-    return { runs: list.length, success: ok.length, successRate: list.length ? round(ok.length / list.length, 3) : null, durationSec: stats(ok.map((x) => x.durationSec)), detours: list.reduce((t, x) => t + x.detours, 0), blocked: list.filter((x) => x.blocked.length).length, attempts: list.reduce((t, x) => t + x.attempts, 0) };
+    return { runs: list.length, success: ok.length, successRate: list.length ? round(ok.length / list.length, 3) : null, durationSec: stats(ok.map((x) => x.durationSec)), detours: list.reduce((t, x) => t + x.detours, 0), blocked: list.filter((x) => x.blocked.length).length, attempts: list.reduce((t, x) => t + x.attempts, 0), ...(list.some((x) => x.offDevice !== undefined) ? { offDevice: list.reduce((t, x) => t + (x.offDevice ?? 0), 0) } : {}) };
   };
   const procedures = [...byProc].map(([id, runsOf]) => {
     const def = defOf.get(id);
@@ -373,7 +378,7 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
     const stepStats = stepIds.map((sid) => {
       const inst = runsOf.flatMap((r) => r.steps.filter((i) => i.step === sid));
       const doneI = inst.filter((i) => i.done);
-      return { step: sid, role: def?.steps?.find((s) => s.id === sid)?.role ?? inst[0]?.role ?? null, started: inst.length, completed: doneI.length, sec: stats(doneI.map((i) => i.sec)), waitSec: mean(inst.filter((i) => i.waitSec !== null).map((i) => i.waitSec)), attempts: inst.reduce((t, i) => t + i.attempts, 0), blocked: inst.filter((i) => i.blocked && !i.done).length, preViolations: doneI.filter((i) => i.preOk === false).length };
+      return { step: sid, role: def?.steps?.find((s) => s.id === sid)?.role ?? inst[0]?.role ?? null, started: inst.length, completed: doneI.length, sec: stats(doneI.map((i) => i.sec)), waitSec: mean(inst.filter((i) => i.waitSec !== null).map((i) => i.waitSec)), attempts: inst.reduce((t, i) => t + i.attempts, 0), blocked: inst.filter((i) => i.blocked && !i.done).length, preViolations: doneI.filter((i) => i.preOk === false).length, ...(inst.some((i) => i.device) ? { offDevice: doneI.filter((i) => i.device && i.device.ok === false).length } : {}) };
     });
     const byActorMap = new Map();
     for (const r of runsOf) for (const a of r.actors) { if (!byActorMap.has(actorKey(a))) byActorMap.set(actorKey(a), { actor: { kind: a.kind, id: a.id }, name: a.name, runs: [] }); byActorMap.get(actorKey(a)).runs.push(r); }
@@ -412,7 +417,7 @@ export function analyze(rec, opts = {}) {
   const domainChanges = events.filter((e) => e.e === 'domain.change').map((e) => ({ ts: e.ts, op: e.op ?? null, from: e.from ?? null, to: e.to ?? null }));
 
   // lot A : l'enregistrement contient-il des informations d'appareil ? (sinon : aucune sortie nouvelle, rien ne change)
-  const hasSystem = events.some((e) => (e.e === 'join' || e.e === 'mode' || e.e === 'system') && typeof e.kind === 'string');
+  const hasSystem = events.some((e) => (e.e === 'join' || e.e === 'mode' || e.e === 'system') && typeof e.kind === 'string') || events.some((e) => e.e === 'join' && typeof e.simulates === 'string');   // lot D : un agent qui SIMULE un appareil suffit
 
   // les joueurs : tous ceux qui ont rejoint ou bougé
   const users = new Map();
@@ -423,6 +428,8 @@ export function analyze(rec, opts = {}) {
     if (e.e === 'join') {
       u.name = e.name ?? u.name; u.color = e.color ?? u.color; u.device = e.device ?? u.device;
       if (e.test) u.test = true;
+      if (e.forced) u.forced = true;   // lot D : appareil FORCÉ par un billet de test (jamais déclaré par le client)
+      if (typeof e.simulates === 'string') u.simulates = e.simulates;   // lot D : appareil SIMULÉ par un agent (fixé par le modèle)
       u._since = e.existing ? startTs : e.ts;
     } else if (e.e === 'rename') u.name = e.name ?? u.name;
     else if (e.e === 'mode') u.modes.push({ ts: e.ts, mode: e.mode });
@@ -441,7 +448,7 @@ export function analyze(rec, opts = {}) {
     perUserSelections.set(u.id, selection);
     const hover = hoverStats(events, u.id, endTs, labelOf);
     out.push({
-      id: u.id, name: u.name, color: u.color, device: u.device, ...(u.kind === 'agent' ? { kind: 'agent' } : {}), ...(u.test ? { test: true } : {}),
+      id: u.id, name: u.name, color: u.color, device: u.device, ...(u.kind === 'agent' ? { kind: 'agent' } : {}), ...(u.test ? { test: true } : {}), ...(u.forced ? { forced: true } : {}), ...(u.simulates ? { simulates: u.simulates } : {}),
       firstSeen: u.firstTs, lastSeen: u.lastTs, connectedSec: round(u.connectedMs / 1000, 1),
       poseSamples: track.length,
       distance: distanceTravelled(track, tele, opts),
@@ -523,15 +530,20 @@ function deviceStats(users, events, startTs, endTs, proc, opts) {
   const byUid = new Map();
   for (const e of events) if (e.uid) { let l = byUid.get(e.uid); if (!l) byUid.set(e.uid, l = []); l.push(e); }
   const groups = new Map();                                   // « classe|mode » -> cumul
-  const group = (kind, mode) => {
+  const simGroups = new Map();                                // lot D : agents qui SIMULENT un appareil, « classe simulée|mode » -> cumul (jamais mélangés aux humains)
+  const segsByUser = new Map();
+  const makeGroup = (map) => (kind, mode) => {
     const key = `${kind}|${mode}`;
-    let g = groups.get(key);
-    if (!g) groups.set(key, g = { kind, mode, uids: new Set(), connectedMs: 0, walkedM: 0, teleportM: 0, teleports: 0, idleSec: 0, activeSec: 0, selections: 0, denied: 0, params: 0, runs: [] });
+    let g = map.get(key);
+    if (!g) map.set(key, g = { kind, mode, uids: new Set(), forcedUids: new Set(), connectedMs: 0, walkedM: 0, teleportM: 0, teleports: 0, idleSec: 0, activeSec: 0, selections: 0, denied: 0, params: 0, runs: [] });
     return g;
   };
+  const group = makeGroup(groups), simGroup = makeGroup(simGroups);
   for (const u of users) {
     const mine = byUid.get(u.id) ?? [];
     const { segs, kind, caps } = deviceTimeline(mine, startTs, endTs, u.kind === 'agent');
+    segsByUser.set(u.id, segs);
+    const sim = u.kind === 'agent' && u.simulates ? simulatedDevice(u.simulates) : null;
     const modeSec = { desktop: 0, vr: 0, ar: 0 };
     const kindsSeen = [], modesSeen = [];
     segs.forEach((sg, i) => {
@@ -540,33 +552,38 @@ function deviceStats(users, events, startTs, endTs, proc, opts) {
       if (!modesSeen.includes(sg.mode)) modesSeen.push(sg.mode);
       const last = i === segs.length - 1;
       const inSeg = (ts) => ts >= sg.startTs && (ts < sg.endTs || (last && ts <= sg.endTs));
-      const g = group(sg.kind, sg.mode);
-      g.uids.add(u.id);
-      g.connectedMs += sg.endTs - sg.startTs;
+      const targets = [group(sg.kind, sg.mode), ...(sim ? [simGroup(sim.kind, sim.mode)] : [])];
       const track = trackOf(mine, u.id).filter((p) => inSeg(p.ts));
       const tele = mine.filter((e) => e.e === 'teleport' && inSeg(e.ts)).map((e) => e.ts);
       const d = distanceTravelled(track, tele, opts), idle = idleTime(track, opts);
-      g.walkedM += d.walkedM; g.teleportM += d.teleportM; g.teleports += d.teleports; g.idleSec += idle.idleSec; g.activeSec += idle.activeSec;
-      for (const e of mine) {
-        if (!inSeg(e.ts)) continue;
-        if (e.e === 'select') g.selections++;
-        else if (e.e === 'deny') g.denied++;
-        else if (e.e === 'param') g.params++;
-      }
-      if (proc) {
-        const who = u.kind === 'agent' ? 'agent' : 'human';
-        for (const r of proc.runs) if (inSeg(r.startTs) && r.actors.some((x) => x.kind === who && x.id === u.id)) g.runs.push(r);
+      for (const g of targets) {
+        g.uids.add(u.id);
+        if (u.forced) g.forcedUids.add(u.id);
+        g.connectedMs += sg.endTs - sg.startTs;
+        g.walkedM += d.walkedM; g.teleportM += d.teleportM; g.teleports += d.teleports; g.idleSec += idle.idleSec; g.activeSec += idle.activeSec;
+        for (const e of mine) {
+          if (!inSeg(e.ts)) continue;
+          if (e.e === 'select') g.selections++;
+          else if (e.e === 'deny') g.denied++;
+          else if (e.e === 'param') g.params++;
+        }
+        if (proc) {
+          const who = u.kind === 'agent' ? 'agent' : 'human';
+          for (const r of proc.runs) if (inSeg(r.startTs) && r.actors.some((x) => x.kind === who && x.id === u.id)) g.runs.push(r);
+        }
       }
     });
     u.modeSec = { desktop: round(modeSec.desktop / 1000, 1), vr: round(modeSec.vr / 1000, 1), ar: round(modeSec.ar / 1000, 1) };
-    u.system = u.kind === 'agent' || kind === 'unknown' ? null : { kind, caps: caps ?? [], modes: modesSeen, ...(kindsSeen.length > 1 ? { kinds: kindsSeen } : {}), declared: true };
+    u.system = u.kind === 'agent' || kind === 'unknown' ? null : { kind, caps: caps ?? [], modes: modesSeen, ...(kindsSeen.length > 1 ? { kinds: kindsSeen } : {}), declared: true, ...(u.forced ? { forced: true } : {}) };   // lot D : forced = appareil imposé par un billet de test, pas déclaré
   }
   const metrics = (list) => {
     const runs = list.flatMap((g) => g.runs);
     const idle = list.reduce((t, g) => t + g.idleSec, 0), active = list.reduce((t, g) => t + g.activeSec, 0);
     const ok = runs.filter((r) => r.success);
+    const forcedUsers = new Set(list.flatMap((g) => [...g.forcedUids])).size;
     return {
       users: new Set(list.flatMap((g) => [...g.uids])).size,
+      ...(forcedUsers ? { forcedUsers } : {}),
       connectedSec: round(list.reduce((t, g) => t + g.connectedMs, 0) / 1000, 1),
       walkedM: round(list.reduce((t, g) => t + g.walkedM, 0)), teleportM: round(list.reduce((t, g) => t + g.teleportM, 0)), teleports: list.reduce((t, g) => t + g.teleports, 0),
       idleSec: round(idle, 2), idleRatio: idle + active ? round(idle / (idle + active), 3) : 0,
@@ -574,14 +591,68 @@ function deviceStats(users, events, startTs, endTs, proc, opts) {
       ...(proc ? { procedures: { runs: runs.length, success: ok.length, successRate: runs.length ? round(ok.length / runs.length, 3) : null, durationSec: stats(ok.map((r) => r.durationSec)), detours: runs.reduce((t, r) => t + r.detours, 0), detoursPerRun: runs.length ? round(runs.reduce((t, r) => t + r.detours, 0) / runs.length, 2) : null } } : {}),
     };
   };
-  const kinds = [...new Set([...groups.values()].map((g) => g.kind))].sort((a, b) => (DEVICE_KIND_ORDER.indexOf(a) + 1 || 99) - (DEVICE_KIND_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b));
+  const order = (a, b) => (DEVICE_KIND_ORDER.indexOf(a) + 1 || 99) - (DEVICE_KIND_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b);
+  const shape = (map) => [...new Set([...map.values()].map((g) => g.kind))].sort(order).map((kind) => {
+    const list = [...map.values()].filter((g) => g.kind === kind);
+    return { kind, ...metrics(list), modes: DEVICE_MODES.filter((m) => list.some((g) => g.mode === m)).map((m) => ({ mode: m, ...metrics(list.filter((g) => g.mode === m)) })) };
+  });
+  const forcedIds = users.filter((u) => u.forced).map((u) => u.id);
+  if (proc) procedureDevices(proc, users, segsByUser);   // lot D : chaque exécution connaît l'appareil de ses acteurs ; chaque procédure est comparée par appareil et par mode
   return {
     source: 'declared',   // estimé et déclaré par le client, jamais vérifié
-    byKind: kinds.map((kind) => {
-      const list = [...groups.values()].filter((g) => g.kind === kind);
-      return { kind, ...metrics(list), modes: DEVICE_MODES.filter((m) => list.some((g) => g.mode === m)).map((m) => ({ mode: m, ...metrics(list.filter((g) => g.mode === m)) })) };
-    }),
+    ...(forcedIds.length ? { forced: { users: forcedIds.length, ids: forcedIds, note: 'appareil FORCÉ par un billet « jouer en tant que » (session de test) : imposé, pas déclaré par le client' } } : {}),
+    byKind: shape(groups),
+    ...(simGroups.size ? { simulated: shape(simGroups), simulatedNote: 'agents qui SIMULENT un appareil (AgentClass.simulates) : des participants simulés, pas des personnes ; jamais mélangés aux humains de la même classe' } : {}),
   };
+}
+
+/**
+ * Lot D : l'appareil de chaque acteur d'une exécution de procédure (celui de la période où l'exécution COMMENCE) et la comparaison de chaque procédure par classe d'appareil et par
+ * mode : exécutions, réussites, issues (réussite, abandon, arrêt, délai, interrompue), durée d'une réussite, détours, étapes accomplies depuis un appareil qui ne convenait pas.
+ * Les agents qui simulent un appareil forment des groupes à part (`simulated: true`) ; les agents sans appareil sont « agent », les clients anciens « unknown ».
+ * Modifie `proc` : `run.devices` et `procedure.byDevice` (seulement quand l'enregistrement contient des informations d'appareil).
+ */
+function procedureDevices(proc, users, segsByUser) {
+  const info = new Map(users.map((u) => [u.id, u]));
+  const segAt = (segs, ts) => segs?.find((sg, i) => ts >= sg.startTs && (ts < sg.endTs || (i === segs.length - 1 && ts <= sg.endTs))) ?? segs?.at(-1) ?? null;
+  const descr = (a, ts) => {
+    const u = info.get(a.id);
+    if (!u) return { id: a.id, kind: 'unknown', mode: 'desktop' };
+    const sg = segAt(segsByUser.get(a.id), ts);
+    const sim = a.kind === 'agent' && u.simulates ? simulatedDevice(u.simulates) : null;
+    return { id: a.id, kind: sim ? sim.kind : (sg?.kind ?? (a.kind === 'agent' ? 'agent' : 'unknown')), mode: sim ? sim.mode : (sg?.mode ?? 'desktop'), ...(sim ? { simulated: true } : {}), ...(u.forced ? { forced: true } : {}) };
+  };
+  for (const run of proc.runs) run.devices = run.actors.map((a) => descr(a, run.startTs));
+  const outcome = (r) => (['success', 'abandoned', 'stopped', 'timeout'].includes(r.status) ? r.status : 'interrupted');
+  const summ = (runs) => {
+    const ok = runs.filter((r) => r.success);
+    const outcomes = { success: 0, abandoned: 0, stopped: 0, timeout: 0, interrupted: 0 };
+    for (const r of runs) outcomes[outcome(r)]++;
+    const detours = runs.reduce((t, r) => t + r.detours, 0);
+    const forcedRuns = runs.filter((r) => r.devices.some((d) => d.forced)).length;
+    return {
+      runs: runs.length, success: ok.length, successRate: runs.length ? round(ok.length / runs.length, 3) : null, outcomes, durationSec: stats(ok.map((r) => r.durationSec)),
+      detours, detoursPerRun: runs.length ? round(detours / runs.length, 2) : null,
+      ...(runs.some((r) => r.offDevice !== undefined) ? { offDevice: runs.reduce((t, r) => t + (r.offDevice ?? 0), 0) } : {}),
+      ...(forcedRuns ? { forcedRuns } : {}),
+    };
+  };
+  for (const p of proc.procedures) {
+    const cells = new Map();   // « simulé|classe|mode » -> exécutions (une exécution compte une fois par cellule)
+    for (const r of p.runList) for (const d of r.devices) {
+      const key = `${d.simulated ? 'sim' : 'real'}|${d.kind}|${d.mode}`;
+      if (!cells.has(key)) cells.set(key, { kind: d.kind, mode: d.mode, simulated: !!d.simulated, runs: new Set() });
+      cells.get(key).runs.add(r);
+    }
+    const kinds = [...new Set([...cells.values()].map((c) => `${c.simulated ? 1 : 0}|${c.kind}`))].sort((a, b) => Number(a[0]) - Number(b[0]) || (DEVICE_KIND_ORDER.indexOf(a.slice(2)) + 1 || 99) - (DEVICE_KIND_ORDER.indexOf(b.slice(2)) + 1 || 99));
+    p.byDevice = {
+      byKind: kinds.map((k) => {
+        const simulated = k[0] === '1', kind = k.slice(2);
+        const mine = [...cells.values()].filter((c) => c.simulated === simulated && c.kind === kind);
+        return { kind, ...(simulated ? { simulated: true } : {}), ...summ([...new Set(mine.flatMap((c) => [...c.runs]))]), modes: DEVICE_MODES.filter((m) => mine.some((c) => c.mode === m)).map((m) => ({ mode: m, ...summ([...new Set(mine.filter((c) => c.mode === m).flatMap((c) => [...c.runs]))]) })) };
+      }),
+    };
+  }
 }
 
 /**
@@ -637,21 +708,23 @@ export function usersCsv(a) {
     'selections', 'distinct_objects', 'hold_total_s', 'hold_avg_s', 'hold_max_s', 'denied', 'takeovers', 'lost_to_takeover', 'hover_total_s', 'first_selection_after_join_s', 'errors'];
   const withDev = !!a.byDevice;
   const withTest = a.users.some((u) => u.test);   // lot 3 : colonne `test` AJOUTÉE À LA FIN, seulement s'il y a une session de test
-  return csv([[...(withProc ? [...head, ...PROC_USER_COLS] : withKind ? [...head, 'actor_kind'] : head), ...(withDev ? DEVICE_USER_COLS : []), ...(withTest ? ['test'] : [])], ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
+  const withForced = withDev && a.users.some((u) => u.forced), withSim = withDev && a.users.some((u) => u.simulates);   // lot D : colonnes `device_forced` / `simulates`, seulement si l'enregistrement en a
+  return csv([[...(withProc ? [...head, ...PROC_USER_COLS] : withKind ? [...head, 'actor_kind'] : head), ...(withDev ? DEVICE_USER_COLS : []), ...(withForced ? ['device_forced'] : []), ...(withSim ? ['simulates'] : []), ...(withTest ? ['test'] : [])], ...a.users.map((u) => [u.id, u.name, u.device, u.connectedSec, u.distance.walkedM, u.distance.teleportM, u.distance.teleports, u.idle.idleSec, u.idle.activeSec, u.idle.idleRatio,
     u.idle.periods, u.idle.longestSec, u.selection.count, u.selection.distinctObjects, u.selection.totalHoldSec, u.selection.avgHoldSec, u.selection.maxHoldSec, u.selection.denied,
     u.selection.takeovers, u.selection.lostToTakeover, u.hover.totalSec, u.selection.firstSelectionAfterJoinSec, u.errors,
     ...(withProc ? [u.procedures?.kind ?? 'human', u.procedures?.runs ?? 0, u.procedures?.success ?? 0, u.procedures?.failed ?? 0, u.procedures?.totalSec ?? 0, u.procedures?.detours ?? 0, u.procedures?.blocked ?? 0] : withKind ? [u.kind ?? 'human'] : []),
-    ...(withDev ? [u.kind === 'agent' ? 'agent' : (u.system?.kind ?? 'unknown'), u.modeSec?.desktop ?? 0, u.modeSec?.vr ?? 0, u.modeSec?.ar ?? 0] : []), ...(withTest ? [u.test ? 1 : 0] : [])])]);
+    ...(withDev ? [u.kind === 'agent' ? 'agent' : (u.system?.kind ?? 'unknown'), u.modeSec?.desktop ?? 0, u.modeSec?.vr ?? 0, u.modeSec?.ar ?? 0] : []), ...(withForced ? [u.forced ? 1 : 0] : []), ...(withSim ? [u.simulates ?? ''] : []), ...(withTest ? [u.test ? 1 : 0] : [])])]);
 }
 
 const iso = (ts) => (Number.isFinite(ts) ? new Date(ts).toISOString() : '');
 
 /** Une ligne par EXÉCUTION de procédure (phase 3) : réussite, durée, ordre réel des étapes, détours, blocages. */
 export function procedureRunsCsv(a) {
-  const rows = [['run_id', 'procedure', 'mode', 'actor_kinds', 'actor_ids', 'actor_names', 'status', 'success', 'start', 'end', 'duration_s', 'steps_done', 'steps_in_model', 'order', 'repeated_steps', 'detours', 'detour_kinds', 'attempts', 'blocked_steps', 'pre_violations']];
+  const withDevs = (a.procedures?.runs ?? []).some((r) => r.devices);
+  const rows = [['run_id', 'procedure', 'mode', 'actor_kinds', 'actor_ids', 'actor_names', 'status', 'success', 'start', 'end', 'duration_s', 'steps_done', 'steps_in_model', 'order', 'repeated_steps', 'detours', 'detour_kinds', 'attempts', 'blocked_steps', 'pre_violations', ...(withDevs ? ['device_kinds', 'device_modes', 'off_device_steps'] : [])]];   // lot D : colonnes ajoutées à la fin, seulement avec des informations d'appareil
   for (const r of a.procedures?.runs ?? []) {
     rows.push([r.runId, r.procedureId, r.mode, r.actors.map((x) => x.kind).join(' '), r.actors.map((x) => x.id).join(' '), r.actors.map((x) => x.name).join(' / '), r.status, r.success ? 1 : 0, iso(r.startTs), iso(r.endTs), r.durationSec,
-      r.stepsDone, r.stepsInModel, r.order.join(' > '), r.repeated.join(' '), r.detours, Object.entries(r.detourKinds).map(([k, n]) => `${k}:${n}`).join(' '), r.attempts, r.blocked.map((b) => b.step).join(' '), r.preViolations]);
+      r.stepsDone, r.stepsInModel, r.order.join(' > '), r.repeated.join(' '), r.detours, Object.entries(r.detourKinds).map(([k, n]) => `${k}:${n}`).join(' '), r.attempts, r.blocked.map((b) => b.step).join(' '), r.preViolations, ...(withDevs ? [(r.devices ?? []).map((d) => (d.simulated ? `simulé:${d.kind}` : d.kind)).join(' '), (r.devices ?? []).map((d) => d.mode).join(' '), r.offDevice ?? ''] : [])]);
   }
   return csv(rows);
 }

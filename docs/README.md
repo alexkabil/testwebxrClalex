@@ -19,7 +19,7 @@ Point d’entrée pour utiliser l’application : **[00 — Guide d’utilisatio
 | [12 — Générateurs](12-generateurs.md) | générateurs d’environnement déterministes (anneaux, grille, semis) et contraintes de placement |
 | [13 — Résumé des phases](13-resume-des-phases.md) | ce qu’apporte chaque phase (0 à 5) et ce qui reste constant |
 | [14 — Rechargement et bibliothèque de domaines](14-rechargement-et-bibliotheque-de-domaines.md) | charger, recharger et changer de domaine à chaud, sauvegardes du monde |
-| [15 — Appareil de l’utilisateur-système](15-appareil-utilisateur-systeme.md) | classe d’appareil et mode déclarés par le client, enregistrés et analysés ; classes d’appareil et rôles limités à un appareil dans le modèle (lot B) ; interaction par appareil, propriétés modifiables selon les capacités, aide par classe et mode (lot C) |
+| [15 — Appareil de l’utilisateur-système](15-appareil-utilisateur-systeme.md) | classe d’appareil et mode déclarés par le client, enregistrés et analysés ; classes d’appareil et rôles limités à un appareil dans le modèle (lot B) ; interaction par appareil, propriétés modifiables selon les capacités, aide par classe et mode (lot C) ; procédures qui exigent un appareil, agents qui simulent un appareil, analyse par appareil, « jouer en tant que casque XR » (lot D) |
 | [16 — Droits par rôle](16-droits-par-role.md) | application de `allowedActions` aux joueurs, agents, administration et monitoring |
 | [17 — Banc d’essai et MetaAdmin](17-banc-d-essai-metaadmin.md) | vérifier un domaine couche par couche, sessions de test « jouer en tant que » |
 

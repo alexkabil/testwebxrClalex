@@ -16,6 +16,7 @@ Ce chapitre dit **ce qui n’est pas vérifié**, **ce qui est repoussé**, l’
 | **Charge** | agents mesurés une fois hors réseau (20 agents, tick médian 1,6 ms) | rien sur un PC modeste ni avec beaucoup de joueurs |
 | **Interface d’administration** | vérifiée à la main ; **pas de test automatisé de l’interface**, seulement du protocole | les écrans décrits sont ceux vus pour ce guide |
 | **Participants humains** | les expériences du guide utilisent des participants **simulés** | les chiffres des analyses décrivent des scripts, pas des personnes |
+| **Appareils forcés et simulés** (lot D) | « jouer en tant que casque XR » force la **déclaration** d’un navigateur de bureau ; un agent « casque » **simule** la téléportation : ni l’un ni l’autre n’est un casque | ils vérifient les règles du modèle (droits, exigences d’étape, analyse), pas l’ergonomie ni les performances en VR ; l’écran « Jouer en tant que… » a été vu à la main, pas en test automatisé |
 
 ## 2. État de chaque fonction
 
@@ -33,7 +34,7 @@ Ce chapitre dit **ce qui n’est pas vérifié**, **ce qui est repoussé**, l’
 | Agents | stable (un agent suit une procédure, poursuit un but ou réagit) ; **pas** d’intelligence artificielle ; ajout et messages non rejoués à la main pour ce guide |
 | Générateurs (anneaux, grille, semis) | stable ; reproductibilité entre machines non vérifiée |
 | Droits par rôle (`allowedActions`) | stable ; interface restreinte vue sur ordinateur seulement |
-| Appareil de l’utilisateur | stable comme **déclaration et analyse** ; sans effet sur les droits ni les comportements |
+| Appareil de l’utilisateur (étapes 1 à 4 : déclaration, rôles par appareil, interaction par appareil, procédures / agents / « jouer en tant que casque XR ») | stable ; **ne donne jamais un droit** (il retire un rôle, adapte l’interface, exige une capacité d’écriture, marque une étape) ; **jamais essayé** sur un vrai casque, téléphone ou tablette |
 | Banc d’essai et sessions de test | stable ; horloge non accélérée ; pas de client « humain » scripté dans les procédures |
 | Import XMI (UML) | **non vérifié** sur de vrais exports ; sûr face aux fichiers piégés |
 | Import FBX / `.glb` | stable ; FBX réel non vérifié |
@@ -47,7 +48,7 @@ Ces chantiers sont **volontairement non faits** ; les notes de reprise sont dans
 |---|---|---|
 | Génération d’environnement assistée par un modèle de langage | [`todo/generation-assistee.md`](../../todo/generation-assistee.md) | décidé : pas pour l’instant |
 | Plusieurs mondes en même temps (salles indépendantes) | [`todo/plusieurs-mondes.md`](../../todo/plusieurs-mondes.md) | décidé : pas pour l’instant (le changement de domaine à chaud couvre les essais successifs) |
-| Stéréotype d’appareil, **étape 4** (étapes de procédure soumises à l’appareil, agents qui simulent un appareil, banc d’essai « jouer en tant que casque XR » ; les étapes 2 et 3 sont faites : `Role.deviceKinds`, lecture par les expressions, interaction par appareil) | [`todo/stereotype-utilisateur-systeme.md`](../../todo/stereotype-utilisateur-systeme.md) | à décider |
+| Stéréotype d’appareil, **étape 4** (étapes de procédure soumises à l’appareil, agents qui simulent un appareil, banc d’essai « jouer en tant que casque XR ») | [`todo/stereotype-utilisateur-systeme.md`](../../todo/stereotype-utilisateur-systeme.md) | **réalisé** (lot D) : les quatre étapes sont faites ; reste la **vérification sur de vrais appareils** et la représentation par appareil (niveaux de qualité) |
 | Éditeur graphique du modèle | `todo/TODO.md` | à décider |
 | Domaines qui en importent d’autres (`imports`) | `todo/TODO.md` | accepté par le format, non résolu |
 | Nouvelles actions 3D dans les machines (`move`, `spawn`, `despawn`, `playClip`) | `todo/TODO.md` | à décider |

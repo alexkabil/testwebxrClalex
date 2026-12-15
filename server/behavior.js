@@ -20,7 +20,7 @@ import { evalExpr, runArg, compileArg, parseExpr, formatError, EXPR_LIMITS } fro
 import {
   IMPLEMENTED_ACTIONS, REQUEST_EVENTS, EVENT_KINDS, argMode, checkValue, getPropValue, setPropValue, isActorRef, ID, roleFilterByDevice,
 } from '../public/js/metamodel.js';
-import { deviceOf } from '../public/js/system.js';
+import { deviceOf, hasDevice } from '../public/js/system.js';
 import { LEGACY_CLASS } from '../public/js/shared.js';
 import { DomainError } from './domain.js';
 import { getAction, hasAction } from './actions.js';
@@ -255,7 +255,8 @@ export class BehaviorEngine {
     const roles = Array.isArray(ref.roles) ? ref.roles.slice() : u ? this.world.rolesOf(u) : (known?.roles ?? []).slice();
     // lot B : `actor.device` = l'appareil DÉCLARÉ du joueur, lu dans la fiche serveur (jamais dans la référence ni la charge utile) : { kind, mode, caps } ou null.
     // Un agent (ou une interface) n'a pas d'appareil : null, et ses rôles ne sont pas filtrés (Role.deviceKinds ne vise que les joueurs).
-    const human = u && kind !== 'agent';
+    // Lot D : un agent qui SIMULE un appareil (AgentClass.simulates) en a un, comme un joueur (appareil fixé par le modèle) : ses rôles à deviceKinds suivent la même règle.
+    const human = u && hasDevice(u);
     v.device = human ? deviceOf(u) : null;
     v.roles = roleFilterByDevice(roles, human ? { device: v.device } : {}, this.domain.roleDefs);   // un rôle non tenu depuis cet appareil n'est pas lu comme tenu
     return v;

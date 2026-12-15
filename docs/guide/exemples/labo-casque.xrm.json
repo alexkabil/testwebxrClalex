@@ -1,0 +1,224 @@
+{
+  "format": "xr-vem-domain",
+  "version": 1,
+  "id": "labo-casque",
+  "name": "Laboratoire (casque ou ordinateur)",
+  "description": "Variante de « labo-appareils » pour comparer un POSTE et un CASQUE XR sur la même tâche : la procédure « Calibrer » se fait depuis n’importe quel appareil, « InspectionVR » EXIGE un casque XR (observé, jamais imposé) ; deux classes d’agent SIMULENT l’un et l’autre appareil. Participants simulés, pas des personnes. L’appareil est DÉCLARÉ (ou simulé) : il retire ou adapte, il ne donne jamais un droit.",
+  "organisation": {
+    "roles": [
+      {
+        "id": "Participant",
+        "actorKind": "any",
+        "allowedActions": [
+          "hover",
+          "point",
+          "setColor",
+          "rename"
+        ]
+      },
+      {
+        "id": "Operateur",
+        "actorKind": "any",
+        "deviceKinds": [
+          "computer",
+          "xr-headset"
+        ],
+        "allowedActions": [
+          "select",
+          "deselect",
+          "setParam"
+        ],
+        "description": "Prend et règle les objets ; tenu seulement depuis un ordinateur ou un casque XR (un écran tactile est trop imprécis pour la tâche)."
+      },
+      {
+        "id": "Editeur",
+        "actorKind": "human"
+      },
+      {
+        "id": "Admin",
+        "actorKind": "human"
+      },
+      {
+        "id": "Moniteur",
+        "actorKind": "human"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "Calibrer",
+        "description": "Prendre une lentille puis la déclarer réglée : la même tâche pour tous les appareils (comparaison poste / casque).",
+        "mode": "individual",
+        "timeLimitSec": 120,
+        "steps": [
+          {
+            "id": "Prendre",
+            "role": "Operateur",
+            "action": "user.select",
+            "on": "Lentille",
+            "description": "Visez une lentille et sélectionnez-la.",
+            "next": [
+              "Regler"
+            ]
+          },
+          {
+            "id": "Regler",
+            "role": "Operateur",
+            "action": "setProperty:regle",
+            "on": "Lentille",
+            "description": "Réglez « Réglée » sur la lentille que vous tenez.",
+            "pre": [
+              "self.holder = actor"
+            ],
+            "next": []
+          }
+        ]
+      },
+      {
+        "id": "InspectionVR",
+        "description": "Inspection qui EXIGE un casque XR (rayon des manettes) : un autre appareil est signalé, jamais bloqué.",
+        "mode": "individual",
+        "timeLimitSec": 120,
+        "deviceKinds": [
+          "xr-headset"
+        ],
+        "steps": [
+          {
+            "id": "Prendre",
+            "role": "Operateur",
+            "action": "user.select",
+            "on": "Lentille",
+            "description": "Visez une lentille au rayon et sélectionnez-la.",
+            "requiresCaps": [
+              "pointer:ray6dof"
+            ],
+            "next": [
+              "Inspecter"
+            ]
+          },
+          {
+            "id": "Inspecter",
+            "role": "Operateur",
+            "action": "setProperty:regle",
+            "on": "Lentille",
+            "description": "Réglez « Réglée » sur la lentille que vous tenez.",
+            "pre": [
+              "self.holder = actor"
+            ],
+            "next": []
+          }
+        ]
+      }
+    ]
+  },
+  "classes": [
+    {
+      "id": "Entite",
+      "abstract": true,
+      "properties": [
+        {
+          "name": "regle",
+          "type": "bool",
+          "label": "Réglée",
+          "default": false,
+          "writableBy": [
+            "Participant",
+            "Operateur",
+            "Admin"
+          ]
+        },
+        {
+          "name": "temperature",
+          "type": "float",
+          "label": "Température",
+          "unit": "°C",
+          "range": [
+            -10,
+            40
+          ],
+          "default": 20,
+          "writableBy": [
+            "Participant",
+            "Operateur",
+            "Admin"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Lentille",
+      "extends": "Entite",
+      "representation": {
+        "shape": "sphere",
+        "s": 0.3,
+        "material": {
+          "color": "#9fd8ff",
+          "opacity": 0.6
+        }
+      }
+    },
+    {
+      "id": "Miroir",
+      "extends": "Entite",
+      "representation": {
+        "shape": "box",
+        "s": 0.4,
+        "material": {
+          "color": "#cfd8dc"
+        }
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "poste",
+      "kind": "computer",
+      "capabilities": [
+        "pointer:mouse",
+        "locomotion:keyboard",
+        "text-input",
+        "display:2d"
+      ],
+      "tags": [
+        "bureau"
+      ]
+    },
+    {
+      "id": "casque",
+      "kind": "xr-headset",
+      "capabilities": [
+        "pointer:ray6dof",
+        "locomotion:teleport",
+        "hands:controllers",
+        "display:stereo",
+        "haptics"
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "id": "OperateurPoste",
+      "description": "Participant simulé qui SIMULE un ordinateur : il marche (clavier) jusqu’aux lentilles.",
+      "perception": {
+        "radius": 30,
+        "fov": 360
+      },
+      "goals": [],
+      "languages": [],
+      "mode": "procedure",
+      "speed": 1.6,
+      "simulates": "computer"
+    },
+    {
+      "id": "OperateurCasque",
+      "description": "Participant simulé qui SIMULE un casque XR : il se téléporte devant les lentilles (capacité locomotion:teleport).",
+      "perception": {
+        "radius": 30,
+        "fov": 360
+      },
+      "goals": [],
+      "languages": [],
+      "mode": "procedure",
+      "simulates": "xr-headset"
+    }
+  ]
+}

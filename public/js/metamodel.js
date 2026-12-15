@@ -207,6 +207,53 @@ export function heldFromDevice(def, actor) {
   return typeof k === 'string' && kinds.includes(k);
 }
 
+/* ------------------------------------------- appareil exigé par une procédure ou une étape (lot D) */
+/**
+ * Lot D : les exigences d'appareil d'une étape, à plat : une liste de CLAUSES `{ kinds, caps, from }` (celle de la procédure, puis celle de l'étape, si elles en ont) que l'appareil
+ * doit satisfaire TOUTES (ET : une étape ne peut qu'ajouter une exigence à celle de la procédure, jamais la lever). Liste vide : aucune exigence (le comportement d'avant).
+ * @param {{deviceKinds?:string[], requiresCaps?:string[]}} proc  @param {{deviceKinds?:string[], requiresCaps?:string[]}} step
+ */
+export function stepNeeds(proc, step) {
+  const out = [];
+  for (const [src, from] of [[proc, 'procedure'], [step, 'step']]) {
+    const kinds = Array.isArray(src?.deviceKinds) ? src.deviceKinds.filter((k) => DEVICE_KINDS.includes(k)) : [];
+    const caps = Array.isArray(src?.requiresCaps) ? src.requiresCaps.filter((c) => DEVICE_CAPS.includes(c)) : [];
+    if (kinds.length || caps.length) out.push({ kinds, caps, from });
+  }
+  return out;
+}
+
+/** Lot D : les exigences d'appareil cumulées : classes admises (intersection des listes non vides ; `null` = toutes) et capacités (union). */
+export function mergeNeeds(clauses) {
+  let kinds = null;
+  const caps = [];
+  for (const c of clauses ?? []) {
+    if (c.kinds?.length) kinds = kinds === null ? [...c.kinds] : kinds.filter((k) => c.kinds.includes(k));
+    for (const x of c.caps ?? []) if (!caps.includes(x)) caps.push(x);
+  }
+  return { kinds, caps };
+}
+
+/**
+ * Lot D : l'APPAREIL d'un acteur convient-il aux exigences ? Fonction pure, lue par le moteur de procédures (`server/activity.js`), le banc d'essai et les tests.
+ *   - aucune exigence : `{ ok: true, state: 'free' }` ;
+ *   - appareil absent (`null` : client ancien ; `undefined` : agent qui ne simule rien) : `{ ok: false, state: 'undeclared' }` (échec fermé : omettre sa déclaration ne rend pas l'étape accomplie « de la bonne façon ») ;
+ *   - classe hors de la liste, ou capacité manquante : `{ ok: false, state: 'mismatch', wrongKind, missing }` ;
+ *   - sinon `{ ok: true, state: 'ok' }`.
+ * C'est une VÉRIFICATION de ce que l'acteur DÉCLARE : elle ne donne rien (le moteur ne s'en sert ni pour accorder ni pour refuser, il marque). @returns {object}
+ */
+export function deviceFitness(clauses, device) {
+  const need = mergeNeeds(clauses);
+  const needs = { kinds: need.kinds ? [...need.kinds] : null, caps: [...need.caps] };
+  if (!clauses?.length) return { ok: true, state: 'free', needs };
+  if (!isObj(device) || typeof device.kind !== 'string') return { ok: false, state: 'undeclared', needs, missing: [...need.caps], wrongKind: !!need.kinds };
+  const caps = Array.isArray(device.caps) ? device.caps : [];
+  const wrongKind = need.kinds !== null && !need.kinds.includes(device.kind);
+  const missing = need.caps.filter((c) => !caps.includes(c));
+  const fit = !wrongKind && !missing.length;
+  return { ok: fit, state: fit ? 'ok' : 'mismatch', needs, wrongKind, missing, kind: device.kind, ...(typeof device.mode === 'string' ? { mode: device.mode } : {}) };
+}
+
 /**
  * Rôles EFFECTIFS d'un acteur : ceux qu'il porte ET que le domaine autorise pour son genre (un rôle `actorKind: 'human'` n'est
  * jamais tenu par un agent) ET (lot B) qu'il tient depuis son appareil (`Role.deviceKinds`, voir `heldFromDevice`). `roleDefs` = `domain.organisation.roles` ;
@@ -425,6 +472,32 @@ function readList(v, max, path, r, fn) {
 
 function readIdList(v, max, path, r) {
   return readList(v, max, path, r, (x, p) => readId(x, p, r)).filter(Boolean);
+}
+
+/**
+ * Lot D : l'APPAREIL qu'exige une procédure ou une étape. `deviceKinds` : classes d'appareil (vocabulaire fermé) depuis lesquelles on peut l'accomplir ; `requiresCaps` : capacités
+ * (liste blanche) que l'appareil doit TOUTES déclarer. Les clés ne sont ajoutées à `target` que si le document les donne (un domaine d'avant se relit à l'identique).
+ * Ce n'est PAS un verrou : le moteur de procédures observe, il marque un acteur dont l'appareil ne convient pas (docs/10 § 9).
+ */
+function readDeviceNeeds(src, path, r, target) {
+  if (src.deviceKinds !== undefined) {
+    const seen = new Set();
+    target.deviceKinds = readList(src.deviceKinds, DEVICE_KINDS.length + 2, `${path}.deviceKinds`, r, (k, pk) => {
+      if (typeof k !== 'string' || !DEVICE_KINDS.includes(k)) { r.err(pk, `classe d'appareil inconnue : ${JSON.stringify(typeof k === 'string' ? k.slice(0, 30) : k)} (attendu : ${DEVICE_KINDS.join(', ')})`); return null; }
+      if (seen.has(k)) { r.warn(pk, `« ${k} » en double (ignoré)`); return null; }
+      seen.add(k);
+      return k;
+    }).filter(Boolean);
+  }
+  if (src.requiresCaps !== undefined) {
+    const seen = new Set();
+    target.requiresCaps = readList(src.requiresCaps, DEVICE_CAPS.length + 2, `${path}.requiresCaps`, r, (c, pc) => {
+      if (typeof c !== 'string' || !DEVICE_CAPS.includes(c)) { r.err(pc, `capacité inconnue : ${JSON.stringify(typeof c === 'string' ? c.slice(0, 40) : c)} (attendu : ${DEVICE_CAPS.join(', ')})`); return null; }
+      if (seen.has(c)) { r.warn(pc, `« ${c} » en double (ignorée)`); return null; }
+      seen.add(c);
+      return c;
+    }).filter(Boolean);
+  }
 }
 
 function readExprList(v, path, r, meta) {
@@ -760,9 +833,10 @@ function readOrganisation(x, path, r) {
   const roleIds = new Set(org.roles.map((ro) => ro.id));
   org.procedures = readList(x.procedures, M_LIMITS.procedures, `${path}.procedures`, r, (pr, p) => {
     if (!isObj(pr)) { r.err(p, 'doit être un objet'); return null; }
-    warnUnknown(pr, ['id', 'description', 'mode', 'autoStart', 'timeLimitSec', 'entry', 'preconditions', 'postconditions', 'steps'], p, r);
+    warnUnknown(pr, ['id', 'description', 'mode', 'autoStart', 'timeLimitSec', 'entry', 'preconditions', 'postconditions', 'steps', 'deviceKinds', 'requiresCaps'], p, r);
     const proc = { id: readId(pr.id, `${p}.id`, r), mode: 'individual', autoStart: readBool(pr.autoStart, `${p}.autoStart`, r, false), preconditions: readExprList(pr.preconditions, `${p}.preconditions`, r, { scope: 'procedure' }), postconditions: readExprList(pr.postconditions, `${p}.postconditions`, r, { scope: 'procedure' }) };
     if (pr.description !== undefined) proc.description = readText(pr.description, `${p}.description`, r);
+    readDeviceNeeds(pr, p, r, proc);   // lot D : appareil exigé par TOUTES les étapes (facultatif)
     if (pr.mode !== undefined) { if (PROCEDURE_MODES.includes(pr.mode)) proc.mode = pr.mode; else r.err(`${p}.mode`, `attendu : ${PROCEDURE_MODES.join(', ')}`); }
     if (pr.timeLimitSec !== undefined && pr.timeLimitSec !== null) {
       if (typeof pr.timeLimitSec === 'number' && Number.isFinite(pr.timeLimitSec) && pr.timeLimitSec >= 1 && pr.timeLimitSec <= 86400) proc.timeLimitSec = pr.timeLimitSec;
@@ -770,11 +844,12 @@ function readOrganisation(x, path, r) {
     }
     proc.steps = readList(pr.steps, M_LIMITS.steps, `${p}.steps`, r, (st, ps) => {
       if (!isObj(st)) { r.err(ps, 'doit être un objet'); return null; }
-      warnUnknown(st, ['id', 'role', 'action', 'on', 'description', 'pre', 'preText', 'post', 'next'], ps, r);
+      warnUnknown(st, ['id', 'role', 'action', 'on', 'description', 'pre', 'preText', 'post', 'next', 'deviceKinds', 'requiresCaps'], ps, r);
       const step = { id: readId(st.id, `${ps}.id`, r), role: readId(st.role, `${ps}.role`, r), action: readText(st.action, `${ps}.action`, r, { max: 60, required: true }) };
       if (step.role && !roleIds.has(step.role)) r.err(`${ps}.role`, `rôle inconnu : « ${step.role} »`);
       if (st.on !== undefined) step.on = readId(st.on, `${ps}.on`, r);
       if (st.description !== undefined) step.description = readText(st.description, `${ps}.description`, r);
+      readDeviceNeeds(st, ps, r, step);   // lot D : appareil exigé par cette étape (facultatif)
       const smeta = { scope: 'step', on: step.on };
       step.pre = readExprList(st.pre, `${ps}.pre`, r, smeta);
       step.post = readExprList(st.post, `${ps}.post`, r, smeta);
@@ -1058,12 +1133,14 @@ export function validateDomain(input) {
 
   d.agents = readList(input.agents, M_LIMITS.agents, 'agents', r, (a, p) => {
     if (!isObj(a)) { r.err(p, 'doit être un objet'); return null; }
-    warnUnknown(a, ['id', 'extends', 'perception', 'goals', 'behavior', 'languages', 'description', 'mode', 'speed', 'locomotion'], p, r);
+    warnUnknown(a, ['id', 'extends', 'perception', 'goals', 'behavior', 'languages', 'description', 'mode', 'speed', 'locomotion', 'simulates'], p, r);
     const ag = { id: readId(a.id, `${p}.id`, r), extends: readId(a.extends, `${p}.extends`, r, { required: false }), perception: { radius: 10, fov: 120 } };
     // phase 4 : champs facultatifs, ajoutés SEULEMENT quand le document les donne (un domaine d'avant se relit à l'identique)
     if (a.description !== undefined) ag.description = readText(a.description, `${p}.description`, r);
     if (a.mode !== undefined) { if (AGENT_MODES.includes(a.mode)) ag.mode = a.mode; else r.err(`${p}.mode`, `attendu : ${AGENT_MODES.join(', ')}`); }
     if (a.locomotion !== undefined) { if (AGENT_LOCOMOTIONS.includes(a.locomotion)) ag.locomotion = a.locomotion; else r.err(`${p}.locomotion`, `attendu : ${AGENT_LOCOMOTIONS.join(', ')}`); }
+    // lot D : la classe d'appareil que l'agent SIMULE (vocabulaire fermé de system.js) ; facultatif, ajouté seulement quand le document le donne
+    if (a.simulates !== undefined && a.simulates !== null) { if (typeof a.simulates === 'string' && DEVICE_KINDS.includes(a.simulates)) ag.simulates = a.simulates; else r.err(`${p}.simulates`, `classe d'appareil inconnue : ${JSON.stringify(typeof a.simulates === 'string' ? a.simulates.slice(0, 30) : a.simulates)} (attendu : ${DEVICE_KINDS.join(', ')})`); }
     if (a.speed !== undefined) { if (typeof a.speed === 'number' && a.speed >= 0.2 && a.speed <= 6) ag.speed = a.speed; else r.err(`${p}.speed`, 'vitesse de marche entre 0,2 et 6 m/s attendue'); }
     if (ag.extends && !byId.has(ag.extends)) r.err(`${p}.extends`, `classe parente inconnue : « ${ag.extends} »`);
     if (a.perception !== undefined) {

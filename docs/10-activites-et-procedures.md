@@ -177,7 +177,16 @@ actor_kinds, actor_ids, actor_names, status, success, start, end, duration_s, st
 Un agent est un `ActorRef { kind: "agent", id }` : `engine.registerAgent(ref)` le déclare, `engine.actorJoined(ref)` lui donne ses exécutions (si son rôle convient), `engine.notify({ kind, entity, actor })` fait avancer ses étapes, `feasible(étape, ref)` lui dit ce
 qui manque. Le journal et l'analyse conservent `actor.kind`, et `byKind` compare humains et agents sur la même procédure. Le **moteur d'agents** (perception, buts, communication) est la phase 4 : ici, le socle est testé avec des acteurs simulés.
 
-## 9. Limites
+## 9. Appareil exigé par une étape (lot D)
+
+Une procédure ou une étape peut **exiger un appareil** : `"deviceKinds": ["xr-headset"]` (classes du vocabulaire fermé) et / ou `"requiresCaps": ["pointer:ray6dof"]` (capacités, toutes exigées). Procédure **et** étape se cumulent (classes : intersection ; capacités : union). **Le moteur n'impose rien** : l'étape reste observée.
+
+- **Faisabilité** : un appareil qui ne convient pas rend l'étape *non faisable pour cet acteur* (texte « appareil requis : casque XR (appareil de l'acteur : ordinateur / desktop) » dans `missing` du message `step`) ; `baseOk` / `baseMissing` = sans l'appareil. Un agent ne choisit que des étapes faisables : il reste **bloqué**, avec la raison. Un appareil **non déclaré** ne convient jamais (échec fermé).
+- **Accomplie quand même** : si l'acteur fait l'action, l'étape est accomplie et **marquée** : `step.end.device = { ok: false, state, kind, mode, needs, missing }` ; `step.start.device` à l'activation ; événement `step.device` quand l'adéquation change en cours d'étape (ordinateur qui entre en VR) ; `procedure.end.offDevice` = nombre d'étapes faites depuis un appareil qui ne convenait pas. Ces champs n'existent **que** pour une étape qui exige un appareil ; `pre` ne parle pas de l'appareil.
+- **Analyse** : chaque procédure est comparée **par classe d'appareil et par mode** (exécutions, réussites, abandons / arrêts / délais, durée d'une réussite, détours, étapes hors appareil) ; les agents qui simulent un appareil forment des lignes à part. Voir [15 § 11.2](15-appareil-utilisateur-systeme.md).
+- Exemple rejoué : `docs/guide/exemples/labo-casque` ([guide, chapitre 6 § 8](guide/06-roles-droits-appareils.md#8-comparer-un-poste-et-un-casque-avec-des-participants-simulés-lot-d)). Les procédures n'ont pas de profil XMI : ces champs restent dans le M1 JSON.
+
+## 10. Limites
 
 - Une cible par exécution dans l'exemple ; compter « N cibles » demanderait une fonction d'agrégation dans `expr.js`.
 - Observation seulement : pas de refus d'une action hors procédure, `Role.allowedActions` appliqué depuis le lot 2 (hors procédures : [16](16-droits-par-role.md)), règle du propriétaire de `setParam` inchangée.

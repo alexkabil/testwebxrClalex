@@ -22,8 +22,8 @@
 // Ce module ne connaît ni le réseau ni les fichiers : il lit le monde (World + vues du BehaviorEngine) et ÉMET des enregistrements et des
 // messages par `onEmit` ; index.js les envoie. Il n'évalue les expressions que par expr.js (sans eval, à budget).
 import { evalExpr, parseExpr, formatError } from '../public/js/expr.js';
-import { isActorRef, parseStepAction } from '../public/js/metamodel.js';
-import { deviceOf } from '../public/js/system.js';
+import { isActorRef, parseStepAction, stepNeeds, deviceFitness } from '../public/js/metamodel.js';
+import { deviceOf, hasDevice, kindLabel } from '../public/js/system.js';
 
 export const ACTIVITY_LIMITS = {
   runs: 300,            // exécutions en cours
@@ -80,13 +80,14 @@ export class ActivityEngine {
       for (const st of pr.steps) {
         const action = parseStepAction(st.action);
         if (!action) this.warnings.push(`procédure « ${pr.id} », étape « ${st.id} » : l’action « ${st.action} » n’est pas observable (attendu : user.select, user.deselect, user.param, user.leave, user.enter, setProperty:<propriété>) ; l’étape ne se terminera jamais`);
-        steps.set(st.id, { id: st.id, role: st.role, on: st.on ?? null, action, actionText: st.action, description: st.description ?? '', next: st.next.slice(), pre: compileList(st.pre), post: compileList(st.post), preText: st.preText ?? [] });
+        steps.set(st.id, { id: st.id, role: st.role, on: st.on ?? null, action, actionText: st.action, description: st.description ?? '', next: st.next.slice(), pre: compileList(st.pre), post: compileList(st.post), preText: st.preText ?? [], needs: stepNeeds(pr, st) });   // lot D : `needs` = exigences d'appareil (procédure ET étape), [] sans exigence
       }
       const entry = pr.entry ?? pr.steps[0].id;
       this.procs.set(pr.id, {
         id: pr.id, description: pr.description ?? '', mode: pr.mode ?? 'individual', autoStart: !!pr.autoStart,
         timeLimitMs: pr.timeLimitSec ? pr.timeLimitSec * 1000 : null, entry, order: pr.steps.map((s) => s.id), steps,
         pre: compileList(pr.preconditions), post: compileList(pr.postconditions),
+        hasDeviceNeeds: [...steps.values()].some((s) => s.needs.length > 0),
       });
     }
   }
@@ -114,7 +115,7 @@ export class ActivityEngine {
     const kind = u ? (u.actorKind ?? 'human') : ref.kind;
     const base = u ? this.world.rolesOf(u) : Array.isArray(ref.roles) ? ref.roles : (known?.roles ?? []);
     const actor = { kind, id: ref.id, roles: [...base] };
-    if (u && kind !== 'agent') actor.device = deviceOf(u);   // lot B : appareil DÉCLARÉ du joueur (Role.deviceKinds) ; un agent n'en a pas : ses rôles sont tenus comme avant
+    if (u && hasDevice(u)) actor.device = deviceOf(u);   // lot B : appareil DÉCLARÉ du joueur (Role.deviceKinds) ; un agent n'en a pas (rôles tenus comme avant), sauf s'il en SIMULE un (lot D)
     if (!u?.forcedRoles) for (const a of this.assignments) if (!actor.roles.includes(a.role) && this.whoMatches(a.who, actor)) actor.roles.push(a.role);   // lot 3 : rôles forcés d'une session de test = exactement ceux demandés
     actor.roles = this.domain.rolesOf(actor);
     if (u) actor.name = u.name; else if (ref.name || known?.name) actor.name = ref.name ?? known.name;
@@ -245,7 +246,40 @@ export class ActivityEngine {
     return { ok: r.ok, failed: r.failed.map((f) => f.src) };
   }
 
+  /**
+   * Faisabilité d'une étape pour un acteur. Lot D : si l'étape (ou sa procédure) EXIGE un appareil (`deviceKinds`, `requiresCaps`), un appareil qui ne convient pas la rend NON
+   * FAISABLE pour cet acteur (`ok: false`, détail `kind: 'device'`, texte lisible dans `missing`) — c'est ce que lisent le panneau « Tâche en cours » et les agents. Le moteur
+   * N'IMPOSE rien pour autant : si l'acteur fait l'action attendue, l'étape est accomplie et MARQUÉE (`step.end.device.ok = false`). `baseOk` / `baseMissing` : la faisabilité
+   * SANS l'appareil (les préconditions et le rôle seuls). Sans exigence d'appareil, le résultat est celui d'avant, sans clé de plus.
+   */
   feasibleStep(st, actor) {
+    const base = this.feasibleBase(st, actor);
+    if (!st.needs.length || base.details.some((d) => d.kind === 'role')) return base;
+    const fit = deviceFitness(st.needs, actor.device);
+    if (fit.ok) return { ...base, device: fit };
+    const text = ActivityEngine.deviceText(fit);
+    return { ...base, ok: false, baseOk: base.ok, baseMissing: base.missing, missing: [text, ...base.missing], details: [{ kind: 'device', text, state: fit.state, needs: fit.needs, ...(fit.missing?.length ? { missingCaps: fit.missing } : {}) }, ...base.details], device: fit };
+  }
+
+  /** Lot D : le texte lisible d'un appareil qui ne convient pas (jamais le texte d'un client : classes et capacités du vocabulaire fermé). */
+  static deviceText(fit) {
+    const parts = [];
+    if (fit.needs.kinds) parts.push(fit.needs.kinds.length ? `appareil requis : ${fit.needs.kinds.map(kindLabel).join(' ou ')}` : 'appareil requis : aucun ne convient (exigences de la procédure et de l’étape incompatibles)');
+    if (fit.needs.caps.length) parts.push(`capacité requise : ${fit.needs.caps.join(' + ')}`);
+    const who = fit.state === 'undeclared' ? 'appareil non déclaré' : `appareil de l’acteur : ${kindLabel(fit.kind)}${fit.mode ? ` / ${fit.mode}` : ''}${fit.missing?.length ? `, il manque ${fit.missing.join(' + ')}` : ''}`;
+    return `${parts.join(' ; ')} (${who})`;
+  }
+
+  /** Lot D : ce que l'enregistrement garde de l'adéquation d'un appareil (classe et mode du vocabulaire fermé, exigences) ; seulement pour une étape qui en exige un. */
+  static deviceRecord(fit) {
+    return {
+      ok: fit.ok, state: fit.state,
+      ...(fit.kind ? { kind: fit.kind, ...(fit.mode ? { mode: fit.mode } : {}) } : {}),
+      ...(fit.ok ? {} : { needs: { ...(fit.needs.kinds ? { kinds: fit.needs.kinds } : {}), ...(fit.needs.caps.length ? { caps: fit.needs.caps } : {}) }, ...(fit.missing?.length ? { missing: fit.missing } : {}) }),
+    };
+  }
+
+  feasibleBase(st, actor) {
     const details = [];
     if (!actor.roles.includes(st.role)) details.push({ kind: 'role', role: st.role, text: `rôle « ${st.role} » requis` });
     if (details.length) return { ok: false, missing: details.map((d) => d.text), details, candidates: [], all: false };
@@ -312,7 +346,7 @@ export class ActivityEngine {
 
   begin(proc, actors) {
     const t = this.now();
-    const run = { id: `run-${++this.seq}`, procedure: proc.id, mode: proc.mode, actors: new Map(actors.map((a) => [a.id, refOf(a)])), startedAt: t, endedAt: null, status: 'running', active: new Map(), done: [], doneCount: 0, detours: 0, attempts: 0 };
+    const run = { id: `run-${++this.seq}`, procedure: proc.id, mode: proc.mode, actors: new Map(actors.map((a) => [a.id, refOf(a)])), startedAt: t, endedAt: null, status: 'running', active: new Map(), done: [], doneCount: 0, detours: 0, attempts: 0, offDevice: 0 };
     this.runs.set(run.id, run);
     this.emit({ rec: { ts: t, e: 'procedure.start', runId: run.id, procedureId: proc.id, mode: proc.mode, actors: [...run.actors.values()], entry: proc.entry } });
     this.activate(run, proc, proc.entry, null);
@@ -325,9 +359,10 @@ export class ActivityEngine {
     const t = this.now();
     const actor = run.mode === 'individual' ? [...run.actors.values()][0] : null;
     const f = actor ? this.feasibleStep(st, this.resolve(actor) ?? actor) : this.bestFeasible(st, run);
-    const a = { step: stepId, since: t, readyAt: f.ok ? t : null, snap: f, blockedSent: false, key: JSON.stringify(f.missing), attempts: 0 };
+    const baseOk = f.baseOk ?? f.ok;   // lot D : « prête » = rôle et préconditions ; l'appareil se lit à part (`device`)
+    const a = { step: stepId, since: t, readyAt: baseOk ? t : null, snap: f, blockedSent: false, key: JSON.stringify(f.missing), attempts: 0, devKey: f.device ? JSON.stringify(ActivityEngine.deviceRecord(f.device)) : null };
     run.active.set(stepId, a);
-    this.emit({ rec: { ts: t, e: 'step.start', runId: run.id, procedureId: proc.id, step: stepId, role: st.role, ...(actor ? { actor } : {}), ...(from ? { from } : {}), pre: { ok: f.ok, missing: f.missing } } });
+    this.emit({ rec: { ts: t, e: 'step.start', runId: run.id, procedureId: proc.id, step: stepId, role: st.role, ...(actor ? { actor } : {}), ...(from ? { from } : {}), pre: { ok: baseOk, missing: f.baseMissing ?? f.missing }, ...(f.device && actor ? { device: ActivityEngine.deviceRecord(f.device) } : {}) } });
     this.send(run, proc, st, 'start', f.missing, { to: this.audience(run, st), index: proc.order.indexOf(stepId) + 1, total: proc.order.length });
   }
 
@@ -438,13 +473,17 @@ export class ActivityEngine {
   complete(run, proc, st, a, actor, ev, post) {
     const t = this.now();
     const snap = a.snap;
-    const preOk = snap.ok && (snap.all || !ev.entity || !snap.candidates.length || snap.candidates.includes(ev.entity));
-    const pre = { ok: preOk, ...(preOk ? {} : { missing: snap.missing.length ? snap.missing : ['condition non satisfaite au moment de l’action'] }) };
+    const preOk = (snap.baseOk ?? snap.ok) && (snap.all || !ev.entity || !snap.candidates.length || snap.candidates.includes(ev.entity));
+    const baseMissing = snap.baseMissing ?? snap.missing;
+    const pre = { ok: preOk, ...(preOk ? {} : { missing: baseMissing.length ? baseMissing : ['condition non satisfaite au moment de l’action'] }) };
+    // lot D : l'appareil de l'acteur AU MOMENT où il accomplit l'étape (seulement si l'étape en exige un). Le moteur n'impose rien : l'étape est accomplie, et marquée si l'appareil ne convient pas.
+    const dev = st.needs.length ? deviceFitness(st.needs, actor.device) : null;
+    if (dev && !dev.ok) run.offDevice++;
     run.active.delete(st.id);
     run.doneCount++;
     run.done.push({ step: st.id, role: st.role, actor: refOf(actor), startedAt: a.since, endedAt: t, durationMs: t - a.since, preOk: pre.ok });
     if (run.done.length > this.limits.doneSteps) run.done.shift();
-    this.emit({ rec: { ts: t, e: 'step.end', runId: run.id, procedureId: proc.id, step: st.id, role: st.role, actor: refOf(actor), ...(ev.entity ? { entity: ev.entity } : {}), via: ev.kind, ...(ev.unchanged ? { unchanged: true } : {}), pre, post: { ok: true }, durationMs: t - a.since, ...(a.readyAt !== null && a.readyAt !== a.since ? { waitMs: a.readyAt - a.since } : {}), ...(a.attempts ? { attempts: a.attempts } : {}), next: st.next.slice() } });
+    this.emit({ rec: { ts: t, e: 'step.end', runId: run.id, procedureId: proc.id, step: st.id, role: st.role, actor: refOf(actor), ...(ev.entity ? { entity: ev.entity } : {}), via: ev.kind, ...(ev.unchanged ? { unchanged: true } : {}), pre, post: { ok: true }, ...(dev ? { device: ActivityEngine.deviceRecord(dev) } : {}), durationMs: t - a.since, ...(a.readyAt !== null && a.readyAt !== a.since ? { waitMs: a.readyAt - a.since } : {}), ...(a.attempts ? { attempts: a.attempts } : {}), next: st.next.slice() } });
     this.send(run, proc, st, 'done', [], { to: this.audience(run, st), next: st.next.slice() });
     // la suite : les étapes de `next` deviennent actives ; sans suite, ou si les postconditions de la procédure sont vraies : succès
     const procPost = proc.post.length ? this.evalList(proc.post, this.context(actor, null, ev), `post ${proc.id}`).ok : false;
@@ -465,7 +504,7 @@ export class ActivityEngine {
     const proc = this.procs.get(run.procedure);
     run.status = status; run.endedAt = t;
     const pending = [...run.active.values()].map((a) => { const st = proc.steps.get(a.step); return { step: a.step, role: st.role, ready: a.readyAt !== null, ...(a.readyAt === null ? { missing: a.snap.missing } : {}), sinceMs: t - a.since }; });
-    this.emit({ rec: { ts: t, e: 'procedure.end', runId: run.id, procedureId: proc.id, status, actors: [...run.actors.values()], durationMs: t - run.startedAt, steps: run.doneCount, detours: run.detours, ...(run.attempts ? { attempts: run.attempts } : {}), ...(pending.length ? { pending } : {}) } });
+    this.emit({ rec: { ts: t, e: 'procedure.end', runId: run.id, procedureId: proc.id, status, actors: [...run.actors.values()], durationMs: t - run.startedAt, steps: run.doneCount, detours: run.detours, ...(run.attempts ? { attempts: run.attempts } : {}), ...(run.offDevice ? { offDevice: run.offDevice } : {}), ...(pending.length ? { pending } : {}) } });
     this.send(run, proc, null, 'end', [], { result: status, durationMs: t - run.startedAt, steps: run.doneCount });
     run.active.clear();
     this.runs.delete(run.id);
@@ -493,7 +532,11 @@ export class ActivityEngine {
         const f = run.mode === 'individual' ? this.feasibleStep(st, this.resolve([...run.actors.values()][0]) ?? [...run.actors.values()][0]) : this.bestFeasible(st, run);
         a.snap = f;
         const key = JSON.stringify(f.missing);
-        if (f.ok && a.readyAt === null) {
+        if (f.device) {   // lot D : l'appareil de l'acteur a changé (un ordinateur qui entre en VR) ou l'étape n'est pas à sa portée : enregistré seulement quand l'adéquation CHANGE
+          const dk = JSON.stringify(ActivityEngine.deviceRecord(f.device));
+          if (dk !== a.devKey) { a.devKey = dk; this.emit({ rec: { ts: t, e: 'step.device', runId: run.id, procedureId: proc.id, step: st.id, ...(run.mode === 'individual' ? { actor: [...run.actors.values()][0] } : {}), device: ActivityEngine.deviceRecord(f.device) } }); }
+        }
+        if ((f.baseOk ?? f.ok) && a.readyAt === null) {
           a.readyAt = t;
           this.emit({ rec: { ts: t, e: 'step.ready', runId: run.id, procedureId: proc.id, step: st.id, waitMs: t - a.since } });
         }
@@ -572,7 +615,8 @@ export class ActivityEngine {
         return {
           id: r.id, procedure: r.procedure, mode: r.mode, startedAt: r.startedAt, elapsedMs: t - r.startedAt, steps: r.doneCount, total: proc.order.length, detours: r.detours, attempts: r.attempts,
           actors: [...r.actors.values()].map((a) => ({ ...a, name: this.nameOf(a) })),
-          active: [...r.active.values()].map((a) => ({ step: a.step, role: proc.steps.get(a.step).role, sinceMs: t - a.since, ready: a.readyAt !== null, missing: a.snap.missing, blocked: a.blockedSent })),
+          active: [...r.active.values()].map((a) => ({ step: a.step, role: proc.steps.get(a.step).role, sinceMs: t - a.since, ready: a.readyAt !== null, missing: a.snap.missing, blocked: a.blockedSent, ...(a.snap.device && !a.snap.device.ok ? { device: { state: a.snap.device.state, ...(a.snap.device.kind ? { kind: a.snap.device.kind } : {}) } } : {}) })),
+          ...(r.offDevice ? { offDevice: r.offDevice } : {}),
         };
       }),
       recent: this.finished.slice(-20).reverse().map((f) => ({ ...f, actors: f.actors.map((a) => ({ ...a, name: this.nameOf(a) })) })),
@@ -581,7 +625,7 @@ export class ActivityEngine {
 
   /** Les définitions des procédures, compactes : l'enregistrement les embarque pour que l'analyse sache quel est le modèle. */
   definitions() {
-    return [...this.procs.values()].map((p) => ({ id: p.id, mode: p.mode, entry: p.entry, steps: p.order.map((id) => { const s = p.steps.get(id); return { id, role: s.role, action: s.actionText, ...(s.on ? { on: s.on } : {}), next: s.next.slice() }; }) }));
+    return [...this.procs.values()].map((p) => ({ id: p.id, mode: p.mode, entry: p.entry, steps: p.order.map((id) => { const s = p.steps.get(id); return { id, role: s.role, action: s.actionText, ...(s.on ? { on: s.on } : {}), next: s.next.slice(), ...(s.needs.length ? { needs: s.needs.map((c) => ({ ...(c.kinds.length ? { deviceKinds: [...c.kinds] } : {}), ...(c.caps.length ? { requiresCaps: [...c.caps] } : {}), from: c.from })) } : {}) }; }) }));
   }
 
   /** Ce qu'un enregistrement qui démarre doit savoir des exécutions déjà en cours (comme les joueurs déjà connectés). */

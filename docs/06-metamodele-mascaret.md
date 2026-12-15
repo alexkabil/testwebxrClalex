@@ -1121,3 +1121,32 @@ Détail : [15 § 10.8](15-appareil-utilisateur-systeme.md). En bref : `byDevice`
 ### 23.3 Non vérifié
 
 Aucun casque, téléphone ni tablette réels ; l'émulation « tablette » du navigateur intégré n'est pas détectée comme tablette ; VR et AR jamais vus. Défaut préexistant non corrigé : `Property.writableBy` ne tient pas compte des rôles assignés par la scène (voir [15 § 10.9](15-appareil-utilisateur-systeme.md)).
+
+
+## 24. Lot D : réalisé et écarts (stéréotype utilisateur-système, étape 4 : procédures, agents, banc d'essai)
+
+**Une étape de procédure peut exiger un appareil (observé, jamais imposé), une classe d'agent peut en simuler un, l'analyse compare les procédures par appareil et par mode, et le banc d'essai joue « en tant que casque XR » avec un appareil forcé et marqué.** Spécification complète : **[15 § 11](15-appareil-utilisateur-systeme.md)**. L'appareil est maintenant **complet** (étapes 1 à 4) ; il ne donne **jamais** un droit.
+
+### 24.1 Ce qui a été fait
+
+| Élément | Où | Contenu |
+|---|---|---|
+| M1 | `public/js/metamodel.js` | `deviceKinds` / `requiresCaps` sur `Procedure` et `Step` (cumul ET : classes = intersection, capacités = union), `AgentClass.simulates` ; `stepNeeds`, `mergeNeeds`, `deviceFitness` (états `free`, `ok`, `mismatch`, `undeclared`) |
+| Vocabulaire | `public/js/system.js` | `simulatedDevice`, `simulatedLocomotion`, `hasDevice`, `kindLabel` |
+| Procédures | `server/activity.js` | faisabilité avec l'appareil (`baseOk`), `step.start.device`, `step.end.device`, événement `step.device`, `procedure.end.offDevice`, `needs` dans l'en-tête |
+| Agents | `server/agents.js`, `world.js`, `behavior.js`, `index.js` | appareil simulé (fiche, `actor.device`, rôles à `deviceKinds`), locomotion déduite, `speedScale` / `lookSpeed` / `hoverFeedback`, monitoring, `join.simulates` |
+| Analyse | `server/analysis.js` | `procedures[].byDevice`, `runs[].devices`, `byDevice.simulated`, `byDevice.forced`, `offDevice`, colonnes CSV conditionnelles |
+| Banc d'essai | `server/domaincheck-model.js`, `bench.js`, `public/js/admin.js` | 10 constats statiques, participants simulés qui simulent un appareil, billet forcé joué dans le serveur éphémère, menu d'appareil et raccourcis |
+| Session de test | `server/index.js` | marque `forced`, mode forcé qui tient |
+| Client / monitoring | `main.js`, `monitor.js` | badge « appareil FORCÉ », « (forcé) », « (simulé) », tableau « Procédures par appareil et par mode » |
+| XMI | `tools/xmi-lib.mjs` | étiquette `simulates` de «agentClass» (aller-retour identique) ; exigences de procédure hors XMI (pas de profil de procédure) |
+| Exemple | `docs/guide/exemples/labo-casque.*`, `empreinte-agents.mjs`, `comparer-appareils.mjs` | + chapitre 6 § 8 du guide (sorties rejouées) |
+| Tests | `procedure-device.test.mjs` (**132**), `procedure-device-e2e.test.mjs` (**51**), `fixtures/agent-harness.mjs` | voir `npm test` (35 suites) |
+
+### 24.2 Écarts avec la fiche
+
+Détail : [15 § 11.9](15-appareil-utilisateur-systeme.md). En bref : exigences cumulées procédure ET étape ; l'étape n'est **pas** bloquée (seuls les agents l'évitent) ; `simulates` = une des cinq classes (pas un `id` de `devices[]`) ; agent sans `simulates` : rôles tenus comme au lot B ; **mode forcé qui tient** dans une session de test ; exigences de procédure hors XMI. Tests existants modifiés à dessein : `system-e2e.test.mjs` § 7 (champs nouveaux retirés de la comparaison) et `interaction-device.test.mjs` § 9 (`agents.js` lit les réglages) ; aucune attente d'équivalence.
+
+### 24.3 Non vérifié
+
+Aucun casque, téléphone ni tablette réels ; un appareil forcé ou simulé n'est pas un appareil. L'interface d'administration (menu, raccourcis, boutons grisés, billet, badge) a été regardée à la main, pas testée automatiquement. Défaut préexistant non corrigé : `Property.writableBy` ignore les rôles assignés par la scène (§ 23.3).

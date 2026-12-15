@@ -165,3 +165,12 @@ Le domaine peut changer à chaud ([14](14-rechargement-et-bibliotheque-de-domain
 Avec des agents virtuels (scène qui en instancie, ou ajout par l'administration), tout événement dont `uid` est un agent porte `actorKind: "agent"` — **même format que pour un humain**, une clé en plus (`join`, `pose`, `select`, `param`, `teleport`…) —, et deux événements propres apparaissent : `agent.msg`
 (message request / inform) et `agent.state` (état de la machine d'un agent). L'analyse ajoute `users[i].kind: "agent"` et un bloc `agents` qui **compare humains et agents** (par genre ; par procédure : réussite, durée, détours, marche pendant l'exécution) ;
 `joueurs.csv` gagne `actor_kind` **à la fin** s'il y a des agents sans procédure. **Sans agent, rien de cela n'apparaît.** Voir [11 — agents](11-agents.md) § 11.
+
+## Appareil : par appareil, forcé, simulé (lots A et D)
+
+Seulement quand l'enregistrement contient une information d'appareil (`kind` sur `join` / `mode` / `system`, ou `simulates` sur le `join` d'un agent) ; sinon **aucun champ, aucune colonne** de plus. Détail : [15 § 5 et § 11.2](15-appareil-utilisateur-systeme.md).
+
+- `byDevice.byKind[]` (par classe d'appareil et par mode) ; **lot D** : `byDevice.forced` (sessions dont l'appareil est **forcé** par un billet de test) et `byDevice.simulated[]` (agents qui **simulent** un appareil, à part des humains, avec la mention « participants simulés, pas des personnes »).
+- `procedures.procedures[].byDevice` : chaque procédure comparée par classe d'appareil et par mode (exécutions, réussites, issues `success` / `abandoned` / `stopped` / `timeout` / `interrupted`, durée d'une réussite, détours, `offDevice`) ; `runs[].devices`.
+- Événements ajoutés **seulement** pour une étape qui exige un appareil : `step.start.device`, `step.end.device`, `step.device`, `procedure.end.offDevice`. `join.forced`, `join.simulates`.
+- CSV : `device_forced` et `simulates` (joueurs, avant `test`) ; `device_kinds`, `device_modes`, `off_device_steps` (exécutions) — conditionnels.

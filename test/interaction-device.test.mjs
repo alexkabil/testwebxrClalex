@@ -377,7 +377,7 @@ section('9. Analyse statique : aucun droit ne dépend des réglages ; le client 
   const uses = [];
   for (const f of serverFiles) read(`server/${f}`).split(/\r?\n/).forEach((line, i) => { if (/interactionFor|interactionField|hasDeviceInteraction|\.interaction\.byDevice/.test(line.replace(/\/\/.*$/, ''))) uses.push({ f, n: i + 1, line: line.trim() }); });
   const where = [...new Set(uses.map((u) => u.f))].sort();
-  check(where.every((f) => ['index.js', 'domain.js', 'bench.js', 'domaincheck-model.js'].includes(f)), 'seuls index.js (servir), domain.js, bench.js et domaincheck-model.js touchent aux réglages d’interaction', where.join());
+  check(where.every((f) => ['index.js', 'domain.js', 'bench.js', 'domaincheck-model.js', 'agents.js'].includes(f)), 'seuls index.js (servir), domain.js, bench.js, domaincheck-model.js et (lot D) agents.js — un agent qui SIMULE un appareil adapte sa façon d’agir — touchent aux réglages d’interaction', where.join());
   const dec = uses.filter((u) => !/^(import|[A-Za-z_, ]+,$)/.test(u.line) && /\b(mayDo|mayWrite|canDo|isEditor|allowed|forbid|authorize)\b/.test(u.line));
   check(dec.length === 0, 'aucune ligne qui lit les réglages ne décide d’un droit', J(dec));
   check(!/interaction/.test(read('public/js/metamodel.js').split('export function mayDo')[1]?.split('export ')[0] ?? ''), 'mayDo / actionsOf ne lisent aucun réglage d’interaction');

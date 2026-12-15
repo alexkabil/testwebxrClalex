@@ -11,8 +11,8 @@ import { DomainError } from './domain.js';
 import { World } from './world.js';
 import { candidateValues } from './agents.js';
 import { mulberry32, hash32 } from '../public/js/prng.js';
-import { resolveClass, parseStepAction, setPropValue, getPropValue, checkValue, ROLE, resolvedDevices, unreachableRoles, hasDeviceInteraction, INTERACTION_KEYS_BY_DEVICE } from '../public/js/metamodel.js';
-import { KINDS as DEVICE_KINDS } from '../public/js/system.js';
+import { resolveClass, parseStepAction, setPropValue, getPropValue, checkValue, ROLE, resolvedDevices, unreachableRoles, hasDeviceInteraction, INTERACTION_KEYS_BY_DEVICE, stepNeeds, mergeNeeds, deviceFitness, heldFromDevice } from '../public/js/metamodel.js';
+import { KINDS as DEVICE_KINDS, capsFor, kindLabel, simulatedDevice, simulatedLocomotion } from '../public/js/system.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -376,7 +376,7 @@ const LEGACY_DEVICE_RE = /\b(actor|holder|event\.(user|actor|sender))\.device\b(
 const AWARE_DEVICE_RE = /\b(actor|holder|event\.(user|actor|sender))\.device\s*\.|\bevent\.device\b|\bhasCap\s*\(/;
 
 export function checkDevices(ctx, L) {
-  L.info('device-is-declared', 'appareils', 'l’appareil DÉCLARÉ par le client peut RESTREINDRE qui tient un rôle (Role.deviceKinds, lot B), exiger des capacités pour écrire une propriété (Property.editableOn, lot C), ADAPTER l’interface (interaction.byDevice, lot C) et être lu par les expressions (actor.device, event.device, hasCap) ; il ne donne JAMAIS de privilège (l’étape 4 : procédures, agents, « jouer en casque » : pas encore faite : todo/stereotype-utilisateur-systeme.md)');
+  L.info('device-is-declared', 'appareils', 'l’appareil DÉCLARÉ par le client peut RESTREINDRE qui tient un rôle (Role.deviceKinds, lot B), exiger des capacités pour écrire une propriété (Property.editableOn, lot C), ADAPTER l’interface (interaction.byDevice, lot C) et être lu par les expressions (actor.device, event.device, hasCap) ; il ne donne JAMAIS de privilège. Réalisé par l’étape 4 (lot D) : une étape de procédure peut EXIGER un appareil (observé, jamais imposé), un agent peut en SIMULER un (AgentClass.simulates), et le banc permet de jouer en tant qu’un appareil forcé (billet de test)');
   const sources = [];
   const doc = ctx.modelDoc;
   if (isObj(doc)) {
@@ -430,6 +430,46 @@ export function checkDevices(ctx, L) {
       }
     }
   }
+  /* lot D : procédures qui EXIGENT un appareil, agents qui en SIMULENT un */
+  const needSteps = [];
+  if (model) {
+    const offer = devices.length ? devices.map((d) => ({ kind: d.kind, caps: d.capabilities })) : [['computer', 'desktop'], ['smartphone', 'desktop'], ['smartphone', 'ar'], ['tablet', 'desktop'], ['tablet', 'ar'], ['xr-headset', 'desktop'], ['xr-headset', 'vr'], ['xr-headset', 'ar'], ['other', 'desktop']].map(([k, m]) => ({ kind: k, caps: capsFor(k, m) }));   // sans devices[] : les estimations du vocabulaire fermé, pour les couples (classe, mode) qui existent (un ordinateur n’entre pas en VR : il devient un casque)
+    const roleDefs = model.organisation.roles;
+    for (const pr of model.organisation.procedures) for (const st of pr.steps) {
+      const needs = stepNeeds(pr, st);
+      if (!needs.length) continue;
+      const where = `procédure ${pr.id} étape ${st.id}`, merged = mergeNeeds(needs);
+      const txt = [merged.kinds ? `appareil : ${merged.kinds.length ? merged.kinds.map(kindLabel).join(' ou ') : '(aucun)'}` : '', merged.caps.length ? `capacités : ${merged.caps.join(' + ')}` : ''].filter(Boolean).join(' ; ');
+      needSteps.push({ procedure: pr.id, step: st.id, kinds: merged.kinds, caps: merged.caps });
+      L.info('step-device-needs', where, `exige ${txt} (observé : le moteur n’impose rien, il marque l’étape faite depuis un appareil qui ne convient pas ; un agent ne la tente pas)`);
+      if (merged.kinds && !merged.kinds.length) { L.warn('step-device-incompatible', where, 'les exigences d’appareil de la procédure et de l’étape sont incompatibles (aucune classe commune) : aucun appareil ne peut accomplir cette étape', 'alignez deviceKinds de la procédure et de l’étape'); continue; }
+      if (!offer.some((o) => (!merged.kinds || merged.kinds.includes(o.kind)) && merged.caps.every((c) => o.caps.includes(c)))) L.warn('step-device-unsatisfiable', where, `aucun appareil ${devices.length ? 'déclaré (devices)' : 'connu du vocabulaire'} ne peut accomplir cette étape (${txt})${devices.length ? ` ; appareils déclarés : ${devices.map((d) => `${d.id} (${d.kind})`).join(', ')}` : ''}`, devices.length ? 'ajoutez une classe d’appareil qui convient à devices[] (ou relâchez l’exigence)' : 'relâchez l’exigence : aucune classe d’appareil n’a ces capacités');
+      const rd = roleDefs.find((x) => x.id === st.role);
+      if (rd?.deviceKinds?.length && merged.kinds && !merged.kinds.some((k) => rd.deviceKinds.includes(k))) L.warn('step-device-role-conflict', where, `le rôle « ${rd.id} » n’est tenu que depuis ${rd.deviceKinds.map(kindLabel).join(', ')}, alors que l’étape exige ${merged.kinds.map(kindLabel).join(' ou ')} : personne ne peut tenir le rôle depuis un appareil qui convient`, 'alignez Role.deviceKinds et l’exigence de l’étape');
+    }
+    const sceneAgents = (ctx.model && ctx.scene?.agents) || [];
+    for (const ag of model.agents) {
+      const here = sceneAgents.filter((d) => d.class === ag.id);
+      if (!ag.simulates) {
+        if (needSteps.length && (ag.mode ?? 'procedure') === 'procedure') L.warn('agent-no-device-for-needs', `agent ${ag.id}`, 'cet agent ne simule aucun appareil (pas de simulates) : il n’a pas d’appareil, donc il ne tentera pas les étapes qui en exigent un', 'ajoutez simulates à la classe d’agent pour qu’il joue ces étapes depuis un appareil qui convient');
+        continue;
+      }
+      const dev = simulatedDevice(ag.simulates);
+      L.info('agent-simulates', `agent ${ag.id}`, `simule un appareil : ${kindLabel(ag.simulates)} (mode ${dev.mode}) ; se déplace en « ${simulatedLocomotion(dev.caps, ag.locomotion)} »${ag.locomotion && simulatedLocomotion(dev.caps, ag.locomotion) !== ag.locomotion ? ` (la locomotion « ${ag.locomotion}» demandée est impossible pour cet appareil : il la restreint)` : ''} ; ses rôles à deviceKinds suivent cette classe ; aucun droit en plus`);
+      if (ag.locomotion && simulatedLocomotion(dev.caps, ag.locomotion) !== ag.locomotion) L.warn('agent-locomotion-restricted', `agent ${ag.id}`, `la locomotion « ${ag.locomotion} » n’est pas possible depuis ${kindLabel(ag.simulates)} : l’agent se déplacera en « ${simulatedLocomotion(dev.caps, ag.locomotion)} »`, 'retirez locomotion (elle se déduit de l’appareil) ou changez simulates');
+      if (devices.length && !devices.some((d) => d.kind === ag.simulates)) L.warn('agent-simulates-undeclared', `agent ${ag.id}`, `simule ${kindLabel(ag.simulates)}, mais aucune classe d’appareil déclarée (devices) n’est de cette classe : l’agent simule un appareil que le domaine ne prévoit pas`, 'ajoutez une classe d’appareil de ce type à devices[], ou changez simulates');
+      const mine = new Set([ROLE.PARTICIPANT, ...here.map((d) => d.role).filter(Boolean)]);
+      for (const s of ctx.scene?.assignments ?? []) if (s.who === 'any-agent' || here.some((d) => s.who === `agent:ag-${d.id}`)) mine.add(s.role);
+      for (const id of mine) {
+        const rd = roleDefs.find((x) => x.id === id);
+        if (rd && rd.deviceKinds?.length && !heldFromDevice(rd, { device: dev })) L.warn('agent-simulates-role-inactive', `agent ${ag.id}`, `le rôle « ${id} » n’est tenu que depuis ${rd.deviceKinds.map(kindLabel).join(', ')} : l’agent, qui simule ${kindLabel(ag.simulates)}, ne le tient pas`, 'changez simulates, ou Role.deviceKinds');
+      }
+      for (const pr of model.organisation.procedures) for (const st of pr.steps) {
+        const needs = stepNeeds(pr, st);
+        if (needs.length && !deviceFitness(needs, dev).ok && (ag.mode ?? 'procedure') === 'procedure') L.warn('agent-simulates-step-unfit', `agent ${ag.id}`, `ne pourra pas faire l’étape « ${pr.id}.${st.id} » : son appareil simulé (${kindLabel(ag.simulates)}) ne convient pas à ce qu’elle exige`, 'un agent ne tente que les étapes faisables depuis son appareil : c’est voulu s’il sert de point de comparaison');
+      }
+    }
+  }
   const base = deviceRoles.find((r) => r.id === ROLE.PARTICIPANT);
   if (base) L.warn('participant-device-limited', `organisation.roles « ${ROLE.PARTICIPANT} »`, `le rôle de base « ${ROLE.PARTICIPANT} » n’est tenu que depuis ${base.deviceKinds.join(', ')} : un joueur venant d’un autre appareil (ou qui n’en déclare pas : client ancien) n’aura AUCUN droit`, 'réservez plutôt un rôle supplémentaire à l’appareil voulu, et laissez Participant sans restriction d’appareil');
   let legacy = 0, aware = 0;
@@ -445,9 +485,10 @@ export function checkDevices(ctx, L) {
     }
   }
   const n = legacy + aware;
-  L.data = { expressionsScanned: sources.length, deviceDependent: n, legacyForm: legacy, deviceAware: aware, devices: devices.map((d) => ({ id: d.id, kind: d.kind, capabilities: d.capabilities })), deviceRoles: deviceRoles.map((r) => ({ id: r.id, deviceKinds: r.deviceKinds })), usesDevice: deviceRoles.length > 0 || aware > 0 || editableOnCount > 0, interaction: hasDeviceInteraction(model) ? Object.fromEntries(Object.entries(byDevice).map(([k, v]) => [k, Object.keys(v)])) : null, editableOn: editableOnCount, combos: [] };
+  L.data = { expressionsScanned: sources.length, deviceDependent: n, legacyForm: legacy, deviceAware: aware, devices: devices.map((d) => ({ id: d.id, kind: d.kind, capabilities: d.capabilities })), deviceRoles: deviceRoles.map((r) => ({ id: r.id, deviceKinds: r.deviceKinds })), usesDevice: deviceRoles.length > 0 || aware > 0 || editableOnCount > 0 || needSteps.length > 0 || (model?.agents ?? []).some((a) => a.simulates), procedureNeeds: needSteps, simulatingAgents: (model?.agents ?? []).filter((a) => a.simulates).map((a) => ({ id: a.id, simulates: a.simulates })), interaction: hasDeviceInteraction(model) ? Object.fromEntries(Object.entries(byDevice).map(([k, v]) => [k, Object.keys(v)])) : null, editableOn: editableOnCount, combos: [] };
   const nInter = Object.keys(byDevice).length;
-  L.summary = !devices.length && !deviceRoles.length && !n && !nInter && !editableOnCount ? 'aucune classe d’appareil, aucun rôle par appareil, aucune expression ne lit l’appareil, aucun réglage par appareil (statique)'
-    : `${plural(devices.length, 'classe')} d’appareil, ${plural(deviceRoles.length, 'rôle')} par appareil, ${plural(n, 'expression')} lisant l’appareil, ${plural(nInter, 'entrée')} d’interaction par appareil, ${plural(editableOnCount, 'propriété')} à capacité`;
+  const nSim = (model?.agents ?? []).filter((a) => a.simulates).length;
+  L.summary = !devices.length && !deviceRoles.length && !n && !nInter && !editableOnCount && !needSteps.length && !nSim ? 'aucune classe d’appareil, aucun rôle par appareil, aucune expression ne lit l’appareil, aucun réglage par appareil (statique)'
+    : `${plural(devices.length, 'classe')} d’appareil, ${plural(deviceRoles.length, 'rôle')} par appareil, ${plural(n, 'expression')} lisant l’appareil, ${plural(nInter, 'entrée')} d’interaction par appareil, ${plural(editableOnCount, 'propriété')} à capacité${needSteps.length || nSim ? `, ${plural(needSteps.length, 'étape')} exigeant un appareil, ${plural(nSim, 'agent')} simulant un appareil` : ''}`;
   return L;
 }

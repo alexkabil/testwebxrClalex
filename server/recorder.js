@@ -50,7 +50,7 @@ export class Recorder {
     if (snapshot.procedures?.length) this.write({ type: 'procedures', ts: this.cur.startedAt, procedures: snapshot.procedures });   // le modèle des procédures (phase 3) : l'analyse en a besoin
     for (const u of snapshot.users ?? []) {                    // les joueurs DÉJÀ connectés font partie de la session
       const sys = u.system ? { kind: u.system.kind, caps: u.system.caps } : {};   // lot A : appareil déclaré (absent pour un client ancien ou un agent)
-      this.record({ e: 'join', uid: u.uid, name: u.name, color: u.color, device: u.device, ...sys, ...(u.test ? { test: true } : {}), existing: true });
+      this.record({ e: 'join', uid: u.uid, name: u.name, color: u.color, device: u.device, ...sys, ...(u.test ? { test: true } : {}), ...(u.forced ? { forced: true } : {}), ...(u.simulates ? { simulates: u.simulates } : {}), existing: true });
       if (u.mode && u.mode !== 'desktop') this.record({ e: 'mode', uid: u.uid, mode: u.mode, ...sys });
       if (u.pose) this.record({ e: 'pose', uid: u.uid, p: u.pose.p, yaw: u.pose.yaw }, true);
     }

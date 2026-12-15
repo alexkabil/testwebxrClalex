@@ -1,7 +1,7 @@
-# 15 — L’appareil de l’utilisateur (lots A, B et C, étapes 1 à 3 du stéréotype « utilisateur-système »)
+# 15 — L’appareil de l’utilisateur (lots A, B, C et D, étapes 1 à 4 du stéréotype « utilisateur-système »)
 
 Ce document décrit ce que le lot A livre : **savoir de quel système se sert l’utilisateur** (ordinateur, smartphone, tablette, casque XR, autre), l’**enregistrer** et l’**analyser**, pour pouvoir plus tard discriminer interactions et comportements et comparer ces conditions.
-**L’étape 1 ne change aucun comportement** : elle détecte, normalise, enregistre et analyse. **L’étape 2 (lot B, § 9 ci-dessous) met l’appareil dans le modèle** : classes d’appareil, rôles limités à certains appareils, lecture par les expressions — toujours sans jamais donner un privilège. **L’étape 3 (lot C, § 10) adapte l’interaction** : réglages par classe d’appareil (`interaction.byDevice`), propriétés modifiables selon les capacités (`Property.editableOn`), aide par classe et par mode. La conception d’ensemble (rôle, expressions, interaction par appareil…) est dans [todo/stereotype-utilisateur-systeme.md](../todo/stereotype-utilisateur-systeme.md).
+**L’étape 1 ne change aucun comportement** : elle détecte, normalise, enregistre et analyse. **L’étape 2 (lot B, § 9 ci-dessous) met l’appareil dans le modèle** : classes d’appareil, rôles limités à certains appareils, lecture par les expressions — toujours sans jamais donner un privilège. **L’étape 3 (lot C, § 10) adapte l’interaction** : réglages par classe d’appareil (`interaction.byDevice`), propriétés modifiables selon les capacités (`Property.editableOn`), aide par classe et par mode. **L’étape 4 (lot D, § 11) complète l’appareil** : une étape de procédure peut exiger un appareil (observé, jamais imposé), un agent peut en simuler un (`AgentClass.simulates`), l’analyse compare les procédures par appareil et par mode, et « jouer en tant que casque XR » force la déclaration d’une session de test (marquée « forcée »). La conception d’ensemble (rôle, expressions, interaction par appareil…) est dans [todo/stereotype-utilisateur-systeme.md](../todo/stereotype-utilisateur-systeme.md).
 
 ## 1. Deux notions
 
@@ -123,7 +123,7 @@ Quand l’enregistrement contient au moins un `kind` :
 
 ## 8. Hors périmètre du lot A
 
-Ce que le lot A laissait aux étapes suivantes : l’appareil lisible par les expressions (`actor.device`, `hasCap`), `Role.deviceKinds`, l’import XMI du stéréotype `«systemUser»` — **faits au lot B (§ 9)** — ; l’interaction par appareil (étape 3 : **faite au lot C, § 10** ; la représentation par appareil reste à faire), les agents qui simulent un appareil (`simulates`) et le banc d’essai « jouer en tant que casque XR » (étape 4) restent à faire. Distinction entre casques : volontairement absente.
+Ce que le lot A laissait aux étapes suivantes : l’appareil lisible par les expressions (`actor.device`, `hasCap`), `Role.deviceKinds`, l’import XMI du stéréotype `«systemUser»` — **faits au lot B (§ 9)** — ; l’interaction par appareil (étape 3 : **faite au lot C, § 10** ; la représentation par appareil reste à faire), les agents qui simulent un appareil (`simulates`) et le banc d’essai « jouer en tant que casque XR » (étape 4 : **faits au lot D, § 11**). Distinction entre casques : volontairement absente.
 
 ## 9. Lot B : l’appareil dans le modèle (étape 2)
 
@@ -331,3 +331,115 @@ Les deux suites **échouent** sur le code du lot B (vérifié : l’une ne s’i
 - **Jamais essayé** : casque, téléphone, tablette réels. Vérifié à la main dans le navigateur intégré : ordinateur (info-bulle, saisie de texte, écriture acceptée), émulation **mobile** 375 × 812 (réglages reçus, info-bulle agrandie, lignes « manettes » cachées, aide tactile, réticule `pointing: 'ray'`), refus par capacité et message du journal, info-bulle en lecture seule avec la capacité qui manque. **Non vu** : l’émulation « tablette » (768 px) du navigateur n’est pas détectée comme tablette (agent de bureau → `computer`) ; **jamais vus** : VR et AR réels (aide en toast, pupitre à `panelHeight`, marche à `speedScale`), le retour de survol supprimé (halo, impulsion), `pointing: 'ray'` en cliquant sur un objet. Ces points ne sont vérifiés que par lecture de code et par les tests de protocole.
 - **Défaut préexistant, non corrigé** : `World.setParam` (et l’info-bulle, via `me.roles`) ne tiennent pas compte des rôles **assignés par la scène** (`assignments`) pour `Property.writableBy` : seul le rôle de session (`Participant`, `Editeur`) compte, alors que `allowedActions` tient compte des affectations. Une propriété réservée à `Operateur` (affecté à tous par la scène) n’est donc pas modifiable par un joueur ; l’exemple `labo-interaction` y échappe en ajoutant `Participant` à `writableBy` de la Note.
 - Un agrandissement de l’info-bulle de 1,6 fois débordait de l’écran d’un téléphone de 375 px : l’exemple retient 1,4 (la borne du réglage reste 3 ; c’est au domaine de choisir).
+
+## 11. Lot D : procédures, agents et banc d’essai (étape 4) — l’appareil est complet
+
+> **Règle inchangée** : l’appareil est **déclaré** par le client (donc falsifiable), **forcé** par un billet de test, ou **simulé** par un agent (fixé par le modèle). Dans les trois cas il **retire** un rôle, **adapte**, **marque** ; il ne donne **jamais** un droit. **Sans domaine qui déclare ces champs, le comportement est identique à celui d’avant** (suites d’équivalence et suites e2e existantes inchangées, à une exception près justifiée au § 11.10).
+
+### 11.1 Une étape (ou une procédure) peut exiger un appareil
+
+```json
+{ "id": "InspectionVR", "deviceKinds": ["xr-headset"], "steps": [
+  { "id": "Prendre", "role": "Operateur", "action": "user.select", "on": "Lentille", "requiresCaps": ["pointer:ray6dof"], "next": ["Inspecter"] },
+  { "id": "Inspecter", "role": "Operateur", "action": "setProperty:regle", "on": "Lentille", "next": [] } ] }
+```
+
+| Champ | Règle |
+|---|---|
+| `deviceKinds` (procédure ou étape) | classes d’appareil (**les cinq du vocabulaire fermé**, pas les `id` de `devices[]` : comme `Role.deviceKinds`) depuis lesquelles on peut l’accomplir ; inconnue : **erreur** `…deviceKinds[i]` avec le vocabulaire ; doublon : avertissement |
+| `requiresCaps` (procédure ou étape) | capacités (liste blanche du § 1) que l’appareil doit **toutes** déclarer ; inconnue : **erreur** |
+| cumul | l’exigence d’une étape = celle de la **procédure ET** celle de l’**étape** : classes = **intersection** des listes non vides, capacités = union. Une étape ne peut donc qu’**ajouter** une exigence, jamais lever celle de sa procédure ; une intersection vide = aucun appareil ne convient (signalé par le banc) |
+| absent ou vide | aucune exigence : **aucune clé** dans le domaine normalisé, **aucun champ** dans les événements |
+
+**Ce que fait le moteur de procédures** (`server/activity.js`) — l’étape reste **observée**, le moteur **n’impose rien** (le TODO « enforcement des procédures » est inchangé) :
+
+- `feasibleStep` : un appareil qui ne convient pas rend l’étape **non faisable pour cet acteur** (`ok: false`, détail `kind: 'device'`, texte lisible : « *appareil requis : casque XR (appareil de l’acteur : ordinateur / desktop)* », « *capacité requise : text-input (… il manque text-input)* », « *… (appareil non déclaré)* ») ; `baseOk` / `baseMissing` donnent la faisabilité **sans** l’appareil. Le panneau « Tâche en cours » du joueur le lit (message `step`, clé `missing`) ; un **agent** ne choisit que des étapes faisables : il **reste bloqué**, avec la raison.
+- La **précondition** (`pre`) ne parle pas de l’appareil : « prête » (`readyAt`, `step.ready`, `step.blocked`) reste *rôle + préconditions* ; l’appareil se lit à part.
+- Si l’acteur **fait quand même** l’action, l’étape est **accomplie** (observée) et **marquée**.
+- États de l’appareil (`deviceFitness`, fonction pure de `metamodel.js`) : `free` (pas d’exigence), `ok`, `mismatch` (classe hors liste ou capacité manquante), `undeclared` (appareil `null` : client ancien ; ou **agent qui ne simule rien** : **échec fermé**, jamais « convient »).
+- **Enregistrement** (champs ajoutés **seulement** pour une étape qui exige un appareil) : `step.start.device` et `step.end.device` = `{ ok, state, kind?, mode?, needs?: { kinds?, caps? }, missing? }` ; événement **`step.device`** quand l’adéquation **change** en cours d’étape (un ordinateur qui entre en VR) ; `procedure.end.offDevice` = nombre d’étapes accomplies depuis un appareil qui ne convenait pas (seulement s’il y en a) ; en-tête `procedures` : `steps[].needs` (`[{ deviceKinds?, requiresCaps?, from: 'procedure' | 'step' }]`). Journal du serveur : la ligne de blocage et d’exécution existantes ; le texte de l’appareil est dans `missing`.
+
+### 11.2 Analyse : comparer ordinateur / casque sur la même tâche
+
+`server/analysis.js` (fonctions pures ; **rien n’est ajouté** sans information d’appareil dans l’enregistrement) :
+
+- `procedures.procedures[].byDevice.byKind[]` : par **classe d’appareil** puis par **mode** (`modes[]`) : `runs`, `success`, `successRate`, **`outcomes`** (`success`, `abandoned`, `stopped`, `timeout`, `interrupted`), `durationSec` (n, moyenne, min, max d’une réussite), `detours`, `detoursPerRun`, `offDevice` (seulement si le domaine exige un appareil), `forcedRuns` (seulement s’il y en a). Une exécution compte pour l’appareil de son acteur **au moment où elle commence** ; `runs[].devices` = `[{ id, kind, mode, simulated?, forced? }]`.
+- **Agents qui simulent** : lignes à part (`simulated: true`, classe simulée) — **jamais fondues** aux humains de la même classe ; un agent qui ne simule rien reste dans « `agent` ». `byDevice.simulated[]` (même forme que `byKind`) et `simulatedNote`.
+- **Marque « forcé »** : `byDevice.forced = { users, ids, note }`, `byKind[].forcedUsers`, `users[].forced`, `users[].system.forced`, `procedures[].byDevice…forcedRuns`. `?excludeTest=1` (lot 3) retire ces sessions de tout.
+- CSV : `usersCsv` ajoute **`device_forced`** et **`simulates`** (après les colonnes d’appareil, avant `test`, **seulement** s’il y a une session forcée / un agent qui simule) ; `procedureRunsCsv` ajoute **`device_kinds`** (`simulé:<classe>` pour un agent), **`device_modes`**, **`off_device_steps`** (seulement avec des informations d’appareil).
+- Monitoring : section **« Procédures par appareil et par mode »** ; lignes « (simulé) » ; « (forcé) » dans la table des clients et le tableau par appareil.
+
+### 11.3 Agents : `AgentClass.simulates`
+
+`"simulates": "xr-headset"` (une des cinq classes ; hors vocabulaire : **erreur** `agents[i].simulates`). L’appareil simulé est `simulatedDevice(classe)` = `{ kind, mode, caps }` (un casque simule la **VR**, les autres la page 2D ; capacités = `capsFor`). **Fixé par le modèle** : jamais un client.
+
+| Ce que l’appareil simulé change | Règle |
+|---|---|
+| `actor.device`, `event.device`, `hasCap` | l’appareil simulé (comme pour un joueur ; sans `simulates` : `null`, comme avant) |
+| **locomotion** | sans `locomotion` déclarée : **téléportation** si l’appareil a `locomotion:teleport` (casque), sinon **marche**. Avec une locomotion déclarée : gardée si l’appareil la permet, sinon l’appareil **restreint** (un « ordinateur » qui déclare `teleport` marche : avertissement du moteur et du banc) |
+| `interaction.byDevice` | `speedScale` (vitesse), `lookSpeed` (vitesse de rotation), `hoverFeedback: false` (l’agent ne pointe pas avant de sélectionner) ; **aucun tirage aléatoire de plus** |
+| procédures | l’agent ne tente que les étapes faisables depuis son appareil (§ 11.1) |
+| rôles | un rôle à `deviceKinds` n’est tenu que si l’agent simule une classe de la liste (**même filtre que pour un joueur**) ; **sans `simulates` : tenu comme au lot B** (pas d’appareil). Règle explicite, documentée et testée : **le filtre ne peut qu’ôter** un rôle (monotonie vérifiée sur plus de 500 combinaisons : ni rôle ni action de plus). Pour qu’un rôle ne soit **jamais** tenu par un agent, utilisez `actorKind: "human"` |
+| `Property.editableOn` | l’écriture d’un agent qui simule est soumise aux capacités simulées (refus `forbidden` / `capability`, comme un joueur) |
+
+`user.simulates` (classe) et `user.system = { …, simulated: true }` sont posés par `agents.js` ; `world.js` lit l’appareil par `hasDevice(u)` / `deviceOf(u)` (**une** fonction chacun). Monitoring : `agents[].simulates`, `locomotion` ; `users[].system.simulated` (jamais `declared`). **Jamais diffusé aux joueurs** (`join`, `user` inchangés). Enregistrement : `join.simulates` (et **pas** de `kind` : ce n’est pas un appareil déclaré).
+
+**Déterminisme.** Un domaine d’agents **sans** `simulates` : même trace qu’avant (empreinte de `domains/monde-agents` : `26fcf322`, 98 actions, calculée **sur le code du lot C** puis sur le lot D : identique). Un exemple **avec** `simulates` : `docs/guide/exemples/labo-casque`, `Calibrer`, `poste1` + `casque1`, 60 s d’horloge simulée : **`615ff158`**, 6 actions (`node docs/guide/exemples/empreinte-agents.mjs docs/guide/exemples/labo-casque Calibrer poste1,casque1 60`). Un agent « ordinateur » qui marche déjà donne la **même** trace avec ou sans `simulates: "computer"` (testé).
+
+### 11.4 « Jouer en tant que casque XR » (banc d’essai)
+
+Le billet du lot 3 portait déjà un appareil et un mode ; le lot D le **complète** :
+
+- **Marque « forcé »** : `join.forced: true` (avec `test: true`), badge « *SESSION DE TEST · rôle : … · appareil FORCÉ : casque XR / vr* », ligne **TEST · appareil forcé** et « (forcé) » dans le monitoring, `byDevice.forced` dans l’analyse (§ 11.2).
+- **Le mode forcé tient** : un message `mode` du client ne change plus **ni la classe ni le mode** de l’appareil forcé (avant : le mode suivait le client) ; le mode d’affichage réel (`user.mode`) suit toujours le vrai client ; l’enregistrement garde le mode forcé.
+- **Aucun droit de plus** (testé de bout en bout) : forcer un **smartphone** avec le rôle `Operateur` (limité aux ordinateurs et casques) donne **aucune** action ; forcer un casque donne ceux d’`Operateur`.
+- **Pas de forçage en dehors du billet** : un client ordinaire (faux billet, `forced`, `test` dans `hello` ou `mode`) n’obtient ni session de test ni appareil forcé (testé). Le billet n’est créé que par un **MetaAdmin** (lot 3) ; sur un serveur qui sert de vraies personnes, un MetaAdmin peut créer un billet pour **sa propre** session : elle est marquée « test » et exclue à la demande de l’analyse. Limite assumée : rien n’interdit à un MetaAdmin de le faire sur le serveur en service (c’est le rôle ; pas de variable d’environnement « production » dans ce projet).
+- **Interface** (`public/js/admin.js`) : menu « Appareil » en français, chaque entrée marquée **(forcé)**, mode proposé selon l’appareil (casque → VR), **raccourcis « en tant que ordinateur / smartphone / tablette / casque XR / autre appareil »** ; tous **grisés** tant que le niveau MetaAdmin n’est pas atteint, qu’aucun rôle n’est coché ou que le domaine en service n’est pas celui du rapport ; le billet affiché dit « appareil FORCÉ : … ».
+
+### 11.5 Banc d’essai : couche « appareils » et parties dynamiques
+
+- **Statique** (`checkDevices`) : `step-device-needs` (information), `step-device-unsatisfiable` (**aucun appareil déclaré — ou, sans `devices[]`, aucun couple classe / mode du vocabulaire — ne peut accomplir l’étape**), `step-device-incompatible` (intersection vide), `step-device-role-conflict` (le rôle de l’étape n’est tenu que depuis des appareils que l’étape exclut), `agent-simulates` (information), `agent-simulates-undeclared` (**agent `simulates` incohérent avec `devices[]`** : aucune classe déclarée n’est de cette classe), `agent-locomotion-restricted`, `agent-simulates-role-inactive` (un rôle de l’agent n’est pas tenu depuis l’appareil qu’il simule), `agent-simulates-step-unfit` (il ne pourra pas faire une étape : voulu s’il sert de comparaison), `agent-no-device-for-needs` (agent en mode `procedure` sans `simulates` alors que des étapes exigent un appareil).
+- **Dynamique** : (1) **procédures** : une procédure dont des étapes exigent un appareil est jouée par un participant simulé qui **simule** un appareil qui convient (le premier du vocabulaire qui satisfait toutes ses étapes : `BancEssai-<classe>`, copie temporaire) ; `procedure-device-played` ; (2) **agents** : chaque classe qui simule est observée (`simulates` et locomotion servis = ceux du modèle : `agent-simulates-ok` / `agent-simulates-mismatch`) ; les agents de la scène reçoivent le **rôle** que la scène leur donne (sans lui un agent « Operateur » restait inerte) ; (3) **appareils** : un **billet forcé** (casque en VR, ordinateur) est créé et consommé dans le serveur éphémère : appareil appliqué et marqué, droits = ceux du modèle, jamais plus (`device-forced`, `device-forced-not-applied`, `device-forced-rights-mismatch`, `device-forced-privilege`).
+
+### 11.6 XMI
+
+`AgentClass.simulates` : étiquette de **«agentClass»** (`simulates`, une classe du vocabulaire ; inconnue : avertissement `device-kind`, valeur retirée), **aller-retour identique** (`test/xmi.test.mjs` vert). Les **procédures n’ont pas de profil XMI** (déjà le cas avant ce lot : une `Activity` UML n’est pas convertie, [08](08-profil-uml-et-import-xmi.md)) : `deviceKinds` / `requiresCaps` d’étape **restent dans le M1 JSON** ; ce n’est pas une perte nouvelle.
+
+### 11.7 Exemple et guide
+
+`docs/guide/exemples/labo-casque.*` : `Calibrer` (tous appareils), `InspectionVR` (exige un casque), `OperateurPoste` (simule un ordinateur), `OperateurCasque` (simule un casque XR), jouable dans le banc d’essai. Scénario rejoué (empreintes, tableau poste / casque, banc, « jouer en tant que casque XR ») : [guide, chapitre 6 § 8](guide/06-roles-droits-appareils.md#8-comparer-un-poste-et-un-casque-avec-des-participants-simulés-lot-d), avec `docs/guide/exemples/empreinte-agents.mjs` et `docs/guide/exemples/comparer-appareils.mjs`.
+
+### 11.8 Tests
+
+| Suite | Vérifie |
+|---|---|
+| `test/procedure-device.test.mjs` (**132**) | vocabulaire partagé (`simulatedDevice`, `simulatedLocomotion`, `hasDevice`) ; validation (chemins, causes, doublons, clés voisines) ; `stepNeeds` / `mergeNeeds` / `deviceFitness` ; moteur (observé, marqué, `step.device`, agents, rien sans exigence) ; **monotonie des droits** (> 500 combinaisons) ; agents (locomotion, vitesse, survol, empreintes) ; analyse (par appareil et par mode, forcé, simulé, CSV, **rien sans appareil**) ; banc statique ; XMI ; analyse statique du code |
+| `test/procedure-device-e2e.test.mjs` (**51**) | serveur éphémère : ordinateur / casque / smartphone / client ancien, agents « ordinateur » et « casque », billets forcés (casque, smartphone), client rusé, enregistrement brut, analyse et CSV, **banc complet sur `labo-casque`**, et `monde-agents` sans rien de nouveau |
+| `test/fixtures/agent-harness.mjs` | moteur d’agents + moteur de procédures + « serveur en miniature » à horloge simulée (calcul des empreintes) |
+
+Les deux suites **échouent** sur le code du lot C (vérifié : la première ne s’importe pas ; la seconde échoue 9 vérifications sur 26 puis s’arrête).
+
+### 11.9 Écarts avec la fiche et décisions prises en route
+
+1. **`deviceKinds` / `requiresCaps` sur la procédure ET l’étape**, cumulés (ET) : la fiche disait « une étape et/ou une procédure ».
+2. **Procédure non imposée** : l’étape non faisable pour un acteur n’est pas bloquée au niveau du moteur ; elle l’est seulement pour les **agents** (qui ne choisissent que des étapes faisables) et signalée aux humains.
+3. **`simulates` ne reprend pas les `id` de `devices[]`** : une des cinq classes (comme `Role.deviceKinds`) ; le mode et les capacités sont ceux de `capsFor` (estimations), pas ceux d’une classe de `devices[]`.
+4. **Agent sans `simulates` : rôles à `deviceKinds` tenus comme au lot B** (inchangé : sinon l’équivalence casserait) ; **avec** `simulates` : le filtre s’applique (strictement plus restrictif).
+5. **Le mode forcé tient** (§ 11.4) : changement du lot 3, sans effet hors session de test.
+6. **Billet « jouer en tant que »** : pas de nouveau protocole ; le menu d’appareil et les raccourcis sont de l’interface.
+7. **Représentation par appareil (niveaux de qualité)** : toujours pas faite (hors étape 4).
+
+### 11.10 Tests existants modifiés à dessein
+
+- `test/system-e2e.test.mjs` § 7 (« l’analyse sans appareil == l’analyse avec appareil, moins les champs nouveaux ») : on retire aussi les champs **nouveaux** `procedures[].byDevice` et `runs[].devices` (la comparaison par appareil d’une procédure est justement ce que le lot ajoute quand l’enregistrement contient un appareil).
+- `test/interaction-device.test.mjs` § 9 : `agents.js` rejoint la liste des fichiers qui lisent `interactionFor` (un agent qui simule adapte sa vitesse, son regard et son survol).
+- `test/guide.test.mjs` : nouvelle section 8 (scripts et empreintes du guide), ajouts seulement.
+
+Aucune attente de `test/equivalence.test.mjs` ni des autres suites e2e n’a changé.
+
+### 11.11 Non vérifié, défauts en route
+
+- **Jamais essayé** : casque, téléphone, tablette réels (un « casque forcé » ou « simulé » n’est ni l’un ni l’autre : c’est une déclaration ou un script). L’interface d’administration (menu, raccourcis, boutons grisés, billet, badge, monitoring, tableau « Procédures par appareil ») a été **regardée à la main** dans le navigateur intégré ; **non testée automatiquement** (seul le protocole l’est).
+- **Défaut préexistant, non corrigé** : `World.setParam` ne tient pas compte des rôles **assignés par la scène** pour `Property.writableBy` (§ 10.9) : l’exemple `labo-casque` y échappe en ajoutant `Participant` à `writableBy` (le droit d’agir reste celui d’`Operateur`, via `allowedActions`).
+- Un agent sans `simulates` (mode `procedure`) ne fait **aucune** étape qui exige un appareil : voulu, signalé par le banc (`agent-no-device-for-needs`).
+- Rien n’interdit à un MetaAdmin de forcer un appareil sur un serveur en service (limite assumée, § 11.4).

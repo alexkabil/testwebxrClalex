@@ -99,6 +99,17 @@ La progression est celle de MASCARET : structure (VEHA, phases 0–1) → compor
 - **Charge** : agents mesurés une fois hors réseau (20 agents, tick médian 1,6 ms, p95 9,4 ms) ; rien de mesuré sur un PC modeste ni avec le serveur réseau complet.
 - **Interface d'administration** : vérifiée à la main ; pas de test automatisé de l'interface, seulement du protocole.
 
+## 5 bis. Les lots transverses (après les phases)
+
+| Lot | Contenu | Où |
+|---|---|---|
+| 1 | rechargement à chaud, bibliothèque de domaines | [14](14-rechargement-et-bibliotheque-de-domaines.md) |
+| 2 | droits par rôle (`allowedActions`) | [16](16-droits-par-role.md) |
+| 3 | banc d'essai de domaine, rôle MetaAdmin, billets « jouer en tant que » | [17](17-banc-d-essai-metaadmin.md) |
+| A à D | **l'appareil de l'utilisateur** : A déclaration, enregistrement et analyse ; B `devices[]`, `Role.deviceKinds`, `actor.device`, `hasCap` ; C `interaction.byDevice`, `editableOn`, client adapté ; **D** étapes de procédure qui exigent un appareil, `AgentClass.simulates`, analyse par appareil, « jouer en tant que casque XR » | [15](15-appareil-utilisateur-systeme.md) § 9 à 11 |
+
+L'appareil est **complet** depuis le lot D (étapes 1 à 4) ; règle invariante : **l'appareil déclaré, forcé ou simulé ne donne jamais un droit**. À vérifier : casque, téléphone et tablette réels.
+
 ## 6. Pour la suite
 
 Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6 optionnelle, non lancée), ~~application de `Role.allowedActions`~~ (fait au lot 2, [16](16-droits-par-role.md)), vérification en casque et sur plusieurs machines. Côté appareil de l'utilisateur : étape 1 faite (lot A, [15](15-appareil-utilisateur-systeme.md)), **étape 2 faite (lot B : `devices[]`, `Role.deviceKinds`, `actor.device` / `event.device` / `hasCap`, `«systemUser»`, [15](15-appareil-utilisateur-systeme.md) § 9)**, **étape 3 faite (lot C : `interaction.byDevice`, `Property.editableOn`, client adapté, aide par classe et mode, [15](15-appareil-utilisateur-systeme.md) § 10)** ; restent les procédures, agents et banc d'essai « jouer en tant que casque » (étape 4).

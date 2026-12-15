@@ -1,7 +1,7 @@
 // État partagé : objets interactifs, utilisateurs, couleurs, sélection (autorité serveur).
 import { SHAPES, defaultObject, defaultMaterial, defaultAnim, sanitizeObject, sanitizeExp, defaultSettings, sanitizeSettings, LEGACY_CLASS, CLASS_ID } from '../public/js/shared.js';
 import { checkValue, coerceValue, getPropValue, setPropValue, actorRef, rolesForSession, ROLE, inactiveRolesOf } from '../public/js/metamodel.js';
-import { deviceOf } from '../public/js/system.js';
+import { deviceOf, hasDevice } from '../public/js/system.js';
 import { Domain } from './domain.js';
 
 import { createHash } from 'node:crypto';
@@ -451,12 +451,12 @@ export class World {
   /**
    * L'acteur (humain OU agent) d'un joueur connecté : { kind, id, roles, device? }. Les rôles viennent de ses droits (Participant, + Editeur).
    * Lot B : un JOUEUR HUMAIN porte `device` (son appareil déclaré, normalisé ; `null` s'il n'en a pas déclaré) : `Role.deviceKinds` ne s'applique qu'aux acteurs qui ont cette clé.
-   * Un agent n'a pas d'appareil (pas de clé : ses rôles sont tenus comme avant) ; il en aura un seulement s'il en simule un (étape 4).
+   * Un agent n'a pas d'appareil (pas de clé : ses rôles sont tenus comme avant) ; il en a un SEULEMENT s'il en simule un (lot D : `AgentClass.simulates`) : ses rôles à `deviceKinds` ne sont alors tenus que depuis cette classe.
    */
   actorOf(userId) {
     const u = this.users.get(userId);
     const a = { ...actorRef(u?.actorKind ?? 'human', userId), roles: u ? this.rolesOf(u) : [] };
-    if (u && u.actorKind !== 'agent') a.device = deviceOf(u);
+    if (u && hasDevice(u)) a.device = deviceOf(u);   // lot D : un agent qui SIMULE un appareil en a un ; un autre non
     return a;
   }
 

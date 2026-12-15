@@ -477,3 +477,97 @@ $env:DOMAIN = "docs/guide/exemples/labo-interaction.xrm.json"; npm start
 Puis ouvrez la page sur un ordinateur, et sur un smartphone (ou l’émulation mobile du navigateur : l’info-bulle y est 1,4 fois plus grande, l’aide parle de toucher, le tableau « Commandes » n’a plus les lignes de manettes). Le banc d’essai ([chapitre 7d](07d-tester-un-domaine.md)) **avertit** d’un réglage inconnu et d’une propriété qu’aucun appareil déclaré ne peut modifier, et rejoue les refus par capacité.
 
 **À retenir** : les réglages ne viennent que du **domaine** (un client qui joint des « réglages » à sa déclaration n’en reçoit aucun) ; ils sont servis **par appareil**, jamais en bloc ; l’aide du bas de l’écran suit **la classe et le mode** (clavier / souris, toucher, manettes en VR, AR) même sans domaine. Ce qui reste à faire : étapes de procédure soumises à l’appareil et « jouer en tant que casque » ([chapitre 10](10-limites-et-suite.md)). Détail de conception : [docs/15 § 10](../15-appareil-utilisateur-systeme.md).
+
+## 8. Comparer un poste et un casque, avec des participants simulés (lot D)
+
+Le domaine `docs/guide/exemples/labo-casque` (variante de `labo-appareils`) pousse l’appareil jusqu’au bout : une **procédure qui exige un appareil**, des **agents qui simulent un appareil**, et un banc d’essai qui sait **jouer en tant que casque XR**. Tout ce qui suit est rejoué avec des **participants simulés : ce ne sont pas des personnes**, et aucun casque réel n’a été utilisé.
+
+> **La règle ne change pas.** L’appareil est **déclaré** (ou, pour un agent, **simulé** par le modèle) : il retire un rôle, adapte, **marque** — il ne donne **jamais** un droit. Une étape qui « exige » un appareil est **observée**, pas imposée.
+
+**1. Exiger un appareil dans une procédure** (extrait de `labo-casque.xrm.json`) :
+
+```json
+{ "id": "InspectionVR", "deviceKinds": ["xr-headset"], "steps": [
+  { "id": "Prendre",   "role": "Operateur", "action": "user.select", "on": "Lentille", "requiresCaps": ["pointer:ray6dof"], "next": ["Inspecter"] },
+  { "id": "Inspecter", "role": "Operateur", "action": "setProperty:regle", "on": "Lentille", "pre": ["self.holder = actor"], "next": [] } ] }
+```
+
+`deviceKinds` (classes du vocabulaire fermé) et `requiresCaps` (capacités) se posent sur la **procédure** (toutes ses étapes) ou sur une **étape** ; les deux s’ajoutent (une étape ne peut pas lever l’exigence de sa procédure). Ce que le moteur fait :
+
+| Situation | Ce qui se passe |
+|---|---|
+| l’appareil convient | rien de plus |
+| l’appareil ne convient pas (un ordinateur sur une étape « casque ») | le joueur lit « *appareil requis : casque XR (appareil de l’acteur : ordinateur / desktop)* » dans sa carte de tâche ; **s’il fait l’action, l’étape est accomplie** et **marquée** (`step.end.device.ok = false`, `offDevice` dans `procedure.end`) |
+| appareil non déclaré (client ancien) | « appareil non déclaré » : jamais « convient » |
+| **agent** | un agent ne tente que les étapes faisables depuis son appareil : il reste **bloqué**, avec la raison |
+
+**2. Des agents qui simulent un appareil** (`AgentClass.simulates`, l’une des cinq classes) :
+
+```json
+{ "id": "OperateurPoste",  "mode": "procedure", "simulates": "computer",   "perception": { "radius": 30, "fov": 360 } },
+{ "id": "OperateurCasque", "mode": "procedure", "simulates": "xr-headset", "perception": { "radius": 30, "fov": 360 } }
+```
+
+Un agent « casque » **se téléporte** (capacité `locomotion:teleport`), un agent « ordinateur » **marche** ; `actor.device` et `hasCap` lisent l’appareil simulé ; `interaction.byDevice` adapte sa vitesse (`speedScale`), son regard (`lookSpeed`) et le retour de survol (`hoverFeedback`). **Aucun droit en plus** : un rôle limité aux casques n’est tenu que par l’agent qui simule un casque (sans `simulates`, comme avant : pas d’appareil, rôles tenus comme avant).
+
+**3. L’empreinte** — même scène, même graine, même horloge simulée, même suite d’actions. Rejouez (sans serveur) :
+
+```powershell
+node docs/guide/exemples/empreinte-agents.mjs domains/monde-agents TrouverLesCibles scene,verif1,veilleur1 90
+node docs/guide/exemples/empreinte-agents.mjs docs/guide/exemples/labo-casque Calibrer poste1,casque1 60
+```
+
+Sortie rejouée (Windows, Node 26) :
+
+```text
+Robbie         simule : (rien)                locomotion : walk     actions : 4
+Verif          simule : (rien)                locomotion : walk     actions : 93
+Veilleur       simule : (rien)                locomotion : walk     actions : 1
+{"hash":"26fcf322","actions":98,"ends":"TrouverLesCibles:success"}
+
+Poste simulé   simule : computer / desktop    locomotion : walk     actions : 3
+Casque simulé  simule : xr-headset / vr       locomotion : teleport actions : 3
+{"hash":"615ff158","actions":6,"ends":"Calibrer:success,Calibrer:success"}
+```
+
+La première empreinte (`26fcf322`, 98 actions) est **celle d’avant le lot D** : un domaine d’agents **sans** `simulates` n’a pas bougé. La seconde (`615ff158`) est celle de l’exemple **avec** `simulates`.
+
+**4. Comparer sur un serveur** — lancez le domaine, puis le script (la procédure `Calibrer` est la même pour les deux appareils) :
+
+```powershell
+$env:DOMAIN = "docs/guide/exemples/labo-casque.xrm.json"; npm start
+node docs/guide/exemples/comparer-appareils.mjs --serveur http://localhost:8080 --repetitions 3
+```
+
+Sortie rejouée (les durées varient d’une exécution à l’autre : l’horloge est réelle) :
+
+```text
+« InspectionVR » : Poste VR (simule : computer) est « blocked » (Prendre (blocked)).
+
+Par appareil (participants SIMULÉS, pas des personnes) :
+procédure      appareil simulé       exécutions  réussies  durée d’une réussite (s)  hors appareil
+Calibrer       computer (simulé)             3         3                       5.1              –
+Calibrer       xr-headset (simulé)           3         3                       2.0              –
+InspectionVR   computer (simulé)             1         0                         –              –
+InspectionVR   xr-headset (simulé)           1         1                       2.0              0
+```
+
+Lecture : sur la même tâche, l’agent qui **marche** met environ 5 s, celui qui **se téléporte** 2 s ; l’agent « ordinateur » ne tente pas l’étape « casque » (bloqué, une exécution non réussie) ; l’agent « casque » la réussit, sans étape « hors appareil ». Dans le monitoring, la section **« Procédures par appareil et par mode »** donne le même tableau (réussites, abandons, durée, détours, étapes faites depuis un appareil qui ne convenait pas) ; les agents qui simulent forment des lignes « (simulé) », **jamais mélangées** aux humains. Ces chiffres décrivent des **programmes**, pas des personnes.
+
+**5. Le banc d’essai** (`npm run bench -- docs/guide/exemples/labo-casque.xrm.json --layers procedures,agents,appareils`) en sortie, abrégée :
+
+```text
+✔ Procédures — ok : 2 procédures, 4 étapes analysée(s)
+    info   [procédure InspectionVR] jouée par des participants simulés qui simulent : casque XR (la procédure exige un appareil ; participants simulés, pas des personnes)
+✔ Agents — ok : 2 classes d’agent, 2 agents dans la scène
+    info   [agent OperateurCasque (« Banc OperateurCasque », mode procedure)] simule casque XR et se déplace en « teleport » comme le modèle le prévoit (participant simulé, pas une personne)
+⚠ Appareils — avertissement : 2 classes d’appareil, 1 rôle par appareil, …, 2 étapes exigeant un appareil, 2 agents simulant un appareil
+    avert. [agent OperateurPoste] ne pourra pas faire l’étape « InspectionVR.Prendre » : son appareil simulé (ordinateur) ne convient pas à ce qu’elle exige
+    info   [appareils] « jouer en tant que » joué dans le serveur éphémère (rôle Participant) : casque XR/vr forcé, ordinateur/desktop forcé — appareil imposé par un billet, marqué « test » ; droits identiques à ceux du modèle, jamais plus
+```
+
+L’avertissement sur l’agent « ordinateur » est **voulu** ici (c’est le point de comparaison). Le banc signale aussi une procédure qu’**aucun appareil déclaré** ne peut accomplir et un agent qui simule un appareil que `devices[]` ne prévoit pas.
+
+**6. Jouer en tant que casque XR** — dans l’administration au niveau **MetaAdmin** (`/admin?level=meta`), bouton **Banc d’essai…**, lancez le banc, puis dans **« Jouer en tant que… »** : cochez un rôle (`Operateur`), choisissez l’appareil **(forcé)** (menu ou raccourci « en tant que casque XR »), un billet à usage unique s’ouvre dans un nouvel onglet. Les boutons restent **grisés** tant qu’aucun rôle n’est coché, et sans le niveau MetaAdmin. La session est marquée **« TEST »** et **« appareil forcé »** (badge « *SESSION DE TEST · rôle : Operateur · appareil FORCÉ : casque XR / vr* », monitoring, enregistrement, analyse) ; l’appareil forcé **ne se redéclare pas** (ni sa classe ni son mode) et **ne donne aucun droit** : forcez un smartphone avec le rôle `Operateur`, il n’a **aucune** action (le rôle n’est pas tenu depuis un smartphone). Pour ne garder que les vrais participants : `…/analysis?excludeTest=1`.
+
+> **Ce qui n’est pas vérifié.** Aucun casque ni téléphone réels : les clients sont des programmes qui déclarent une classe. L’interface d’administration a été regardée à la main (menu, boutons grisés, billet, badge, monitoring), pas par un test automatisé.

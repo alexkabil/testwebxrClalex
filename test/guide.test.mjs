@@ -75,7 +75,7 @@ for (const f of files) {
 }
 check(checkedPaths.size >= 20 && badPaths.length === 0, `${checkedPaths.size} chemins distincts cités, tous existent`, badPaths.join(' ; '));
 const requiredFiles = ['test/fixtures/scene-exemple.fbx', 'domains/monde-initial.xrm.json', 'domains/monde-agents.xrm.json', 'domains/anneaux-genere.xrm.json', 'docs/guide/exemples/simuler-participants.mjs',
-  'docs/guide/exemples/labo.xrm.json', 'docs/guide/exemples/labo.xrs.json', 'docs/guide/exemples/labo-visite.xrm.json', 'docs/guide/exemples/labo-visite.xrs.json', 'docs/guide/exemples/paillasse.fbx', 'todo/TODO.md'];
+  'docs/guide/exemples/labo.xrm.json', 'docs/guide/exemples/labo.xrs.json', 'docs/guide/exemples/labo-casque.xrm.json', 'docs/guide/exemples/labo-casque.xrs.json', 'docs/guide/exemples/empreinte-agents.mjs', 'docs/guide/exemples/comparer-appareils.mjs', 'docs/guide/exemples/labo-visite.xrm.json', 'docs/guide/exemples/labo-visite.xrs.json', 'docs/guide/exemples/paillasse.fbx', 'todo/TODO.md'];
 check(requiredFiles.every((p) => existsSync(path.join(ROOT, p))), 'les fichiers d’exemple du guide sont livrés', requiredFiles.filter((p) => !existsSync(path.join(ROOT, p))).join(', '));
 
 section('4. Liens relatifs, ancres et images');
@@ -138,7 +138,7 @@ for (const f of files) {
   }
 }
 check(nSnippets >= 2, `${nSnippets} extraits vérifiés au total`);
-for (const name of ['labo', 'labo-visite']) {
+for (const name of ['labo', 'labo-visite', 'labo-casque']) {
   const d = validateDomain(JSON.parse(read(path.join(ROOT, 'docs/guide/exemples', `${name}.xrm.json`))));
   const s = validateScene(JSON.parse(read(path.join(ROOT, 'docs/guide/exemples', `${name}.xrs.json`))), d.domain);
   check(d.ok && s.ok && s.errors.length === 0, `exemple livré « ${name} » : domaine et scène valides`, JSON.stringify([...d.errors, ...s.errors].slice(0, 3)));
@@ -153,6 +153,16 @@ const syn = spawnSync(process.execPath, ['--check', path.join(ROOT, 'docs/guide/
 check(syn.status === 0, 'docs/guide/exemples/simuler-participants.mjs est syntaxiquement correct (node --check)', syn.stderr);
 const simSrc = read(path.join(ROOT, 'docs/guide/exemples/simuler-participants.mjs'));
 check(/ce ne sont pas des personnes/i.test(simSrc) && /PAS des personnes/.test(simSrc), 'le simulateur dit clairement que ses participants ne sont pas des personnes');
+
+section('8. Lot D : les scripts du guide et les empreintes citées');
+for (const f of ['empreinte-agents.mjs', 'comparer-appareils.mjs']) {
+  const s = spawnSync(process.execPath, ['--check', path.join(ROOT, 'docs/guide/exemples', f)], { encoding: 'utf8' });
+  check(s.status === 0 && /pas des personnes|PAS des personnes/i.test(read(path.join(ROOT, 'docs/guide/exemples', f))), `docs/guide/exemples/${f} : syntaxe correcte, et il dit que ses participants ne sont pas des personnes`, s.stderr);
+}
+const ch6 = read(path.join(GUIDE_DIR, '06-roles-droits-appareils.md'));
+const unit = read(path.join(ROOT, 'test', 'procedure-device.test.mjs'));
+check(['26fcf322', '615ff158'].every((h) => ch6.includes(h) && unit.includes(h)), 'les deux empreintes citées au chapitre 6 (§ 8) sont celles que vérifie test/procedure-device.test.mjs');
+check(/exemples\/labo-casque/.test(ch6) && /comparer-appareils\.mjs/.test(ch6) && /empreinte-agents\.mjs/.test(ch6) && /pas des personnes/i.test(ch6), 'le chapitre 6 présente labo-casque, les deux scripts, et rappelle que les participants ne sont pas des personnes');
 
 console.log(`\n${failures ? `${failures} échec(s) sur ${total} vérifications` : `Tout est OK (${total} vérifications)`}`);
 process.exit(failures ? 1 : 0);

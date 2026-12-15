@@ -24,8 +24,8 @@ import { sceneFileFor } from './domain.js';
 import { boundedReader } from './domainlib.js';
 import { candidateValues } from './agents.js';
 import { hash32 } from '../public/js/prng.js';
-import { declarationFields, recordedDevice, capsFor } from '../public/js/system.js';
-import { getPropValue, ROLE, actionsOf, interactionFor, hasDeviceInteraction, missingCaps } from '../public/js/metamodel.js';
+import { declarationFields, recordedDevice, capsFor, simulatedDevice, simulatedLocomotion, kindLabel } from '../public/js/system.js';
+import { getPropValue, ROLE, actionsOf, interactionFor, hasDeviceInteraction, missingCaps, stepNeeds, deviceFitness } from '../public/js/metamodel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_ENTRY = path.join(ROOT, 'server', 'index.js');
@@ -112,9 +112,9 @@ async function startSandbox(docs, { startMs, signal }) {
 
 /* ===================================================================================================== clients */
 class SimClient {
-  constructor(port, { role = 'player', name = 'Banc', token = null, declare = null } = {}) {
+  constructor(port, { role = 'player', name = 'Banc', token = null, declare = null, query = '' } = {}) {
     this.name = name; this.msgs = []; this.role = role; this.closed = false; this.welcome = null; this.id = null;
-    this.ws = new WebSocket(role === 'player' ? `ws://127.0.0.1:${port}/ws` : `ws://127.0.0.1:${port}/ws?role=${role}`);
+    this.ws = new WebSocket(role === 'player' ? `ws://127.0.0.1:${port}/ws` : `ws://127.0.0.1:${port}/ws?role=${role}${query}`);   // lot D : `query` = « &level=meta » pour créer un billet de test dans le bac à sable
     this.ready = new Promise((resolve, reject) => {
       const to = setTimeout(() => reject(new Error(`${name} : connexion impossible`)), 8000);
       this.ws.on('open', () => {
@@ -152,17 +152,29 @@ function makeWait(signal) {
 /** Le domaine du serveur éphémère : une copie du modèle, avec — si on en a besoin — une classe d’agent « participant simulé » du banc. */
 function sandboxModel(modelDoc, { inject }) {
   const model = JSON.parse(J(modelDoc));
-  if (!inject) return { model, injected: null };
+  if (!inject) return { model, injected: null, procClass: new Map() };
   const taken = new Set((model.agents ?? []).map((a) => a.id));
   let id = 'BancEssai';
   for (let n = 2; taken.has(id); n++) id = `BancEssai${n}`;
   model.agents = [...(model.agents ?? []), { id, mode: 'procedure', locomotion: 'teleport', speed: 6, perception: { radius: 300, fov: 360 }, description: 'Participant simulé du banc d’essai (copie temporaire, jamais enregistrée).' }];
-  return { model, injected: id };
+  // lot D : une procédure dont des étapes EXIGENT un appareil est jouée par un participant simulé qui SIMULE un appareil qui convient (le premier du vocabulaire qui satisfait toutes ses étapes) ;
+  // sans appareil qui convienne, le participant ordinaire (sans appareil) la joue et le banc le dit (étape bloquée)
+  const procClass = new Map();
+  for (const pr of Array.isArray(model.organisation?.procedures) ? model.organisation.procedures : []) {
+    const steps = Array.isArray(pr?.steps) ? pr.steps.filter((s) => s && typeof s === 'object') : [];
+    if (!steps.some((s) => stepNeeds(pr, s).length)) continue;
+    const kind = ['computer', 'xr-headset', 'smartphone', 'tablet', 'other'].find((k) => steps.every((s) => deviceFitness(stepNeeds(pr, s), simulatedDevice(k)).ok));
+    if (!kind) continue;
+    const cid = `BancEssai-${kind}`;
+    if (!model.agents.some((a) => a.id === cid) && !taken.has(cid)) model.agents.push({ id: cid, mode: 'procedure', simulates: kind, speed: 6, perception: { radius: 300, fov: 360 }, description: `Participant simulé du banc d’essai qui simule : ${kindLabel(kind)} (copie temporaire, jamais enregistrée).` });
+    procClass.set(pr.id, { id: cid, kind });
+  }
+  return { model, injected: id, procClass };
 }
 
 /* ================================================================================================= couches dynamiques */
 /** Procédures : exécutées pour de bon par des participants simulés (agents du banc, graine fixe). */
-async function dynProcedures({ port, L, ctx, helpers, admin, injected, limits }) {
+async function dynProcedures({ port, L, ctx, helpers, admin, injected, procClass, limits }) {
   const procs = ctx.model.organisation.procedures;
   const { waitFor, sleep } = helpers;
   const results = [];
@@ -182,7 +194,7 @@ async function dynProcedures({ port, L, ctx, helpers, admin, injected, limits })
     const ids = [];
     for (const [i, a] of plan.entries()) {
       const i0 = admin.mark();
-      admin.send({ t: 'a:agent', op: 'add', class: injected, name: a.name, seed: hash32(`bench:${p.id}:${i}`) % 2147483647, ...(a.role ? { role: a.role } : {}) });
+      admin.send({ t: 'a:agent', op: 'add', class: procClass?.get(p.id)?.id ?? injected, name: a.name, seed: hash32(`bench:${p.id}:${i}`) % 2147483647, ...(a.role ? { role: a.role } : {}) });
       const ok = await waitFor(() => admin.since(i0).find((m) => m.t === 'admin:agents' || m.t === 'admin:error'), 3000);
       if (!ok || ok.t === 'admin:error') { L.warn('procedure-agent-refused', where, `participant simulé « ${a.name} » refusé : ${ok?.msg ?? 'pas de réponse'}`); continue; }
       const ag = (ok.agents ?? []).find((x) => x.name === a.name);
@@ -216,7 +228,8 @@ async function dynProcedures({ port, L, ctx, helpers, admin, injected, limits })
       if (ok) L.info('procedure-ok', where, `réussie par ${who} en ${(f.durationMs / 1000).toFixed(1)} s : ${f.steps}/${total} étape(s), ${plural(f.detours, 'détour')}`);
       else L.error('procedure-failed', where, `terminée en « ${f.status} » pour ${who} après ${(f.durationMs / 1000).toFixed(1)} s : ${f.steps}/${total} étape(s), ${plural(f.detours, 'détour')}`, 'ouvrez le monitoring pour voir l’étape bloquée');
     }
-    results.push({ procedure: p.id, started: ids.length, durationMs: ms, finished: finished.map((f) => ({ status: f.status, durationMs: f.durationMs, steps: f.steps, detours: f.detours })), stuck: running.length });
+    if (procClass?.get(p.id)) L.info('procedure-device-played', where, `jouée par des participants simulés qui simulent : ${kindLabel(procClass.get(p.id).kind)} (la procédure exige un appareil ; participants simulés, pas des personnes)`);
+    results.push({ procedure: p.id, started: ids.length, ...(procClass?.get(p.id) ? { simulates: procClass.get(p.id).kind } : {}), durationMs: ms, finished: finished.map((f) => ({ status: f.status, durationMs: f.durationMs, steps: f.steps, detours: f.detours })), stuck: running.length });
     admin.send({ t: 'a:procedure', op: 'stop', id: p.id });
     for (const id of ids) admin.send({ t: 'a:agent', op: 'remove', id });
     admin.send({ t: 'a:reset' });
@@ -235,7 +248,8 @@ async function dynAgents({ port, L, ctx, helpers, admin, limits }) {
   for (const [i, c] of classes.entries()) {
     if (live.has(c.id)) continue;
     const i0 = admin.mark();
-    admin.send({ t: 'a:agent', op: 'add', class: c.id, name: `Banc ${c.id}`.slice(0, 20), seed: hash32(`bench:agent:${c.id}`) % 2147483647 });
+    const decl = (ctx.scene?.agents ?? []).find((d) => d.class === c.id);   // lot D : le rôle que la scène donne à cet agent (sans lui, un agent « Operateur » resterait inerte)
+    admin.send({ t: 'a:agent', op: 'add', class: c.id, name: `Banc ${c.id}`.slice(0, 20), seed: hash32(`bench:agent:${c.id}`) % 2147483647, ...(decl?.role ? { role: decl.role } : {}) });
     await helpers.waitFor(() => admin.since(i0).find((m) => m.t === 'admin:agents' || m.t === 'admin:error'), 3000);
     void i;
   }
@@ -254,6 +268,12 @@ async function dynAgents({ port, L, ctx, helpers, admin, limits }) {
       const row = { id: a.id, name: a.name, class: c.id, mode: a.mode, decisions: a.stats.decisions, acts: a.stats.acts, denied: a.stats.denied, state: a.state, machine: a.machine };
       per.push(row);
       const where = `agent ${c.id} (« ${a.name} », mode ${a.mode})`;
+      if (c.simulates) {   // lot D : l'agent qui SIMULE un appareil doit se comporter selon cet appareil (locomotion déduite des capacités, restreinte jamais élargie)
+        const want = simulatedLocomotion(simulatedDevice(c.simulates).caps, c.locomotion);
+        row.simulates = a.simulates ?? null; row.locomotion = a.locomotion ?? null;
+        if (a.simulates !== c.simulates || a.locomotion !== want) L.error('agent-simulates-mismatch', where, `l’agent simule « ${a.simulates ?? 'rien'} » et se déplace en « ${a.locomotion ?? '?'} » alors que le modèle donne « ${c.simulates} » et « ${want} »`, 'le serveur et le modèle doivent déduire la locomotion de l’appareil simulé de la même façon');
+        else L.info('agent-simulates-ok', where, `simule ${kindLabel(c.simulates)} et se déplace en « ${want} » comme le modèle le prévoit (participant simulé, pas une personne)`);
+      }
       if (idle && !c.behavior) L.info('agent-idle-ok', where, 'immobile par construction (mode idle, aucune machine)');
       else if (a.stats.acts === 0 && !(idle && a.machine)) L.warn('agent-inert', where, `inerte : ${a.stats.decisions} décision(s), 0 action en ${Math.round(limits.agentMs / 1000)} s`, 'vérifiez son mode, ses buts, les procédures et les rôles qu’il tient');
       else if (a.stats.acts > 0 && a.stats.denied >= Math.max(3, a.stats.acts * 0.6)) L.warn('agent-denied', where, `${a.stats.denied} action(s) refusée(s) sur ${a.stats.acts} : l’agent insiste sur des actions que le serveur refuse`, 'vérifiez les droits de ses rôles (allowedActions, writableBy)');
@@ -356,6 +376,9 @@ async function dynDevices({ port, L, helpers, admin, ctx }) {
     admin.send({ t: 'a:reset' });
     await sleep(150);
   }
+  // lot D : « jouer en tant que » un appareil FORCÉ : un billet de test (créé comme le ferait un MetaAdmin) impose la classe et le mode ; le serveur éphémère doit l'appliquer, le marquer « forcé »
+  // (session de test) et ne donner AUCUN droit de plus que le modèle n'en donne à cet appareil avec ces rôles
+  await forcedTicketCheck({ port, L, ctx, helpers, admin });
   // lot C : (1) les réglages d'interaction SERVIS à chaque appareil sont ceux que calcule le modèle (interaction.byDevice, héritage compris) ; (2) le serveur refuse l'écriture
   // d'une propriété à capacité exactement quand l'appareil déclaré n'a pas cette capacité (cause « capability »), et jamais pour une autre raison
   for (const s of sigs) {
@@ -403,6 +426,47 @@ async function dynDevices({ port, L, helpers, admin, ctx }) {
   L.data.dynamic = { combos: sigs };
 }
 
+/** Lot D : un billet de test qui FORCE un appareil (casque XR en VR, ordinateur) est consommé dans le serveur éphémère ; contrôles : appareil appliqué et marqué, droits = ceux du modèle, jamais plus. */
+async function forcedTicketCheck({ port, L, ctx, helpers }) {
+  const defs = ctx.model?.organisation?.roles ?? [];
+  const role = (defs.find((d) => d.id === ROLE.PARTICIPANT && d.actorKind !== 'agent') ?? defs.find((d) => d.actorKind !== 'agent' && ![ROLE.ADMIN, ROLE.MONITOR, ROLE.METAADMIN].includes(d.id)))?.id;
+  if (!role) { L.info('device-forced-skipped', 'appareils', 'aucun rôle de joueur dans le domaine : le billet « jouer en tant que » n’est pas essayé'); return; }
+  let meta = null;
+  const checked = [];
+  try {
+    meta = new SimClient(port, { role: 'admin', name: 'banc-meta', query: '&level=meta' });
+    await meta.ready;
+    for (const [kind, mode] of [['xr-headset', 'vr'], ['computer', 'desktop']]) {
+      const i0 = meta.mark();
+      meta.send({ t: 'a:testsession', op: 'create', roles: [role], device: { kind, mode } });
+      const reply = await helpers.waitFor(() => meta.since(i0, 'admin:testsession')[0], 3000);
+      if (!reply || reply.op !== 'created') { L.error('device-forced-refused', `appareil forcé ${kind}/${mode}`, `le billet est refusé : ${reply?.message ?? 'pas de réponse'}`, 'le MetaAdmin doit pouvoir forcer un appareil du vocabulaire'); continue; }
+      const c = new SimClient(port, { name: `Banc forcé ${kind}`.slice(0, 20), declare: { ticket: reply.ticket } });
+      await c.ready;
+      try {
+        const st = await stateOf(port);
+        const me = st.users.find((u) => u.id === c.id);
+        const caps = capsFor(kind, mode);
+        const actor = { kind: 'human', id: 'banc', roles: [role], device: { kind, mode, caps } };
+        const expected = defs.length ? actionsOf(actor, defs) : null, ceiling = defs.length ? actionsOf({ ...actor, device: undefined }, defs) : null;
+        const got = c.welcome.actions ?? null;
+        const where = `appareil forcé ${kind}/${mode}`;
+        const seen = recordedDevice(me ?? {});   // « classe/mode » tel que le monitoring le montre (jamais lu pour décider d'un droit)
+        const applied = c.welcome.test?.kind === kind && c.welcome.test?.mode === mode && me?.test?.kind === kind && seen === `${kind}/${mode}`;
+        if (!applied) L.error('device-forced-not-applied', where, `le billet n’a pas imposé l’appareil : welcome.test = ${J(c.welcome.test ?? null)}, monitoring = ${seen ?? 'aucun'}`, 'un billet de test doit forcer la classe et le mode (marqués « test » dans le monitoring)');
+        if (J(expected) !== J(got)) L.error('device-forced-rights-mismatch', where, `le serveur donne ${J(got ?? 'tout')} à cette session forcée alors que le modèle en donne ${J(expected ?? 'tout')}`, 'le billet forcé suit la même règle que l’appareil déclaré (Role.deviceKinds)');
+        if (!(ceiling === null || (got !== null && got.every((a) => ceiling.includes(a))))) L.error('device-forced-privilege', where, `la session forcée a PLUS de droits (${J(got ?? 'tout')}) que sans filtre d’appareil (${J(ceiling ?? 'tout')})`, 'un appareil forcé ne doit jamais donner de privilège');
+        checked.push({ kind, mode, role, applied, actions: got ?? 'tout' });
+      } finally { await c.close(); }
+    }
+    if (checked.length) L.info('device-forced', 'appareils', `« jouer en tant que » joué dans le serveur éphémère (rôle ${role}) : ${checked.map((x) => `${kindLabel(x.kind)}/${x.mode} forcé`).join(', ')} — appareil imposé par un billet, marqué « test » ; droits identiques à ceux du modèle, jamais plus`);
+    L.data.forced = checked;
+  } catch (e) {
+    if (e instanceof BenchAbort) throw e;
+    L.warn('device-forced-failed', 'appareils', `le billet « jouer en tant que » n’a pas pu être essayé : ${e.message}`);
+  } finally { await meta?.close().catch(() => {}); }
+}
+
 /* ============================================================================================ orchestration du banc */
 /**
  * Joue le banc d’essai sur des documents. @param {{model:object, scene:object, source?:object, readErrors?:object[]}} docs
@@ -430,7 +494,7 @@ export async function runBench(docs, { layers = LAYER_IDS, onProgress = () => {}
     const timer = setTimeout(() => ctl.abort('timeout'), Math.max(1000, lim.totalMs - (Date.now() - t0)));
     const helpers = makeWait(ctl.signal);
     const wantsProc = wanted.includes('procedures') && ctx.model.organisation.procedures.length > 0;
-    const { model, injected } = sandboxModel(docs.model, { inject: wantsProc });
+    const { model, injected, procClass } = sandboxModel(docs.model, { inject: wantsProc });
     let sb = null, admin = null;
     let current = ['comportements', ...DYNAMIC_LAYERS].find((id) => wanted.includes(id));
     try {
@@ -439,7 +503,7 @@ export async function runBench(docs, { layers = LAYER_IDS, onProgress = () => {}
       sandboxInfo = { pid: sb.pid, port: sb.port, dir: sb.dir, loopbackOnly: true, injectedAgentClass: injected };
       admin = new SimClient(sb.port, { role: 'admin', name: 'banc-admin' });
       await admin.ready;
-      const base = { port: sb.port, ctx, helpers, admin, injected, limits: lim };
+      const base = { port: sb.port, ctx, helpers, admin, injected, procClass, limits: lim };
       const run = async (id, label, fn, layerId = id) => {
         if (!wanted.includes(layerId)) return;
         current = layerId; progress('layer', label, { layer: layerId });

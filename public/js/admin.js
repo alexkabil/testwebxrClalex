@@ -751,6 +751,9 @@ function onDomain(m) {
 // l'exporter (JSON, texte), le « charger pour de bon » (rechargement à chaud avec sauvegarde, lot 1) ou « jouer en tant que » un rôle / un appareil (billet de session de test).
 const BENCH_LAYERS = [['structure', 'Structure'], ['instanciation', 'Instanciation'], ['roles', 'Rôles et droits'], ['comportements', 'Comportements'], ['procedures', 'Procédures'], ['agents', 'Agents'], ['interfaces', 'Interfaces'], ['appareils', 'Appareils']];
 const bench = { id: null, layers: BENCH_LAYERS.map((l) => l[0]), running: false, progress: [], report: null, msg: null, ticket: null, as: { roles: [], kind: '', mode: 'desktop' } };
+// lot D : « jouer en tant que » un appareil : classes du vocabulaire fermé de system.js (admin.js ne l'importe pas : mêmes quatre libellés que le monitoring)
+const AS_KINDS = [['computer', 'ordinateur', 'desktop'], ['smartphone', 'smartphone', 'desktop'], ['tablet', 'tablette', 'desktop'], ['xr-headset', 'casque XR', 'vr'], ['other', 'autre appareil', 'desktop']];
+const AS_LABEL = Object.fromEntries(AS_KINDS.map(([k, l]) => [k, l]));
 const STATUS_MARK = { ok: '✔', avertissement: '⚠', échec: '✗', 'non exécutée': '–' };
 function renderLevel() {
   const el = $('#level'), meta = !!state.meta;
@@ -786,7 +789,7 @@ function openBench() {
     if (t.id === 'bench-domain') bench.id = t.value;
     else if (t.dataset.blayer) bench.layers = BENCH_LAYERS.map((l) => l[0]).filter((id) => id === t.dataset.blayer ? t.checked : bench.layers.includes(id));
     else if (t.dataset.arole) { bench.as.roles = [...dlg.querySelectorAll('[data-arole]')].filter((x) => x.checked).map((x) => x.dataset.arole); renderBench(); }
-    else if (t.id === 'as-kind') { bench.as.kind = t.value; renderBench(); }
+    else if (t.id === 'as-kind') { bench.as.kind = t.value; const d = AS_KINDS.find((k) => k[0] === t.value); if (d) bench.as.mode = d[2]; renderBench(); }   // un casque XR joue en VR par défaut, les autres en page 2D (modifiable)
     else if (t.id === 'as-mode') { bench.as.mode = t.value; renderBench(); }
   });
   document.body.appendChild(dlg);
@@ -821,12 +824,13 @@ function renderBench() {
       <div class="bar" style="padding:8px 0;border:0;flex-wrap:wrap"><button data-bact="json">Exporter (JSON)</button><button data-bact="text">Exporter (texte)</button><span style="flex:1"></span>
         <button data-bact="load" class="danger" ${state.meta && rep.layers.every((l) => l.status !== 'échec') ? '' : 'disabled'} title="${rep.layers.some((l) => l.status === 'échec') ? 'Une couche est en échec : le domaine ne devrait pas être chargé' : 'Rechargement à chaud avec sauvegarde de l’ancien monde (lot 1) ; les joueurs restent connectés'}">Charger pour de bon…</button></div>
       <div class="grp"><div class="hd">Jouer en tant que…</div>
-        <div class="msg info">Ouvre le client joueur dans un nouvel onglet avec un billet à usage unique (5 minutes) : les rôles choisis REMPLACENT ceux de la session (pas de cumul avec les droits d’administration) et l’appareil / mode choisi est DÉCLARÉ. La session est marquée « test » (badge visible, marqueur dans l’enregistrement). Le domaine en service doit être celui du rapport${inService ? '' : ' — ce n’est pas le cas : chargez-le d’abord'}.</div>
+        <div class="msg info">Ouvre le client joueur dans un nouvel onglet avec un billet à usage unique (5 minutes) : les rôles choisis REMPLACENT ceux de la session (pas de cumul avec les droits d’administration) et l’appareil / mode choisi est <b>FORCÉ</b> : imposé par le billet, pas déclaré par le navigateur, et il ne donne aucun droit de plus. La session est marquée « test » et « appareil forcé » (badge visible, marqueur dans l’enregistrement, le monitoring et l’analyse). Le domaine en service doit être celui du rapport${inService ? '' : ' — ce n’est pas le cas : chargez-le d’abord'}.</div>
         <div class="layers-pick">${roles.map((r) => `<label><input type="checkbox" data-arole="${esc(r.id)}" ${bench.as.roles.includes(r.id) ? 'checked' : ''}> ${esc(r.id)}</label>`).join('') || '<i style="color:var(--dim)">aucun rôle dans le domaine en service</i>'}</div>
-        <div class="bar" style="padding:0;border:0"><label style="color:var(--dim)">Appareil <select id="as-kind"><option value="">(le vrai appareil)</option>${['computer', 'smartphone', 'tablet', 'xr-headset', 'other'].map((k) => `<option ${bench.as.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
-          <label style="color:var(--dim)">Mode <select id="as-mode">${['desktop', 'vr', 'ar'].map((k) => `<option ${bench.as.mode === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+        <div class="bar" style="padding:0;border:0"><label style="color:var(--dim)">Appareil <select id="as-kind"><option value="">(le vrai appareil)</option>${AS_KINDS.map(([k, l]) => `<option value="${k}" ${bench.as.kind === k ? 'selected' : ''}>${l} (forcé)</option>`).join('')}</select></label>
+          <label style="color:var(--dim)">Mode <select id="as-mode" ${bench.as.kind ? '' : 'disabled'}>${['desktop', 'vr', 'ar'].map((k) => `<option ${bench.as.mode === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
           <span style="flex:1"></span><button data-bact="play" class="primary" ${state.meta && inService && bench.as.roles.length ? '' : 'disabled'}>Jouer en tant que…</button></div>
-        ${bench.ticket ? `<div class="msg ok">Billet créé (valable ${bench.ticket.ttlSec} s, à usage unique) pour le(s) rôle(s) ${esc(bench.ticket.roles.join(', '))}. <a href="${esc(bench.ticket.url)}" target="_blank" rel="noopener" style="color:var(--accent)">Ouvrir la session de test ↗</a></div>` : ''}</div>` : ''}
+        <div class="bar" style="padding:4px 0 0;border:0;flex-wrap:wrap"><span style="color:var(--dim)">Raccourcis (rôles cochés) :</span>${AS_KINDS.map(([k, l, m]) => `<button data-bact="play-kind" data-kind="${k}" data-mode="${m}" ${state.meta && inService && bench.as.roles.length ? '' : 'disabled'} title="Jouer en tant que ${l} (${m === 'vr' ? 'en VR' : 'page 2D'}), appareil FORCÉ">en tant que ${l}</button>`).join('')}</div>
+        ${bench.ticket ? `<div class="msg ok">Billet créé (valable ${bench.ticket.ttlSec} s, à usage unique) pour le(s) rôle(s) ${esc(bench.ticket.roles.join(', '))}${bench.ticket.device ? `, appareil FORCÉ : ${esc(AS_LABEL[bench.ticket.device.kind] ?? bench.ticket.device.kind)} / ${esc(bench.ticket.device.mode)}` : ''}. <a href="${esc(bench.ticket.url)}" target="_blank" rel="noopener" style="color:var(--accent)">Ouvrir la session de test ↗</a></div>` : ''}</div>` : ''}
     <div class="btns" style="display:flex;justify-content:flex-end"><button class="primary" data-bact="close">Fermer</button></div>`;
 }
 async function onBenchClick(e) {
@@ -845,7 +849,8 @@ async function onBenchClick(e) {
     dom.busy = true; send({ t: 'a:domain', op: 'load', id: entry?.id ?? bench.id, state: 'scene', force: false });
     bench.msg = { kind: 'info', text: 'Chargement en cours…' }; renderBench(); return;
   }
-  if (act === 'play') {
+  if (act === 'play-kind') { bench.as.kind = b.dataset.kind; bench.as.mode = b.dataset.mode; }   // raccourci : « en tant que casque XR »… puis même chemin que le bouton principal
+  if (act === 'play' || act === 'play-kind') {
     bench.ticket = null;
     send({ t: 'a:testsession', op: 'create', roles: bench.as.roles, ...(bench.as.kind ? { device: { kind: bench.as.kind, mode: bench.as.mode } } : {}) });
   }

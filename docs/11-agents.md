@@ -32,6 +32,7 @@ qui écrit dans le monde : c'est un **joueur virtuel côté serveur**.
 | `mode` | activité de départ : `procedure` (suivre ses procédures), `goal` (poursuivre ses buts), `wander` (errer), `idle` (rester immobile). Défaut : `procedure` s'il y a des procédures, sinon `goal` s'il y a des buts, sinon `wander` |
 | `locomotion` | `walk` (défaut : il marche à `speed` m/s) ou `teleport` (instantané, journalisé comme une téléportation de joueur) |
 | `speed` | vitesse de marche, 0,2 à 6 m/s (défaut 1,6) |
+| `simulates` | **lot D** : la classe d'appareil que l'agent **simule** (`computer`, `smartphone`, `tablet`, `xr-headset`, `other`) : locomotion déduite de l'appareil (un casque se téléporte, un ordinateur marche), `actor.device` / `hasCap`, étapes de procédure faisables depuis cet appareil, rôles à `deviceKinds`, réglages `interaction.byDevice` (vitesse, regard, survol). **Aucun droit en plus** ; sans `simulates` : comme avant. Voir § 2.3 |
 | `goals` | buts : expressions de `expr.js` (`self` = un objet perçu de la classe `extends`), voir § 5.3 |
 | `behavior` | machine à états **active** du modèle, voir § 5.4 |
 | `languages` | `["fipa-acl"]` : l'agent comprend les messages du § 6 ; **vide : il répond « not-understood »** |
@@ -65,6 +66,10 @@ Les champs `mode`, `locomotion`, `speed`, `description` sont **facultatifs** et 
 Un agent est **un participant comme les autres** pour les procédures : `scene.assignments` peut cibler `any-agent` ou `agent:<id d'acteur>`.
 
 Exemple complet versionné : `domains/monde-agents.xrm.json` / `.xrs.json` (le monde initial + `Chercheur`, `Verificateur`, `Veilleur`). Le modèle `monde-initial` déclare seulement la classe `Chercheur` (aucun agent n'est instancié).
+
+### 2.3 Un agent qui simule un appareil (lot D)
+
+`"simulates": "xr-headset"` : l'appareil est `{ kind, mode: 'vr', caps }` (un casque simule la VR ; les autres la page 2D ; capacités = estimations de `capsFor`), **fixé par le modèle**. L'agent **se téléporte** s'il a `locomotion:teleport`, sinon il **marche** ; une `locomotion` déclarée est gardée si l'appareil la permet, sinon l'appareil la **restreint** (avertissement). `interaction.byDevice` s'applique : `speedScale`, `lookSpeed`, `hoverFeedback: false` (pas de survol avant de sélectionner) ; aucun tirage aléatoire de plus. Un rôle à `deviceKinds` n'est tenu que si la classe simulée figure dans la liste (le filtre ne peut qu'ôter : jamais un droit de plus). Une étape qui exige un appareil qui ne convient pas **n'est pas tentée** (l'agent reste bloqué, avec la raison). **Reproductibilité** : l'empreinte d'un domaine sans `simulates` est inchangée (`domains/monde-agents` : `26fcf322`, 98 actions) ; exemple avec `simulates` : `labo-casque`, `Calibrer` : `615ff158`, 6 actions ([15 § 11.3](15-appareil-utilisateur-systeme.md)). Ce sont des participants **simulés**, pas des personnes.
 
 ## 3. Entrer, agir, sortir
 

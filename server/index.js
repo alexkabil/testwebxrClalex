@@ -100,7 +100,7 @@ const recApi = createRecApi({
   rec, slog,
   snapshot: () => ({   // ce que l'enregistrement doit savoir au démarrage : la scène, les joueurs déjà connectés (et, phase 3, les procédures)
     objects: world.liteObjects(),
-    users: [...world.users.values()].map((u) => ({ uid: u.id, name: u.name, color: u.color, device: u.device, mode: u.mode, ...(u.system ? { system: { kind: u.system.kind, caps: u.system.caps } } : {}), ...(u.test ? { test: true } : {}), pose: u.pose ? headInfo(u.pose.h) : null })),
+    users: [...world.users.values()].map((u) => ({ uid: u.id, name: u.name, color: u.color, device: u.device, mode: u.mode, ...(u.system && !u.simulates ? { system: { kind: u.system.kind, caps: u.system.caps } } : {}), ...(u.test ? { test: true } : {}), ...(u.forcedSystem ? { forced: true } : {}), ...(u.simulates ? { simulates: u.simulates } : {}), pose: u.pose ? headInfo(u.pose.h) : null })),
     ...(activity ? activity.recordingSnapshot() : {}),
   }),
 });
@@ -194,8 +194,8 @@ const agentHost = {
     if (!u) return null;
     rec.agentUids.add(u.id);                          // l'enregistrement marque tout événement de cet identifiant (actorKind: 'agent')
     broadcast({ t: 'join', user: world.publicUser(u) }, u.id);
-    rec.record({ e: 'join', uid: u.id, name: u.name, color: u.color, device: u.device });
-    slog('info', 'net', `${u.name} (agent) entre dans le monde — couleur ${u.color}`, u, { pub: true });
+    rec.record({ e: 'join', uid: u.id, name: u.name, color: u.color, device: u.device, ...(u.simulates ? { simulates: u.simulates } : {}) });   // lot D : l'appareil SIMULÉ (jamais confondu avec un appareil déclaré : pas de `kind`)
+    slog('info', 'net', `${u.name} (agent${u.simulates ? `, simule : ${deviceName(u.simulates)}` : ''}) entre dans le monde — couleur ${u.color}`, u, { pub: true });
     if (activity) track(() => activity.actorJoined(world.actorOf(u.id)));   // procédures à démarrage automatique
     return u;
   },
@@ -292,7 +292,7 @@ const finiteArr = (a, n, lim = 1000) =>
   Array.isArray(a) && a.length === n && a.every((x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= lim);
 
 /** La marque d'une session de test dans l'enregistrement (rien pour un joueur ordinaire). */
-const testMarker = (u) => (u.test ? { test: true, roles: u.forcedRoles } : {});
+const testMarker = (u) => (u.test ? { test: true, roles: u.forcedRoles, ...(u.forcedSystem ? { forced: true } : {}) } : {});   // lot D : `forced` = l'appareil de cette session est FORCÉ par le billet (jamais déclaré par le client)
 
 /** Seau à jetons par joueur et par type d'action : `burst` actions d'un coup, puis `perSec` par seconde. */
 function takeToken(user, key, burst, perSec) {
@@ -350,8 +350,8 @@ function snapshot() {
   const users = [...world.users.values()].map((u) => ({
     ...world.publicUser(u),
     ip: u.conn.ip, rtt: u.rtt, fps: u.fps, xr: u.xr, mode: u.mode, ua: u.ua,
-    ...(u.system ? { system: { kind: u.system.kind, mode: u.system.mode, caps: u.system.caps, declared: true } } : {}),   // lot A : appareil DÉCLARÉ (monitoring seulement ; jamais diffusé aux joueurs)
-    ...(u.test ? { test: { roles: u.forcedRoles, ...forcedDeviceView(u) } } : {}),   // lot 3 : session de test (billet « jouer en tant que »)
+    ...(u.system ? { system: { kind: u.system.kind, mode: u.system.mode, caps: u.system.caps, ...(u.simulates ? { simulated: true } : { declared: true }) } } : {}),   // lot D : simulated = fixé par le modèle (agent) ; lot A : appareil DÉCLARÉ (monitoring seulement ; jamais diffusé aux joueurs)
+    ...(u.test ? { test: { roles: u.forcedRoles, ...forcedDeviceView(u) } } : {}),   // lot 3 : session de test (billet « jouer en tant que ») ; lot D : `kind`/`mode` = appareil FORCÉ
     head: u.pose?.h ?? null, hands: u.pose?.c ?? [],
     sel: [...world.objects.values()].filter((o) => o.sel === u.id).map((o) => o.id),
     connectedAt: u.connectedAt, msgIn: u.conn.msgIn, msgOut: u.conn.msgOut, errors: u.errors,
@@ -632,9 +632,9 @@ function handleClientMessage(conn, msg) {
       const before = user.system?.kind;
       const rightsBefore = world.domain.hasDeviceRoles?.() || world.domain.hasDeviceInteraction?.() ? JSON.stringify(rightsFields(user)) : null;   // lots B et C : seulement si le domaine restreint des rôles ou règle l'interaction par appareil
       if (declared) user.system = { kind: declared.kind, mode, caps: declared.caps, declared: true };
-      else if (user.system) user.system = { ...user.system, mode };
+      else if (user.system) user.system = user.forcedSystem ? user.system : { ...user.system, mode };   // lot D : un appareil FORCÉ garde aussi son MODE forcé (« casque XR en VR ») ; le mode d'affichage réel (user.mode) suit toujours le vrai client
       if (user.system && before !== undefined && before !== user.system.kind) rec.record({ e: 'system', uid: user.id, kind: user.system.kind, caps: user.system.caps });   // la classe a changé en cours de session
-      rec.record({ e: 'mode', uid: user.id, mode, ...(user.system ? { kind: user.system.kind, caps: user.system.caps } : {}) });
+      rec.record({ e: 'mode', uid: user.id, mode: user.forcedSystem && user.system ? user.system.mode : mode, ...(user.system ? { kind: user.system.kind, caps: user.system.caps } : {}) });   // lot D : pour une session forcée, l'enregistrement garde l'appareil et le mode FORCÉS
       slog('info', 'xr', `${user.name} passe en mode ${mode}`, user, { pub: true });
       broadcast({ t: 'user', user: world.publicUser(user) });
       // lot B : un ordinateur qui entre en VR devient `xr-headset` (et inversement) : ses rôles tenus par appareil changent avec lui ; le joueur en est informé

@@ -68,8 +68,8 @@ function renderState() {
     s.users.map((u) => {
       const rttCls = u.rtt == null ? '' : u.rtt > 120 ? 'err' : u.rtt > 50 ? 'warn' : 'ok';
       const fpsCls = u.fps == null ? '' : u.fps < 30 ? 'err' : u.fps < 55 ? 'warn' : 'ok';
-      return `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b>${u.agent ? ' <span class="kind agent">agent</span>' : ''}${u.test ? ` <span class="kind" style="color:#fbbf24;border-color:#fbbf24" title="session de test : rôle(s) ${esc(u.test.roles.join(', '))}">TEST</span>` : ''}<br><small style="color:var(--dim)">${esc(u.id)} · ${dur(s.ts - u.connectedAt)}</small></td>
-        <td>${u.agent ? 'AGENT' : esc(u.mode.toUpperCase())}</td><td title="${u.system ? `déclaré par le client : ${esc(u.system.caps.join(' '))}` : 'non déclaré'}">${u.system ? esc(KIND_FR[u.system.kind] ?? u.system.kind) : '–'}</td><td title="${esc(u.ua)}">${esc(u.ip)}</td>
+      return `<tr><td>${sw(u.color)}<b>${esc(u.name)}</b>${u.agent ? ' <span class="kind agent">agent</span>' : ''}${u.test ? ` <span class="kind" style="color:#fbbf24;border-color:#fbbf24" title="session de test : rôle(s) ${esc(u.test.roles.join(', '))}${u.test.kind ? ` ; appareil FORCÉ : ${esc(KIND_FR[u.test.kind] ?? u.test.kind)} / ${esc(u.test.mode)}` : ''}">TEST${u.test.kind ? ' · appareil forcé' : ''}</span>` : ''}<br><small style="color:var(--dim)">${esc(u.id)} · ${dur(s.ts - u.connectedAt)}</small></td>
+        <td>${u.agent ? 'AGENT' : esc(u.mode.toUpperCase())}</td><td title="${u.system ? (u.system.simulated ? `SIMULÉ par la classe d’agent (modèle) : ${esc(u.system.caps.join(' '))}` : u.test?.kind ? `FORCÉ par le billet de test (pas déclaré par le client) : ${esc(u.system.caps.join(' '))}` : `déclaré par le client : ${esc(u.system.caps.join(' '))}`) : 'non déclaré'}">${u.system ? esc(KIND_FR[u.system.kind] ?? u.system.kind) + (u.system.simulated ? ' <small>(simulé)</small>' : u.test?.kind ? ' <small>(forcé)</small>' : '') : '–'}</td><td title="${esc(u.ua)}">${esc(u.ip)}</td>
         <td class="${rttCls}">${u.rtt ?? '–'} ms</td><td class="${fpsCls}">${u.fps ?? '–'}</td>
         <td>${u.msgIn}↓ ${u.msgOut}↑</td><td class="${u.errors ? 'err' : ''}">${u.errors}</td>
         <td>${u.sel.map((id) => esc(s.objects.find((o) => o.id === id)?.label ?? id)).join(', ') || '–'}</td></tr>`;
@@ -339,6 +339,7 @@ async function showAnalysis(id) {
     ${procAnalysisHtml(a, f1, pct)}
     ${agentAnalysisHtml(a, f1)}
     ${deviceAnalysisHtml(a, f1, pct)}
+    ${procDeviceHtml(a, f1, pct)}
     <div class="hint">La marche est mesurée par pas d’une seconde (précision ≈ ±1 m sur une session courte) ; les téléportations sont comptées à part. « Immobile » : moins de 15 cm par seconde pendant au moins 2 s ; tourner la tête ne compte pas comme un mouvement.</div>
   </div>`;
 }
@@ -354,8 +355,23 @@ function deviceAnalysisHtml(a, f1, pct) {
   return `<h3>Par appareil et par mode</h3>
     <table><thead><tr><th>Appareil · mode</th><th class="num">Joueurs</th><th class="num">Présence</th><th class="num">Marche (m)</th><th class="num">Téléport.</th><th class="num">Immobile</th><th class="num">Sélections</th><th class="num">Refus</th><th class="num">Réglages</th>${
       hasProc ? '<th class="num">Procédures réussies</th><th class="num">Durée d’une réussite (moy. min–max, s)</th><th class="num">Détours par exécution</th>' : ''}</tr></thead><tbody>${
-      B.byKind.flatMap((k) => [row(`<b>${esc(KIND_FR[k.kind] ?? k.kind)}</b>`, k, 'sum'), ...k.modes.map((m) => row(`<span style="margin-left:14px;color:var(--dim)">${esc(MODE_FR[m.mode] ?? m.mode)}</span>`, m))]).join('')}</tbody></table>
+      [...B.byKind.map((k) => [k, '']), ...(B.simulated ?? []).map((k) => [k, ' (simulé)'])].flatMap(([k, tag]) => [row(`<b>${esc(KIND_FR[k.kind] ?? k.kind)}${tag}</b>${k.forcedUsers ? ` <small>(dont ${k.forcedUsers} forcé${k.forcedUsers > 1 ? 's' : ''})</small>` : ''}`, k, 'sum'), ...k.modes.map((m) => row(`<span style="margin-left:14px;color:var(--dim)">${esc(MODE_FR[m.mode] ?? m.mode)}</span>`, m))]).join('')}</tbody></table>
+    ${B.forced ? `<div class="hint" style="color:#fbbf24">${B.forced.users} session${B.forced.users > 1 ? 's' : ''} de test avec un appareil <b>FORCÉ</b> (billet « jouer en tant que ») : imposé, pas déclaré par le client ; excluez-les de l’analyse pour ne garder que les participants.</div>` : ''}
+    ${B.simulated ? '<div class="hint">Lignes « (simulé) » : des <b>agents</b> qui simulent un appareil (AgentClass.simulates) — des participants simulés, pas des personnes ; jamais mélangés aux humains de la même classe.</div>' : ''}
     <div class="hint">Appareil <b>déclaré</b> par le navigateur du joueur (estimation d’après l’agent utilisateur, l’écran tactile et WebXR : le serveur ne peut pas le vérifier ; aucun modèle de casque n’est enregistré). Chaque joueur est découpé en périodes (appareil, mode) ; une exécution de procédure compte pour la période où elle commence.</div>`;
+}
+
+/** Lot D : chaque procédure comparée par classe d’appareil et par mode (durée, réussite, abandon, détours) ; vide sans information d’appareil ou sans procédure. */
+function procDeviceHtml(a, f1, pct) {
+  const ps = (a.procedures?.procedures ?? []).filter((p) => p.byDevice?.byKind?.length);
+  if (!ps.length) return '';
+  const D = (s) => (s?.n ? `${f1(s.mean)} (${f1(s.min)}–${f1(s.max)})` : '–');
+  const hasOff = ps.some((p) => p.byDevice.byKind.some((k) => k.offDevice !== undefined));
+  const row = (label, m, cls = '') => `<tr class="${cls}"><td>${label}</td><td class="num">${m.runs}</td><td class="num">${m.success}</td><td class="num">${m.outcomes.abandoned}</td><td class="num">${m.outcomes.timeout + m.outcomes.stopped + m.outcomes.interrupted}</td><td class="num">${D(m.durationSec)}</td><td class="num">${m.detoursPerRun ?? '–'}</td>${hasOff ? `<td class="num">${m.offDevice ?? '–'}</td>` : ''}</tr>`;
+  return `<h3>Procédures par appareil et par mode</h3>
+    <table><thead><tr><th>Procédure · appareil · mode</th><th class="num">Exécutions</th><th class="num">Réussites</th><th class="num">Abandons</th><th class="num">Autres issues</th><th class="num">Durée d’une réussite (moy. min–max, s)</th><th class="num">Détours par exécution</th>${hasOff ? '<th class="num">Étapes faites depuis un appareil qui ne convenait pas</th>' : ''}</tr></thead><tbody>${
+      ps.flatMap((p) => p.byDevice.byKind.flatMap((k) => [row(`<b>${esc(p.id)}</b> · ${esc(KIND_FR[k.kind] ?? k.kind)}${k.simulated ? ' (simulé)' : ''}`, k, 'sum'), ...k.modes.map((m) => row(`<span style="margin-left:14px;color:var(--dim)">${esc(MODE_FR[m.mode] ?? m.mode)}</span>`, m))])).join('')}</tbody></table>
+    <div class="hint">Même tâche, comparée entre appareils. Un appareil « simulé » est celui d’un agent (participant simulé, pas une personne) ; une exécution compte pour l’appareil de son acteur quand elle commence.</div>`;
 }
 
 /** Humains et agents comparés (phase 4) : vide sans agent. */

@@ -138,4 +138,6 @@ L’affichage du panneau a été vu pour ce guide, mais **ni l’ajout d’un ag
 
 ## Pour le développeur : déclarer un agent
 
+> **Agent qui simule un appareil** (lot D) : `"simulates": "xr-headset"` (ou `computer`, `smartphone`, `tablet`, `other`) sur la classe d’agent : l’agent se déplace selon cet appareil (le casque se téléporte, l’ordinateur marche), lit `actor.device` / `hasCap` comme un joueur, ne tente pas les étapes de procédure qu’un tel appareil ne peut pas faire, et ne tient un rôle limité à des appareils que s’il en simule un. Exemple rejoué : [chapitre 6, § 8](06-roles-droits-appareils.md#8-comparer-un-poste-et-un-casque-avec-des-participants-simulés-lot-d).
+
 Dans le **modèle** (`agents[]`), une classe d’agent donne son mode (`procedure`, `goal`, `wander`, `idle`), sa perception (`radius`, `fov`), sa vitesse ; dans la **scène** (`agents[]`, `seed`), on instancie des agents (`id`, `class`, `name`, `at`, `autoStart`). Les exemples complets sont dans `domains/monde-agents.xrm.json` et `.xrs.json`. Détails : [docs/11](../11-agents.md).

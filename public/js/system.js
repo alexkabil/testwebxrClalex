@@ -186,6 +186,41 @@ export function deviceOf(user) {
   return { kind: KIND_SET.has(s.kind) ? s.kind : 'other', mode: normalizeMode(s.mode), caps: [...new Set(caps)].sort((a, b) => CAP_ORDER.get(a) - CAP_ORDER.get(b)) };
 }
 
+/* ------------------------------------------------------------------ lot D : l'appareil que SIMULE un agent (AgentClass.simulates) */
+/** Étiquettes françaises des classes d'appareil (messages du moteur de procédures, journal, banc d'essai). */
+export const KIND_LABEL = Object.freeze({ computer: 'ordinateur', smartphone: 'smartphone', tablet: 'tablette', 'xr-headset': 'casque XR', other: 'autre appareil' });
+export const kindLabel = (k) => KIND_LABEL[k] ?? String(k).slice(0, 30);
+
+/**
+ * Lot D : l'appareil qu'un agent SIMULE (`AgentClass.simulates`, une classe du vocabulaire fermé) : `{ kind, mode, caps }` — un casque simule la VR (`vr`), les autres la page 2D
+ * (`desktop`) ; capacités = les estimations de `capsFor` (comme pour un client qui déclare sa classe). Classe inconnue ou absente : `null` (pas d'appareil). Un appareil SIMULÉ
+ * n'est pas déclaré par un client : il est fixé par le MODÈLE (le domaine) et ne donne jamais de privilège, il ne fait que restreindre ou adapter l'agent.
+ */
+export function simulatedDevice(kind) {
+  if (typeof kind !== 'string' || !KIND_SET.has(kind)) return null;
+  const mode = kind === 'xr-headset' ? 'vr' : 'desktop';
+  return { kind, mode, caps: capsFor(kind, mode) };
+}
+
+/**
+ * Lot D : la locomotion d'un agent qui simule un appareil de capacités `caps`. `declared` = celle de sa classe d'agent (`walk` ou `teleport`), si elle en déclare une.
+ *   - sans locomotion déclarée : `teleport` si l'appareil sait se téléporter (un casque), sinon `walk` ;
+ *   - avec une locomotion déclarée : gardée si l'appareil la permet (téléportation : `locomotion:teleport` ; marche : clavier, manette ou joystick tactile) ; sinon l'appareil
+ *     RESTREINT : l'autre locomotion, ou `walk` si l'appareil n'en offre aucune (autre appareil).
+ * Fonction pure. @returns {'walk'|'teleport'}
+ */
+export function simulatedLocomotion(caps, declared) {
+  const list = Array.isArray(caps) ? caps : [];
+  const tele = list.includes('locomotion:teleport');
+  const walk = ['locomotion:keyboard', 'locomotion:joystick', 'locomotion:touch-joystick'].some((c) => list.includes(c));
+  if (declared === 'teleport') return tele ? 'teleport' : 'walk';
+  if (declared === 'walk') return walk || !tele ? 'walk' : 'teleport';
+  return tele ? 'teleport' : 'walk';
+}
+
+/** Lot D : cet utilisateur du monde a-t-il un APPAREIL (clé `device` de son acteur) ? Un humain : toujours (déclaré ou `null`) ; un agent : seulement s'il en simule un. */
+export const hasDevice = (user) => !!user && (user.actorKind !== 'agent' || typeof user.simulates === 'string');
+
 export function readEnv(win, xr) {
   const nav = win?.navigator ?? {};
   const mq = (q) => { try { return !!win.matchMedia?.(q).matches; } catch { return false; } };
