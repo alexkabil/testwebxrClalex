@@ -20,6 +20,18 @@
 //   primary := nombre | 'texte' | "texte" | true | false | null | racine | fonction '(' args ')' | '(' expr ')'
 // Variables (racines) : self, actor, event, world, holder, other (phase 5 : générateurs). Fonctions : voir FUNCTIONS. « a->f(x) » est « f(a, x) » (écriture OCL).
 
+/**
+ * Lot B : les capacités d'appareil que `hasCap(acteur, 'capacité')` connaît. COPIE de `CAPS` (system.js) : ce module n'importe rien (un test vérifie l'égalité des deux listes).
+ * Un nom écrit en toutes lettres hors de cette liste est une erreur d'analyse (une coquille ferait une garde toujours fausse, en silence).
+ */
+export const HASCAP_NAMES = Object.freeze([
+  'pointer:mouse', 'pointer:touch', 'pointer:ray6dof',
+  'locomotion:keyboard', 'locomotion:joystick', 'locomotion:teleport', 'locomotion:touch-joystick',
+  'hands:controllers', 'hands:tracking',
+  'display:2d', 'display:stereo',
+  'text-input', 'haptics', 'audio',
+]);
+
 export const EXPR_LIMITS = {
   length: 300,      // caractères (M_LIMITS.expr de metamodel.js : un test vérifie l'égalité)
   nesting: 32,      // parenthèses / not / - imbriqués
@@ -221,6 +233,8 @@ class Parser {
     }
     this.expectOp(')');
     if (args.length < f.min || args.length > f.max) err('arity', `${nameTok.v} attend ${f.min === f.max ? f.min : `${f.min} à ${f.max}`} argument(s), reçu ${args.length}`, nameTok.pos);
+    // lot B : un nom de capacité écrit en toutes lettres doit appartenir à la liste blanche (une coquille ferait une garde toujours fausse, en silence)
+    if (nameTok.v === 'hasCap' && args[1]?.type === 'lit' && typeof args[1].value === 'string' && !HASCAP_NAMES.includes(args[1].value)) err('unknown-capability', `capacité inconnue : « ${args[1].value.slice(0, 40)} » (disponibles : ${HASCAP_NAMES.join(', ')})`, args[1].pos);
     return node('call', pos ?? nameTok.pos, { name: nameTok.v, args }, args);
   }
   primary() {
@@ -340,6 +354,16 @@ export const FUNCTIONS = Object.freeze({
     fn: (a, c) => { if (a[0] === null) return false; if (!isPlain(a[0])) err('type', 'isState : une entité est attendue', c.pos); if (typeof a[1] !== 'string') err('type', 'isState : nom d’état (texte) attendu', c.pos); return Array.isArray(a[0].states) ? a[0].states.includes(a[1]) : a[0].state === a[1]; } },
   role: { min: 1, max: 2, doc: 'role(acteur, \'Rôle\') : l’acteur tient ce rôle ; role(acteur) : son premier rôle (ou null)',
     fn: (a, c) => { if (a[0] === null) return a.length === 2 ? false : null; if (!isPlain(a[0])) err('type', 'role : un acteur est attendu', c.pos); const roles = Array.isArray(a[0].roles) ? a[0].roles : []; return a.length === 2 ? roles.includes(a[1]) : (roles[0] ?? null); } },
+  hasCap: { min: 2, max: 2, doc: 'hasCap(acteur, \'capacité\') : l’appareil DÉCLARÉ de l’acteur (ou de event.device) a cette capacité (pointer:mouse, text-input…) ; faux sans appareil déclaré',
+    fn: (a, c) => {
+      if (a[0] === null) return false;
+      if (!isPlain(a[0])) err('type', 'hasCap : un acteur (ou un appareil) est attendu', c.pos);
+      if (typeof a[1] !== 'string') err('type', 'hasCap : nom de capacité (texte) attendu', c.pos);
+      const dev = hasOwn(a[0], 'device') ? a[0].device : hasOwn(a[0], 'caps') ? a[0] : null;      // un acteur (avec `device`) ou directement un appareil (`event.device`)
+      if (dev === null || !isPlain(dev) || !hasOwn(dev, 'caps') || !Array.isArray(dev.caps)) return false;
+      c.cost(Math.ceil(dev.caps.length / 16));
+      return dev.caps.includes(a[1]);
+    } },
   distance: { min: 2, max: 2, doc: 'distance(a, b) : distance en mètres entre deux positions / entités', fn: (a, c) => dist(posOf(a[0], c.pos), posOf(a[1], c.pos)) },
   near: { min: 3, max: 3, doc: 'near(a, b, r) : distance(a, b) <= r', fn: (a, c) => dist(posOf(a[0], c.pos), posOf(a[1], c.pos)) <= num(a[2], 'near', c.pos) },
   above: { min: 2, max: 3, doc: 'above(a, b[, marge]) : a est au-dessus de b (Y plus grand, de plus que la marge)', fn: (a, c) => posOf(a[0], c.pos)[1] - posOf(a[1], c.pos)[1] > (a.length === 3 ? num(a[2], 'above', c.pos) : 0) },

@@ -101,4 +101,4 @@ La progression est celle de MASCARET : structure (VEHA, phases 0–1) → compor
 
 ## 6. Pour la suite
 
-Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6 optionnelle, non lancée), ~~application de `Role.allowedActions`~~ (fait au lot 2, [16](16-droits-par-role.md)), vérification en casque et sur plusieurs machines.
+Reste de l'ensemble : éditeur graphique du M1, génération assistée par modèle de langage, multi-domaines (phase 6 optionnelle, non lancée), ~~application de `Role.allowedActions`~~ (fait au lot 2, [16](16-droits-par-role.md)), vérification en casque et sur plusieurs machines. Côté appareil de l'utilisateur : étape 1 faite (lot A, [15](15-appareil-utilisateur-systeme.md)), **étape 2 faite (lot B : `devices[]`, `Role.deviceKinds`, `actor.device` / `event.device` / `hasCap`, `«systemUser»`, [15](15-appareil-utilisateur-systeme.md) § 9)** ; restent l'interaction par appareil (étape 3) et les procédures, agents et banc d'essai « jouer en tant que casque » (étape 4).

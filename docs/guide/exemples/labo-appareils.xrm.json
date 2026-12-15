@@ -1,0 +1,177 @@
+{
+  "format": "xr-vem-domain",
+  "version": 1,
+  "id": "labo-appareils",
+  "name": "Laboratoire (appareils)",
+  "description": "Variante de « labo-visite » : les visiteurs regardent et pointent depuis n’importe quel appareil ; le rôle Operateur (select, setParam) n’est tenu que depuis un ordinateur ou un casque XR. L’appareil est DÉCLARÉ par le client : il retire un rôle assigné, il n’en donne jamais.",
+  "organisation": {
+    "roles": [
+      {
+        "id": "Participant",
+        "actorKind": "any",
+        "allowedActions": [
+          "hover",
+          "point",
+          "setColor",
+          "rename"
+        ]
+      },
+      {
+        "id": "Operateur",
+        "actorKind": "any",
+        "deviceKinds": [
+          "computer",
+          "xr-headset"
+        ],
+        "allowedActions": [
+          "select",
+          "deselect",
+          "setParam"
+        ],
+        "description": "Prend et règle les objets ; tenu seulement depuis un ordinateur ou un casque XR (un écran tactile est trop imprécis pour la tâche)."
+      },
+      {
+        "id": "Editeur",
+        "actorKind": "human"
+      },
+      {
+        "id": "Admin",
+        "actorKind": "human"
+      },
+      {
+        "id": "Moniteur",
+        "actorKind": "human"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "Regler",
+        "description": "Prendre la lentille puis la déclarer réglée (rôle Operateur).",
+        "mode": "individual",
+        "steps": [
+          {
+            "id": "Prendre",
+            "role": "Operateur",
+            "action": "user.select",
+            "on": "Lentille",
+            "description": "Visez la lentille et sélectionnez-la.",
+            "next": [
+              "Declarer"
+            ]
+          },
+          {
+            "id": "Declarer",
+            "role": "Operateur",
+            "action": "setProperty:regle",
+            "on": "Lentille",
+            "description": "Réglez « Réglée » sur la lentille que vous tenez.",
+            "pre": [
+              "self.holder = actor",
+              "actor.kind = 'agent' or hasCap(actor, 'pointer:mouse') or hasCap(actor, 'pointer:ray6dof')"
+            ],
+            "next": []
+          }
+        ]
+      }
+    ]
+  },
+  "classes": [
+    {
+      "id": "Entite",
+      "abstract": true,
+      "properties": [
+        {
+          "name": "regle",
+          "type": "bool",
+          "label": "Réglée",
+          "default": false,
+          "writableBy": [
+            "Operateur",
+            "Admin"
+          ]
+        },
+        {
+          "name": "temperature",
+          "type": "float",
+          "label": "Température",
+          "unit": "°C",
+          "range": [
+            -10,
+            40
+          ],
+          "default": 20,
+          "writableBy": [
+            "Operateur",
+            "Admin"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Lentille",
+      "extends": "Entite",
+      "representation": {
+        "shape": "sphere",
+        "s": 0.3,
+        "material": {
+          "color": "#9fd8ff",
+          "opacity": 0.6
+        }
+      }
+    },
+    {
+      "id": "Miroir",
+      "extends": "Entite",
+      "representation": {
+        "shape": "box",
+        "s": 0.4,
+        "material": {
+          "color": "#cfd8dc"
+        }
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "poste",
+      "kind": "computer",
+      "capabilities": [
+        "pointer:mouse",
+        "locomotion:keyboard",
+        "text-input",
+        "display:2d"
+      ],
+      "tags": [
+        "bureau"
+      ]
+    },
+    {
+      "id": "casque",
+      "kind": "xr-headset",
+      "capabilities": [
+        "pointer:ray6dof",
+        "locomotion:teleport",
+        "hands:controllers",
+        "display:stereo",
+        "haptics"
+      ]
+    },
+    {
+      "id": "casque-mains",
+      "extends": "casque",
+      "capabilities": [
+        "hands:tracking"
+      ],
+      "description": "Casque à suivi des mains : mêmes capacités que « casque », plus hands:tracking."
+    },
+    {
+      "id": "telephone",
+      "kind": "smartphone",
+      "capabilities": [
+        "pointer:touch",
+        "locomotion:touch-joystick",
+        "display:2d"
+      ]
+    }
+  ]
+}

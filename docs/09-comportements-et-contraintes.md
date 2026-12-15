@@ -52,11 +52,11 @@ Racines : **`self`** (l'entité de la machine), **`actor`** (qui a provoqué l'�
 | Racine | Champs |
 |---|---|
 | `self` | `id`, `label`, `classId`, `selectable`, `blocksRay`, `morph`, `p` (`[x, y, z]`), `s` (échelle), `shape`, `category`, `state`, `states`, `machine`, `holder`, **et toutes les propriétés de la classe** (`found`, `level`, `tag`…) |
-| `actor`, `holder`, `event.user`, `event.actor`, `event.sender` | `kind` (`human` \| `agent`), `id`, `name`, `color`, `roles`, `device` |
-| `event` | `kind`, `user`, `actor`, `entity`, `name` (signal), `sender`, `key`, `value`, `old`, `property`, `payload`, `elapsed` (secondes dans l'état, événement `time`), `state`, `from`, `machine` |
+| `actor`, `holder`, `event.user`, `event.actor`, `event.sender` | `kind` (`human` \| `agent`), `id`, `name`, `color`, `roles`, `device` (**lot B** : l'appareil DÉCLARÉ, un objet `{ kind, mode, caps }`, ou `null` sans déclaration et pour un agent ; avant le lot B c'était la chaîne `desktop` / `xr`, qui n'est plus lisible) |
+| `event` | `kind`, `user`, `actor`, `entity`, `name` (signal), `sender`, `key`, `value`, `old`, `property`, `payload`, `elapsed` (secondes dans l'état, événement `time`), `state`, `from`, `machine`, `device` (**lot B** : l'appareil de l'acteur de l'événement, rempli **par le serveur**, jamais par la charge utile ; `null` sans acteur humain déclaré) |
 | `world` | `selectionMode`, `floorRadius`, `colorMix`, `time` (secondes depuis le démarrage), `objects` (liste d'entités), `users` (liste d'acteurs) |
 
-Fonctions (12, **pures** : elles ne lisent que leurs arguments) :
+Fonctions (13, **pures** : elles ne lisent que leurs arguments) :
 
 | Fonction | Sens |
 |---|---|
@@ -65,6 +65,7 @@ Fonctions (12, **pures** : elles ne lisent que leurs arguments) :
 | `count(liste)`, `count(liste, v)` | éléments non `null` ; éléments égaux à `v` |
 | `isState(entité, 'État')` | l'entité est dans cet état (d'une de ses machines) |
 | `role(acteur, 'Rôle')`, `role(acteur)` | l'acteur tient ce rôle ; son premier rôle ou `null` |
+| `hasCap(acteur, 'capacité')` | **lot B** : l'appareil DÉCLARÉ de l'acteur (ou `hasCap(event.device, …)`) a cette capacité (`pointer:mouse`, `text-input`…) ; **faux** sans appareil déclaré. Une capacité écrite en toutes lettres hors de la liste blanche est une **erreur d'analyse** (position + liste) |
 | `distance(a, b)` | distance en mètres entre deux positions (entité, `[x, y, z]`, `{x, y, z}`) |
 | `near(a, b, r)` | `distance(a, b) <= r` |
 | `above(a, b[, marge])` | `a` est au-dessus de `b` (Y plus grand, de plus que la marge) |
@@ -93,7 +94,7 @@ Il n'y a **pas** de `forAll`, de lambda ni de boucle : le langage ne peut pas bo
 | texte énorme produit | concaténation bornée à 2000 caractères |
 
 Codes d'erreur : `empty`, `too-long`, `control-char`, `unexpected-char`, `unterminated-string`, `bad-escape`, `bad-number`, `bad-operator`, `expected`, `trailing`, `unexpected-keyword`,
-`unknown-root`, `unknown-function`, `arity`, `method-call`, `forbidden-name`, `chained-comparison`, `too-deep` (analyse) ; `type`, `division-by-zero`, `non-finite`, `budget`, `internal` (évaluation).
+`unknown-root`, `unknown-function`, `arity`, `method-call`, `forbidden-name`, `unknown-capability` (lot B : capacité de `hasCap` hors liste blanche), `chained-comparison`, `too-deep` (analyse) ; `type`, `division-by-zero`, `non-finite`, `budget`, `internal` (évaluation).
 Une erreur d'analyse porte sa **position** (0 = premier caractère ; `formatError` l'affiche à partir de 1).
 
 ### 1.6 API

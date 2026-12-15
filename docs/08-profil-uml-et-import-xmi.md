@@ -65,6 +65,7 @@ des espaces ni des `_`** (`entityClass`, `EntityClass` et `entity_class` sont le
 | *(OpaqueBehavior)* | `OpaqueBehavior` | `Action` | « comportement opaque » : action `opaque` si le corps n'est pas reconnu |
 | `«roleClass»` | `Class` **ou** `Interface` | `Role` (`organisation.roles[]`) | opérations → `allowedActions` (vocabulaire fermé, [16](16-droits-par-role.md) ; un nom inconnu est signalé par un avertissement ; liste vide = rôle sans restriction) |
 | `«agentClass»` | `Class` | `AgentClass` (`agents[]`) | n'est **pas** en plus une classe d'entité |
+| `«systemUser»` (lot B) | `Class` **ou** `Actor` | `DeviceClass` (`devices[]`) | un appareil de l'utilisateur-système : `deviceKind` + `capabilities` ; `generalization` vers un autre `«systemUser»` = `extends` ; n'est **pas** une classe d'entité (§ 2.2) |
 | `«xrDomain»` | `Model` | `id`, `name`, `description` du domaine | facultatif |
 | *(contraintes OCL / VRX-OCL)* | `Constraint` (`ownedRule`) | `constraints[]` d'une classe, `goals[]` d'un agent | **texte** ; analysé par `validateDomain` depuis la phase 2 (erreur de syntaxe = domaine refusé ; les contraintes ne sont pas encore évaluées) |
 | *(diagramme d'activité à couloirs)* | `Activity` | `Procedure` | **non converti** (phase 3), signalé |
@@ -90,7 +91,9 @@ Booléens : `true/false`, `1/0`, `yes/no`, `oui/non`. Une étiquette inconnue es
 (ensemble : `range`, pour `int` et `float`), `writableBy` (rôles séparés par des virgules ; **absente** = droits par défaut, **vide** = lecture seule), `observable`, `display` (`stars`),
 `legacyPath` (`exp.found`, `exp.level`, `exp.tag`), `valueLabels` (JSON `{"valeur":"Libellé"}` pour une énumération).
 
-**`«topologicalProperty»`** : `axis`. **`«roleClass»`** : `actorKind` (`human`, `agent`, `any`), `description`. **`«agentClass»`** : `perceptionRadius` (0,1 à 300), `perceptionFov` (1 à 360), `behavior` (machine),
+**`«topologicalProperty»`** : `axis`. **`«roleClass»`** : `actorKind` (`human`, `agent`, `any`), `description`, et, depuis le lot B, `deviceKinds` (classes d'appareil séparées par des virgules, parmi `computer`, `smartphone`, `tablet`, `xr-headset`, `other` : le rôle n'est tenu que depuis elles, voir [15](15-appareil-utilisateur-systeme.md) § 9 ; une classe inconnue est signalée et retirée ; absente = aucune restriction).
+
+**`«systemUser»`** (lot B, sur `Class` **ou** `Actor`) : `deviceKind` (une des cinq classes ; **facultatif** quand l'appareil en étend un autre par `generalization`, il en hérite ; sans classe ni parent : `other` et un avertissement), `capabilities` (liste blanche de [15](15-appareil-utilisateur-systeme.md) § 1, séparée par des virgules ou des espaces ; une capacité inconnue est signalée et retirée), `tags` (identifiants), `description`. Un `uml:Actor` **sans** ce stéréotype reste ignoré (liste `ignored`). Un appareil ne devient jamais une classe d'entité, même s'il porte aussi `«entityClass»` (avertissement `systemuser-and-other`). `capabilities` ne donne aucun droit : voir [15](15-appareil-utilisateur-systeme.md) § 9.4. **`«agentClass»`** : `perceptionRadius` (0,1 à 300), `perceptionFov` (1 à 360), `behavior` (machine),
 `languages` (`fipa-acl`), et, depuis la phase 4 ([11](11-agents.md)), `mode` (`procedure`, `goal`, `wander`, `idle`), `locomotion` (`walk`, `teleport`), `speed` (0,2 à 6 m/s) et `description` — une valeur invalide est signalée dans le rapport et ignorée. **`«xrMachine»`** : `status` (`declared`/`active`), `description`. **`«xrDomain»`** : `domainId`, `displayName`, `description`.
 
 ### 2.3 Types, énumérations, multiplicités
@@ -159,7 +162,7 @@ La convention `event.name = '…'` pour les signaux est une **décision de la ph
 | `Activity` (procédures, couloirs) | phase 3 | `ignored` : Activity |
 | `Collaboration`, organisation | seuls les `«roleClass»` sont lus | `ignored` |
 | `InstanceSpecification` (M0) | la scène est vide ou de démonstration | `ignored` |
-| `UseCase`, `Actor`, `Component`, `Dependency`, `Realization`… | hors métamodèle | `ignored` (type, nombre, exemples avec ligne) |
+| `UseCase`, `Component`, `Dependency`, `Realization`… ; un `Actor` **sans** `«systemUser»` | hors métamodèle | `ignored` (type, nombre, exemples avec ligne) |
 | opérations d'une classe d'entité | les comportements sont des machines | `ignored` : Operation |
 | régions multiples, états composites, pseudo-états autres que `initial`, `doActivity` | non supportés | avertissement ou `ignored` |
 | héritage multiple | un seul parent dans XR-VEM | avertissement (premier parent gardé) |
@@ -194,7 +197,7 @@ En dernier recours, tant que `validateDomain` signale une erreur, la valeur faut
 ## 6. Exporteur minimal (`--export`) et round-trip
 
 `domainToXmi` écrit un XMI 2.5 (`xmi:XMI` / `uml:Model` d'EMF UML2 5.0) portant le profil : classes, propriétés (et leurs étiquettes), relations (association avec une extrémité navigable et une
-extrémité portée par l'association), énumérations, contraintes, machines à états (pseudo-état initial, triggers nommés par leur événement), rôles, agents. C'est un exporteur **minimal** : il sert
+extrémité portée par l'association), énumérations, contraintes, machines à états (pseudo-état initial, triggers nommés par leur événement), rôles (avec `deviceKinds`), classes d'appareil `«systemUser»` (lot B : classe, capacités, tags, description, héritage), agents. C'est un exporteur **minimal** : il sert
 au test d'aller-retour et d'exemple d'écriture, pas à remplacer un modeleur. Il ne produit ni diagramme, ni mise en page.
 
 Round-trip : `domaine → XMI → domaine` redonne le domaine d'origine, comparé champ à champ après normalisation, sur `domains/monde-initial.xrm.json` et sur un domaine de test qui exerce

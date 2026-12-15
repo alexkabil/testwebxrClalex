@@ -261,6 +261,7 @@ nameInput.addEventListener('change', () => {
   if (name) sendAction({ t: 'rename', name });
 });
 
+const KIND_LABEL = { computer: 'ordinateur', smartphone: 'smartphone', tablet: 'tablette', 'xr-headset': 'casque XR', other: 'autre appareil' };
 const REASONS = { forbidden: 'non autorisé', 'unknown-class': 'classe inconnue', 'abstract-class': 'classe abstraite', 'not-editor': 'réservé aux éditeurs', 'rate-limit': 'trop vite', invalid: 'valeur invalide', 'out-of-bounds': 'hors de la zone', 'too-many': 'trop d’objets', 'unknown-object': 'objet inconnu', 'not-selectable': 'non sélectionnable', busy: 'déjà sélectionné', 'not-owner': 'pas à vous', 'not-selected': 'non sélectionné', 'already-selected': 'déjà à vous' };
 
 /* ------------------------------------------------- tâche en cours (procédures) */
@@ -297,7 +298,7 @@ function renderTask() {
 
 net
   .on('welcome', (m) => {
-    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null, test: m.test ?? null });
+    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null, inactiveRoles: m.inactiveRoles ?? [], test: m.test ?? null });
     delete net.hello.ticket;   // à usage unique : une reconnexion n'est JAMAIS une session de test (elle serait une session ordinaire)
     if (m.test) { testWas = true; showTestBadge(m.test); if (renderer.xr.isPresenting) hud.toast('warn', 'SESSION DE TEST'); }
     else if (testWas) showTestBadge(null, 'SESSION DE TEST TERMINÉE — vous jouez maintenant avec vos droits ordinaires');
@@ -353,8 +354,9 @@ net
   .on('poses', (m) => users.poses(m.u))
   .on('hover', (m) => objects.setHoverOf(m.uid, m.ids))             // un autre joueur pointe ces objets : couleurs mélangées
   .on('perm', (m) => {                                               // l'administrateur donne / retire le droit « éditeur »
-    me.canEdit = !!m.canEdit; if (m.roles) me.roles = m.roles; me.actions = m.actions ?? null; refreshPanel(); if (focusId) tooltip.hide();
-    log('info', 'net', me.canEdit ? 'Vous pouvez ajouter / retirer des objets (pupitre 3D)' : 'Droit d’édition retiré', { send: false });
+    me.canEdit = !!m.canEdit; if (m.roles) me.roles = m.roles; me.actions = m.actions ?? null; me.inactiveRoles = m.inactiveRoles ?? []; refreshPanel(); if (focusId) tooltip.hide();
+    if (m.inactiveRoles?.length) log('info', 'net', `Rôle non tenu depuis cet appareil : ${m.inactiveRoles.map((r) => `${r.role} (réservé à : ${r.deviceKinds.map((k) => KIND_LABEL[k] ?? k).join(', ')})`).join(' ; ')}`, { send: false });
+    else log('info', 'net', me.canEdit ? 'Vous pouvez ajouter / retirer des objets (pupitre 3D)' : 'Droit d’édition retiré', { send: false });
   })
   .on('colorRejected', (m) => {
     if (m.reason === 'same') return;   // déjà ma couleur : rien à signaler
@@ -411,7 +413,10 @@ net
   .on('deny', (m) => {
     controls.denied(); sfx.play('deny');
     const owner = m.owner && users.users.get(m.owner)?.name;
-    if (renderer.xr.isPresenting) hud.toast('warn', `${REASONS[m.reason] || m.reason}${owner ? ` (${owner})` : ''}`);
+    // lot B : refus dû à l'appareil (rôle réservé à d'autres appareils) : on le dit, au lieu d'un « non autorisé » muet
+    const device = m.cause === 'device' && Array.isArray(m.roles) ? m.roles.map((r) => `${r.role} : réservé à ${(r.deviceKinds ?? []).map((k) => KIND_LABEL[k] ?? k).join(', ')}`).join(' ; ') : '';
+    if (device) log('warn', 'interaction', `Action « ${m.action} » refusée : ${device}`, { send: false });
+    if (renderer.xr.isPresenting) hud.toast('warn', `${REASONS[m.reason] || m.reason}${owner ? ` (${owner})` : ''}${device ? ` — ${device}` : ''}`);
   })
   .on('event', (m) => {
     const e = m.e;

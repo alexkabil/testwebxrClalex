@@ -120,15 +120,314 @@ Le client **déclare** de quel système il se sert, estimé d’après le naviga
 
 et un **mode** : `desktop` (page 2D), `vr`, `ar`. Un casque qui ouvre la page en 2D est donc `xr-headset` en mode `desktop`, puis `xr-headset` en mode `vr` après « Entrer en VR ».
 
-**Ce que le serveur en fait aujourd’hui : l’enregistrer, rien d’autre.**
+**Ce que le serveur en fait.**
 
 - il **normalise** (vocabulaire fermé, valeur inconnue → `other`, capacités filtrées sur une liste blanche) ;
 - il **enregistre** la classe et le mode (`join`, `mode`) — **jamais l’agent utilisateur complet** ;
 - il **analyse** : temps passé par mode, et la section « Par appareil et par mode » (distance, téléportations, immobilité, sélections, réglages, réussite et durée des procédures) ; colonnes `device_kind`, `mode_desktop_s`, `mode_vr_s`, `mode_ar_s` en fin de `joueurs.csv` ([chapitre 7a](07a-experience-recherche-de-cibles.md)) ;
-- il **n’en tire aucun droit ni aucun comportement** : un appareil est *déclaré*, donc jamais cru pour un droit. Le banc d’essai le vérifie : « mêmes droits, mêmes résultats » pour les six combinaisons appareil / mode.
+- **depuis le lot B**, un domaine peut **limiter un rôle à certains appareils** et lire l’appareil dans ses règles (§ 6 ci-dessous) ;
+- **il ne donne jamais un droit de plus à cause de l’appareil** : un appareil est *déclaré*, donc jamais cru pour *accorder*. Il peut seulement **retirer** un rôle, ou **adapter** une règle du modèle.
 
 Vérifié ici : un navigateur de bureau en **émulation mobile** (agent « Android 14, Pixel 8 ») est reconnu `smartphone`, avec les capacités `pointer:touch` et `locomotion:touch-joystick` ; les participants simulés du chapitre 7a ont déclaré `computer`, `smartphone` et `xr-headset`. **Non vérifié** : un vrai casque, un iPhone, un iPad, une tablette Android réels.
 
-Les adaptations de l’interface ou des droits selon l’appareil **n’existent pas encore** : elles sont « à décider » dans [`todo/stereotype-utilisateur-systeme.md`](../../todo/stereotype-utilisateur-systeme.md) (voir le [chapitre 10](10-limites-et-suite.md)). Détails techniques : [docs/15](../15-appareil-utilisateur-systeme.md).
+Les adaptations de **l’interface** selon l’appareil (info-bulle, pupitre, déplacements) **n’existent pas encore** : elles sont « à décider » dans [`todo/stereotype-utilisateur-systeme.md`](../../todo/stereotype-utilisateur-systeme.md) (étape 3, voir le [chapitre 10](10-limites-et-suite.md)). Détails techniques : [docs/15](../15-appareil-utilisateur-systeme.md).
+
+## 6. Limiter un rôle à un appareil (exemple rejouable)
+
+Le domaine `docs/guide/exemples/labo-appareils` est le laboratoire de visite du § 4 auquel on ajoute :
+
+- des **classes d’appareil** (`devices`) : `poste` (ordinateur), `casque`, `casque-mains` (qui **étend** `casque` et ajoute `hands:tracking`), `telephone` ;
+- un rôle **`Operateur`** (`select`, `deselect`, `setParam`) **tenu seulement depuis un ordinateur ou un casque XR** : `"deviceKinds": ["computer", "xr-headset"]` ;
+- une étape de procédure dont la précondition lit l’appareil : `actor.kind = 'agent' or hasCap(actor, 'pointer:mouse') or hasCap(actor, 'pointer:ray6dof')` (un agent n’a pas d’appareil : sans ce `or`, il ne pourrait jamais faire l’étape).
+
+La scène affecte `Operateur` à **tout joueur** (`any-player`). L’appareil décide donc seulement **qui le tient vraiment** :
+
+```powershell
+npm run roles -- docs/guide/exemples/labo-appareils.xrm.json
+```
+
+```text
+action         Participant  Operateur    Editeur      Admin        Moniteur   
+               4 act.       3 act.       tout         tout         tout       
+select         ·            ✓            tout         tout         tout       
+setParam       ·            ✓            tout         tout         tout       
+hover          ✓            ·            tout         tout         tout       
+…
+  Operateur : tenu seulement depuis : computer, xr-headset (appareil DÉCLARÉ par le client : il retire un rôle assigné, il n’en donne jamais ; un appareil non déclaré ne le tient pas)
+```
+
+Pour **l’essayer** (domaine chargé au démarrage ; la scène est le fichier `.xrs.json` du même nom) :
+
+```powershell
+$env:DOMAIN = "docs/guide/exemples/labo-appareils.xrm.json"; npm start
+```
+
+**Ce que voit chaque joueur** (rejoué sur un serveur qui charge ce domaine, avec des clients simulés qui déclarent un ordinateur, un casque et un smartphone, et un client qui ne déclare rien ; la tablette et « autre » suivent la même règle, vérifiée sur la fonction de droits seulement) :
+
+| Appareil déclaré | `actions` dans le message de bienvenue | Un `select` |
+|---|---|---|
+| ordinateur ou casque XR | `deselect`, `hover`, `point`, `rename`, `select`, `setColor`, `setParam` | permis |
+| smartphone, tablette, autre, **ou rien** (client ancien) | `hover`, `point`, `rename`, `setColor` seulement | refusé : `{"t":"deny","reason":"forbidden","action":"select","cause":"device","roles":[{"role":"Operateur","deviceKinds":["computer","xr-headset"]}]}` |
+
+Le journal du serveur le dit : `Action « select » refusée (forbidden) : les rôles Participant ne la permettent pas ; rôle Operateur non tenu depuis cet appareil (smartphone ; réservé à : ordinateur, casque XR)`. Le message de bienvenue d’un smartphone porte aussi `inactiveRoles: [{ role: "Operateur", deviceKinds: [...] }]`, et un ordinateur qui **entre en VR** (il déclare alors `xr-headset`) reçoit un message `perm` quand ses rôles changent.
+
+À retenir :
+
+- **Un rôle non tenu ne devient jamais « tout ».** Un rôle à liste d’actions **vide** (donc « tout ») réservé aux ordinateurs ne donne **rien** depuis un téléphone ; un joueur qui n’a plus **aucun** rôle n’a **aucun** droit.
+- **Ce n’est pas un verrou.** L’appareil est déclaré par le client : un client qui ment peut se déclarer casque et tenir `Operateur` — mais seulement parce que **vous l’avez assigné à tous**. Il ne gagne ni droit d’éditeur, ni droit d’administration, ni aucun rôle que la scène ne lui donne pas. **Pour interdire quelque chose à quelqu’un, ne le lui assignez pas.**
+- **Agents et interfaces** (administration, monitoring) n’ont pas d’appareil : leurs rôles sont tenus comme avant.
+- Le **banc d’essai** ([chapitre 7d](07d-tester-un-domaine.md)) décrit ces rôles, **avertit** d’un rôle que plus aucun appareil déclaré ne peut tenir, et vérifie qu’aucun appareil n’a **plus** de droits qu’un acteur sans filtre d’appareil.
+
+Le fichier `docs/guide/exemples/labo-appareils.xrm.json` en entier (il est **identique** à ce qui est montré ici, un test le vérifie) :
+
+<!-- verifie: domaine -->
+```json
+{
+  "format": "xr-vem-domain",
+  "version": 1,
+  "id": "labo-appareils",
+  "name": "Laboratoire (appareils)",
+  "description": "Variante de « labo-visite » : les visiteurs regardent et pointent depuis n’importe quel appareil ; le rôle Operateur (select, setParam) n’est tenu que depuis un ordinateur ou un casque XR. L’appareil est DÉCLARÉ par le client : il retire un rôle assigné, il n’en donne jamais.",
+  "organisation": {
+    "roles": [
+      {
+        "id": "Participant",
+        "actorKind": "any",
+        "allowedActions": [
+          "hover",
+          "point",
+          "setColor",
+          "rename"
+        ]
+      },
+      {
+        "id": "Operateur",
+        "actorKind": "any",
+        "deviceKinds": [
+          "computer",
+          "xr-headset"
+        ],
+        "allowedActions": [
+          "select",
+          "deselect",
+          "setParam"
+        ],
+        "description": "Prend et règle les objets ; tenu seulement depuis un ordinateur ou un casque XR (un écran tactile est trop imprécis pour la tâche)."
+      },
+      {
+        "id": "Editeur",
+        "actorKind": "human"
+      },
+      {
+        "id": "Admin",
+        "actorKind": "human"
+      },
+      {
+        "id": "Moniteur",
+        "actorKind": "human"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "Regler",
+        "description": "Prendre la lentille puis la déclarer réglée (rôle Operateur).",
+        "mode": "individual",
+        "steps": [
+          {
+            "id": "Prendre",
+            "role": "Operateur",
+            "action": "user.select",
+            "on": "Lentille",
+            "description": "Visez la lentille et sélectionnez-la.",
+            "next": [
+              "Declarer"
+            ]
+          },
+          {
+            "id": "Declarer",
+            "role": "Operateur",
+            "action": "setProperty:regle",
+            "on": "Lentille",
+            "description": "Réglez « Réglée » sur la lentille que vous tenez.",
+            "pre": [
+              "self.holder = actor",
+              "actor.kind = 'agent' or hasCap(actor, 'pointer:mouse') or hasCap(actor, 'pointer:ray6dof')"
+            ],
+            "next": []
+          }
+        ]
+      }
+    ]
+  },
+  "classes": [
+    {
+      "id": "Entite",
+      "abstract": true,
+      "properties": [
+        {
+          "name": "regle",
+          "type": "bool",
+          "label": "Réglée",
+          "default": false,
+          "writableBy": [
+            "Operateur",
+            "Admin"
+          ]
+        },
+        {
+          "name": "temperature",
+          "type": "float",
+          "label": "Température",
+          "unit": "°C",
+          "range": [
+            -10,
+            40
+          ],
+          "default": 20,
+          "writableBy": [
+            "Operateur",
+            "Admin"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Lentille",
+      "extends": "Entite",
+      "representation": {
+        "shape": "sphere",
+        "s": 0.3,
+        "material": {
+          "color": "#9fd8ff",
+          "opacity": 0.6
+        }
+      }
+    },
+    {
+      "id": "Miroir",
+      "extends": "Entite",
+      "representation": {
+        "shape": "box",
+        "s": 0.4,
+        "material": {
+          "color": "#cfd8dc"
+        }
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "poste",
+      "kind": "computer",
+      "capabilities": [
+        "pointer:mouse",
+        "locomotion:keyboard",
+        "text-input",
+        "display:2d"
+      ],
+      "tags": [
+        "bureau"
+      ]
+    },
+    {
+      "id": "casque",
+      "kind": "xr-headset",
+      "capabilities": [
+        "pointer:ray6dof",
+        "locomotion:teleport",
+        "hands:controllers",
+        "display:stereo",
+        "haptics"
+      ]
+    },
+    {
+      "id": "casque-mains",
+      "extends": "casque",
+      "capabilities": [
+        "hands:tracking"
+      ],
+      "description": "Casque à suivi des mains : mêmes capacités que « casque », plus hands:tracking."
+    },
+    {
+      "id": "telephone",
+      "kind": "smartphone",
+      "capabilities": [
+        "pointer:touch",
+        "locomotion:touch-joystick",
+        "display:2d"
+      ]
+    }
+  ]
+}
+```
+
+Et sa scène, `docs/guide/exemples/labo-appareils.xrs.json` :
+
+<!-- verifie: scene -->
+```json
+{
+  "format": "xr-vem-scene",
+  "version": 1,
+  "domain": "labo-appareils",
+  "name": "Paillasse (appareils)",
+  "instances": [
+    {
+      "id": "obj-0",
+      "class": "Lentille",
+      "label": "Lentille A",
+      "p": [
+        -1,
+        1.2,
+        -2
+      ],
+      "values": {
+        "regle": false,
+        "temperature": 21
+      }
+    },
+    {
+      "id": "obj-1",
+      "class": "Lentille",
+      "label": "Lentille B",
+      "p": [
+        0,
+        1.2,
+        -2
+      ],
+      "values": {
+        "temperature": 24.5
+      }
+    },
+    {
+      "id": "obj-2",
+      "class": "Miroir",
+      "label": "Miroir",
+      "p": [
+        1,
+        1.2,
+        -2
+      ]
+    }
+  ],
+  "assignments": [
+    {
+      "role": "Participant",
+      "who": "any-player"
+    },
+    {
+      "role": "Operateur",
+      "who": "any-player"
+    },
+    {
+      "role": "Admin",
+      "who": "admin"
+    },
+    {
+      "role": "Moniteur",
+      "who": "monitor"
+    }
+  ]
+}
+```
 
 Ensuite : les scénarios de bout en bout, en commençant par [7a — Recherche de cibles](07a-experience-recherche-de-cibles.md).

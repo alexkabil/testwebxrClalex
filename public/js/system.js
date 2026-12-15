@@ -172,6 +172,20 @@ export function describeForcedDevice(user) {
   return `, appareil ${d.kind} / ${d.mode}`;
 }
 
+/**
+ * Lot B (étape 2) : l'appareil d'un JOUEUR tel que le serveur le lit pour RESTREINDRE un rôle (`Role.deviceKinds`) et pour les expressions
+ * (`actor.device`, `event.device`, `hasCap`). C'est LA SEULE fonction par laquelle un droit lit `user.system` : elle rend une copie NORMALISÉE
+ * (classe du vocabulaire fermé, mode connu, capacités de la liste blanche) ou `null` quand le joueur n'a rien déclaré (client ancien).
+ * Règle de sécurité inchangée : cette valeur est DÉCLARÉE par le client, donc falsifiable ; elle ne sert qu'à retirer ou adapter, jamais à accorder.
+ * @returns {{kind:string, mode:string, caps:string[]}|null}
+ */
+export function deviceOf(user) {
+  const s = user?.system;
+  if (!isPlain(s) || typeof s.kind !== 'string') return null;
+  const caps = Array.isArray(s.caps) ? s.caps.filter((c) => typeof c === 'string' && CAP_SET.has(c)).slice(0, MAX_CAPS) : [];
+  return { kind: KIND_SET.has(s.kind) ? s.kind : 'other', mode: normalizeMode(s.mode), caps: [...new Set(caps)].sort((a, b) => CAP_ORDER.get(a) - CAP_ORDER.get(b)) };
+}
+
 export function readEnv(win, xr) {
   const nav = win?.navigator ?? {};
   const mq = (q) => { try { return !!win.matchMedia?.(q).matches; } catch { return false; } };

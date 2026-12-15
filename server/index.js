@@ -308,16 +308,29 @@ function takeToken(user, key, burst, perSec) {
 /* ------------------------------------------------------- droits d'agir (lot 2 : Role.allowedActions) */
 /** Le champ `actions` des messages welcome / domainChanged : la liste des actions permises au joueur ; ABSENT quand tout est permis (sans domaine, ou rôle sans restriction : messages identiques à ceux d'avant). */
 function actionsField(u) { const a = world.actionsOf(world.actorOf(u.id)); return a ? { actions: a } : {}; }
+/**
+ * Lot B : les rôles que le joueur porte mais ne tient pas depuis son appareil (`Role.deviceKinds`) : `inactiveRoles: [{ role, deviceKinds }]`, ABSENT quand il n'y en a
+ * aucun (messages identiques à ceux d'avant). Une EXPLICATION pour l'interface ; le serveur reste l'autorité.
+ */
+function inactiveField(u) { const off = world.inactiveRoles(world.actorOf(u.id)); return off.length ? { inactiveRoles: off } : {}; }
+/** Les droits d'un joueur tels que ses messages `welcome` / `domainChanged` / `perm` les portent : `actions` (confort) + `inactiveRoles` (lot B). */
+const rightsFields = (u) => ({ ...actionsField(u), ...inactiveField(u) });
+const DEVICE_LABEL = { computer: 'ordinateur', smartphone: 'smartphone', tablet: 'tablette', 'xr-headset': 'casque XR', other: 'autre appareil' };
+const deviceName = (k) => DEVICE_LABEL[k] ?? k;
 
 /**
  * Refus « forbidden » : réponse `deny` (avec l'action), avertissement dans le journal, événement `deny` dans l'enregistrement — comme les autres refus.
  * Un client obstiné (hover à 15 Hz…) n'inonde NI le journal NI l'enregistrement (seau à jetons) ; le refus, lui, est toujours appliqué.
  */
 function forbid(actor, action, { user = null, conn = null, id = null } = {}) {
-  if (conn) send(conn, { t: 'deny', id, reason: 'forbidden', action, owner: null });
+  // lot B : le refus est-il DÛ à l'appareil ? Oui si l'acteur aurait cette action en tenant ses rôles quel que soit l'appareil (même règle, filtre d'appareil levé).
+  // Une explication seulement : la décision est déjà prise (mayDo), l'appareil ne fait jamais autoriser quoi que ce soit.
+  const off = actor.device !== undefined && world.inactiveRoles(actor).length && world.mayDo({ ...actor, device: undefined }, action) ? world.inactiveRoles(actor) : [];
+  if (conn) send(conn, { t: 'deny', id, reason: 'forbidden', action, owner: null, ...(off.length ? { cause: 'device', roles: off } : {}) });
   if (user && !takeToken(user, 'denyBucket', 10, 1)) return false;
-  slog('warn', 'interaction', `Action « ${action} » refusée (forbidden) : les rôles ${actor.roles?.join(', ') || '(aucun)'} ne la permettent pas`, user, user ? { to: user } : {});
-  rec.record({ e: 'deny', uid: actor.id, obj: id, reason: 'forbidden', action });
+  const why = off.length ? ` ; ${off.map((o) => `rôle ${o.role} non tenu depuis cet appareil (${actor.device ? deviceName(actor.device.kind) : 'appareil non déclaré'} ; réservé à : ${o.deviceKinds.map(deviceName).join(', ')})`).join(', ')}` : '';
+  slog('warn', 'interaction', `Action « ${action} » refusée (forbidden) : les rôles ${actor.roles?.join(', ') || '(aucun)'} ne la permettent pas${why}`, user, user ? { to: user } : {});
+  rec.record({ e: 'deny', uid: actor.id, obj: id, reason: 'forbidden', action, ...(off.length ? { cause: 'device', roles: off.map((o) => o.role) } : {}) });
   return false;
 }
 /** L'acteur peut-il faire cette action ? Sinon : refus journalisé et enregistré. UNE fonction pour les joueurs, les agents, le monitoring (l'administration : admin.js, même règle). */
@@ -395,7 +408,7 @@ function handleClientMessage(conn, msg) {
       domain: world.domain.describe(),        // les classes (propriétés, droits) : l'info-bulle et le pupitre en sont générés
       roles: world.rolesOf(u),                // mes rôles dans le modèle (Participant, Editeur)
       ...(u.test ? { test: { roles: u.forcedRoles, ...forcedDeviceView(u) } } : {}),   // lot 3 : session de test (le client affiche un badge)
-      ...actionsField(u),                     // lot 2 : mes actions effectives (Role.allowedActions) — clé ABSENTE = toutes, [] = aucune ; confort d'interface, le serveur reste l'autorité
+      ...rightsFields(u),                     // lot 2 : mes actions effectives (Role.allowedActions) — clé ABSENTE = toutes, [] = aucune ; confort d'interface, le serveur reste l'autorité. Lot B : + `inactiveRoles` (rôles non tenus depuis mon appareil), seulement s'il y en a
       palette: PALETTE,                       // couleurs proposées dans le menu (la liste appartient au serveur)
       canEdit: world.isEditor(u),             // droit « éditeur » : pupitre 3D d'ajout / retrait d'objets
       hovers: Object.fromEntries([...world.users.values()].filter((x) => x.id !== u.id && x.hover.length).map((x) => [x.id, x.hover])),
@@ -603,12 +616,18 @@ function handleClientMessage(conn, msg) {
       // lot A : appareil déclaré avec le mode (optionnel). Sans `system`, un client ancien garde exactement le comportement d’avant.
       const declared = normalizeSystem(msg.system);
       const before = user.system?.kind;
+      const rightsBefore = world.domain.hasDeviceRoles?.() ? JSON.stringify(rightsFields(user)) : null;   // lot B : seulement si le domaine restreint des rôles par appareil
       if (declared) user.system = { kind: declared.kind, mode, caps: declared.caps, declared: true };
       else if (user.system) user.system = { ...user.system, mode };
       if (user.system && before !== undefined && before !== user.system.kind) rec.record({ e: 'system', uid: user.id, kind: user.system.kind, caps: user.system.caps });   // la classe a changé en cours de session
       rec.record({ e: 'mode', uid: user.id, mode, ...(user.system ? { kind: user.system.kind, caps: user.system.caps } : {}) });
       slog('info', 'xr', `${user.name} passe en mode ${mode}`, user, { pub: true });
       broadcast({ t: 'user', user: world.publicUser(user) });
+      // lot B : un ordinateur qui entre en VR devient `xr-headset` (et inversement) : ses rôles tenus par appareil changent avec lui ; le joueur en est informé
+      if (rightsBefore !== null && rightsBefore !== JSON.stringify(rightsFields(user))) {
+        send(conn, { t: 'perm', canEdit: world.isEditor(user), roles: world.rolesOf(user), ...rightsFields(user) });
+        slog('info', 'interaction', `${user.name} : ses rôles tenus par appareil changent (${user.system ? deviceName(user.system.kind) : 'appareil non déclaré'}, mode ${mode})`, user);
+      }
       break;
     }
     case 'rename': {
@@ -702,6 +721,8 @@ const bench = createBenchService({ library: domainLibrary });
 /** Journal : les rôles dont le modèle RESTREINT les actions (allowedActions non vide) ; tout rôle absent de cette liste est sans restriction. */
 function logRights(dom) {
   if (!dom.active) return;
+  const dr = dom.deviceRoles();
+  if (dr.length) slog('info', 'server', `Droits (deviceKinds) : ${dr.map((r) => `${r.id} tenu seulement depuis ${r.deviceKinds.join(' / ')}`).join(', ')} ; l'appareil est DÉCLARÉ par le client : il retire un rôle assigné, il n'en donne jamais`);
   const rs = dom.restrictedRoles();
   if (!rs.length) { slog('info', 'server', 'Droits : aucun rôle restreint (allowedActions vides : tout est permis)'); return; }
   slog('info', 'server', `Droits (allowedActions) : ${rs.map((r) => `${r.id} limité à ${r.count} action(s)${r.known < r.count ? ` dont ${r.count - r.known} inconnue(s)` : ''}`).join(', ')} ; les autres rôles sont sans restriction`);
@@ -716,7 +737,7 @@ function announceDomainChange(info) {
   };
   for (const u of world.users.values()) {
     if (u.conn.virtual) continue;   // un agent n'a pas de client ; ceux du nouveau domaine entrent après cette annonce
-    send(u.conn, { ...base, roles: world.rolesOf(u), canEdit: world.isEditor(u), ...actionsField(u) });
+    send(u.conn, { ...base, roles: world.rolesOf(u), canEdit: world.isEditor(u), ...rightsFields(u) });
   }
   // lot 3 : une session de test est liée au domaine pour lequel son billet a été créé ; elle prend fin avec lui (ses rôles forcés n'auraient plus de sens)
   for (const u of [...world.users.values()]) if (u.test && !u.conn.virtual) { send(u.conn, { t: 'testEnded', reason: 'domain-changed' }); try { u.conn.ws.close(4001, 'test session ended'); } catch { /* déjà fermée */ } }

@@ -1,6 +1,7 @@
 // État partagé : objets interactifs, utilisateurs, couleurs, sélection (autorité serveur).
 import { SHAPES, defaultObject, defaultMaterial, defaultAnim, sanitizeObject, sanitizeExp, defaultSettings, sanitizeSettings, LEGACY_CLASS, CLASS_ID } from '../public/js/shared.js';
-import { checkValue, coerceValue, getPropValue, setPropValue, actorRef, rolesForSession, ROLE } from '../public/js/metamodel.js';
+import { checkValue, coerceValue, getPropValue, setPropValue, actorRef, rolesForSession, ROLE, inactiveRolesOf } from '../public/js/metamodel.js';
+import { deviceOf } from '../public/js/system.js';
 import { Domain } from './domain.js';
 
 import { createHash } from 'node:crypto';
@@ -447,11 +448,20 @@ export class World {
   }
 
   /* ----------------------------------------------------------- acteurs */
-  /** L'acteur (humain OU agent) d'un joueur connecté : { kind, id, roles }. Les rôles viennent de ses droits (Participant, + Editeur). */
+  /**
+   * L'acteur (humain OU agent) d'un joueur connecté : { kind, id, roles, device? }. Les rôles viennent de ses droits (Participant, + Editeur).
+   * Lot B : un JOUEUR HUMAIN porte `device` (son appareil déclaré, normalisé ; `null` s'il n'en a pas déclaré) : `Role.deviceKinds` ne s'applique qu'aux acteurs qui ont cette clé.
+   * Un agent n'a pas d'appareil (pas de clé : ses rôles sont tenus comme avant) ; il en aura un seulement s'il en simule un (étape 4).
+   */
   actorOf(userId) {
     const u = this.users.get(userId);
-    return { ...actorRef(u?.actorKind ?? 'human', userId), roles: u ? this.rolesOf(u) : [] };
+    const a = { ...actorRef(u?.actorKind ?? 'human', userId), roles: u ? this.rolesOf(u) : [] };
+    if (u && u.actorKind !== 'agent') a.device = deviceOf(u);
+    return a;
   }
+
+  /** Lot B : les rôles de l'acteur (session + scène) qu'il ne tient PAS à cause de son appareil : `[{ role, deviceKinds }]` (explication d'un refus ; jamais une décision). */
+  inactiveRoles(actor) { return this.domain.active ? inactiveRolesOf(this.withAssignments(actor), this.domain.roleDefs) : []; }
 
   /**
    * Une affectation `who` de la scène (M0, `assignments`) s'applique-t-elle à cet acteur ? Formes : any-player, any-agent, editor, admin, monitor,

@@ -438,7 +438,8 @@ check(procsKept.domain.organisation.procedures.length === 0, 'les procédures ne
 
 const rich = {
   format: 'xr-vem-domain', version: 1, id: 'riche', name: 'Domaine riche', description: 'Tous les concepts du profil : "guillemets" & esperluette.',
-  organisation: { roles: [{ id: 'Eleve', actorKind: 'human', allowedActions: ['select', 'setParam'], description: 'Un élève' }, { id: 'Prof', actorKind: 'any', allowedActions: [] }, { id: 'Robot', actorKind: 'agent', allowedActions: ['hover'] }], procedures: [] },
+  devices: [{ id: 'poste', kind: 'computer', capabilities: ['pointer:mouse', 'text-input'], tags: ['bureau'], description: 'Poste fixe' }, { id: 'casque', kind: 'xr-headset', capabilities: ['pointer:ray6dof'], tags: [] }, { id: 'casque-mains', extends: 'casque', capabilities: ['hands:tracking'], tags: ['mains'] }],
+  organisation: { roles: [{ id: 'Eleve', actorKind: 'human', deviceKinds: ['computer', 'xr-headset'], allowedActions: ['select', 'setParam'], description: 'Un élève' }, { id: 'Prof', actorKind: 'any', allowedActions: [] }, { id: 'Robot', actorKind: 'agent', allowedActions: ['hover'] }], procedures: [] },
   machines: [
     { id: 'Cycle', initial: 'A', status: 'active', description: 'Machine d’essai & test', states: [{ name: 'A', onEnter: [{ kind: 'notify', text: 'bonjour "monde" & co', to: 'self' }, { kind: 'setProperty', target: 'self.n', value: 3 }], onExit: [{ kind: 'setPresentation', halo: null, flag: true }] }, { name: 'B' }, { name: 'C' }],
       transitions: [{ from: 'A', to: 'B', on: 'user.select', guard: 'self.n < 3 and self.x > 1 or event.name = \'a&b\'', effect: [{ kind: 'sendSignal', name: 'go' }] }, { from: 'B', to: 'C', on: 'time' }, { from: 'C', to: 'A', on: 'signal', guard: 'event.name = \'go\'', effect: [{ kind: 'opaque', name: 'Calibrer' }] }, { from: 'A', to: 'A', on: 'property.changed' }] },
@@ -469,6 +470,7 @@ const xmi2 = domainToXmi(nr);
 const back2 = convertXmi(xmi2, rtOpts);
 const diff2 = back2.ok ? diffJson(nr, normalize(back2.domain)) : [];
 check(back2.ok && diff2.length === 0, 'domaine riche (7 types de propriétés, 3 sortes de relations, machines gardées, agents, rôles, représentation, interaction, contraintes) : aller-retour identique', J(diff2).slice(0, 500) + J(back2.report.errors));
+check(nr.devices.length === 3 && J(back2.domain.devices) === J(nr.devices) && J(back2.domain.organisation.roles[0].deviceKinds) === J(['computer', 'xr-headset']) && back2.report.profile.stereotypes.systemUser === 3, 'lot B : classes d’appareil «systemUser» (héritage, capacités, tags, description) et Role.deviceKinds font l’aller-retour', J(back2.domain?.devices));
 check(back2.report.warnings.length === 0 && back2.report.repairs.length === 0, 'aucun avertissement ni réparation sur le domaine riche', J(back2.report.warnings.slice(0, 4)));
 check(domainToXmi(back2.domain) === xmi2, 'idempotence sur le domaine riche');
 check(thrown(() => domainToXmi({ format: 'x' }))?.message.includes('domaine invalide') && thrown(() => domainToXmi(null)) !== null, 'export d’un domaine invalide : erreur explicite');

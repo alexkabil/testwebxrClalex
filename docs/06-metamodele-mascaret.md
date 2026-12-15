@@ -959,7 +959,7 @@ Les 18 suites précédentes passent **sans modification** ; 2 suites s'ajoutent 
 
 ### 19.3 Ce qui n'est PAS fait (hors périmètre)
 
-Appareil lisible par les expressions (`actor.device`), `Role.deviceKinds`, import XMI du stéréotype `«systemUser»`, interaction ou représentation par appareil, agents qui simulent un appareil, banc d'essai (étapes 2 à 4 et lot 3). Distinction entre casques : volontairement absente.
+Appareil lisible par les expressions (`actor.device`), `Role.deviceKinds`, import XMI du stéréotype `«systemUser»` (**faits au lot B, § 22**), interaction ou représentation par appareil, agents qui simulent un appareil, banc d'essai (étapes 3 et 4). Distinction entre casques : volontairement absente.
 
 ### 19.4 Non vérifié
 
@@ -1058,3 +1058,42 @@ Plusieurs mondes simultanés, génération assistée par modèle de langage, éd
 - **Charge** : le banc a été mesuré sur trois domaines de 24 objets, 1 à 3 agents ; jamais sur 200 objets et 20 agents (la fenêtre de 8 s et le budget du moteur d’agents y seraient à surveiller).
 - **Linux / macOS** : processus fils, `kill` et suppression de dossier testés sous **Windows** seulement.
 - **Interface** : pas de test automatisé du panneau (le protocole et le rapport le sont) ; les boutons « Exporter », « Charger pour de bon » et « Annuler » n’ont pas été essayés à la souris.
+
+---
+
+## 22. Lot B : réalisé et écarts (stéréotype utilisateur-système, étape 2 : l'appareil dans le modèle)
+
+**Le domaine (M1) peut déclarer des classes d'appareil et limiter un rôle à certains appareils ; les expressions lisent l'appareil.** Spécification complète : **[15 § 9](15-appareil-utilisateur-systeme.md)**. Décisions de l'utilisateur appliquées : **le périphérique déclaré ne donne jamais de privilège** (il retire ou adapte), pas d'`allowedActions` par classe d'appareil (les droits restent liés au rôle seul), `tablet` distincte de `smartphone`, AR = classe conservée avec `mode = ar`, casques non distingués, `event.device` rempli par le serveur.
+
+### 22.1 Ce qui a été fait
+
+| Élément | Où | Contenu |
+|---|---|---|
+| M1 | `public/js/metamodel.js` | `devices[]` (`DeviceClass` : `id`, `kind`, `extends`, `capabilities`, `tags`, `description`) et `Role.deviceKinds`, validés avec chemin JSON + cause ; `resolveDevice`, `resolvedDevices`, `deviceChain`, `unreachableRoles` ; héritage `extends` (cycles et `kind` incompatible refusés) |
+| Droits | `public/js/metamodel.js` | `heldFromDevice`, `effectiveRoles` (filtre d'appareil), `roleFilterByDevice`, `inactiveRolesOf` ; `roleMatrix` expose `deviceKinds` |
+| Appareil lu pour un droit | `public/js/system.js` | `deviceOf(user)` : **la seule** lecture de `user.system` par les droits (copie normalisée) |
+| Expressions | `public/js/expr.js` | fonction `hasCap` (13e de la liste blanche), erreur d'analyse `unknown-capability` ; budget et sûreté inchangés |
+| Moteurs | `server/world.js`, `activity.js`, `behavior.js`, `agents.js` | `actor.device` (objet ou `null`), `event.device` rempli par le serveur, rôles lus filtrés par appareil, agents sans appareil |
+| Serveur | `server/index.js`, `admin.js`, `domain.js` | refus `forbidden` avec `cause: 'device'`, `inactiveRoles` dans `welcome` / `domainChanged` / `perm`, `perm` quand un changement de mode change les droits, journal de démarrage |
+| Client | `public/js/main.js` | message de refus et ligne de journal expliquant le rôle non tenu (aucune adaptation d'interface) |
+| XMI | `tools/xmi-lib.mjs` | stéréotype `«systemUser»` (`Class` ou `Actor`), étiquette `deviceKinds` de `«roleClass»`, import tolérant, export et aller-retour |
+| Banc d'essai | `server/domaincheck-model.js`, `server/bench.js` | couche « appareils » : cohérence rôles / appareils, expressions ; partie dynamique adaptée à un modèle qui dépend de l'appareil |
+| Outil | `tools/roles.mjs` | indique les rôles tenus par appareil |
+| Exemple | `docs/guide/exemples/labo-appareils.*` | quatre appareils, un rôle limité, `hasCap` dans une précondition |
+| Tests | `device-model.test.mjs` (**137**), `device-model-e2e.test.mjs` (**51**) | voir `npm test` (31 suites) |
+
+### 22.2 Le point délicat : retirer un rôle sans jamais élargir les droits
+
+Les droits sont l'union des rôles ; une liste d'actions vide veut dire « tout » ; un rôle inconnu n'est pas restreint ; aucun rôle effectif veut dire « rien ». Le filtre d'appareil retire le rôle de la liste des rôles effectifs (il ne le vide pas, il ne le remplace pas), si bien que les droits **ne peuvent que diminuer** ; un acteur privé de tous ses rôles a `actions: []`. Propriété vérifiée sur plus de 700 combinaisons ; détail en [15 § 9.3](15-appareil-utilisateur-systeme.md).
+
+### 22.3 Écarts avec la fiche (`todo/stereotype-utilisateur-systeme.md`)
+
+1. **`actor.device` devient un objet** (avant : la chaîne `desktop` / `xr`, jamais documentée comme lisible). Seul changement visible hors domaines qui déclarent des appareils ; signalé par le banc d'essai.
+2. **`Role.deviceKinds` cite les classes du vocabulaire**, pas les `id` de `devices[]`.
+3. **Non déclaré = rôle limité non tenu ; agent et interface = tenus comme avant.**
+4. **Pas de `Property.editableOn`, `interaction.byDevice`, `AgentClass.simulates`** (étapes 3 et 4, volontairement non faits).
+5. **Un test du lot A modifié à dessein** (`system.test.mjs` § 6 : la règle « world.js ne connaît pas l'appareil » devient « il ne le lit que par `deviceOf` »), un du lot 3 (`domaincheck.test.mjs` § 11) et la liste blanche de fonctions (`expr.test.mjs`).
+
+### 22.4 Non vérifié
+
+Aucun casque ni téléphone réels ; aucun modeleur UML réel pour `«systemUser»` ; l'interface du joueur avec un rôle non tenu (seulement le protocole).

@@ -18,8 +18,9 @@
 // World.select : { ok:true, changes } | { ok:false, reason, owner? }.
 import { evalExpr, runArg, compileArg, parseExpr, formatError, EXPR_LIMITS } from '../public/js/expr.js';
 import {
-  IMPLEMENTED_ACTIONS, REQUEST_EVENTS, EVENT_KINDS, argMode, checkValue, getPropValue, setPropValue, isActorRef, ID,
+  IMPLEMENTED_ACTIONS, REQUEST_EVENTS, EVENT_KINDS, argMode, checkValue, getPropValue, setPropValue, isActorRef, ID, roleFilterByDevice,
 } from '../public/js/metamodel.js';
+import { deviceOf } from '../public/js/system.js';
 import { LEGACY_CLASS } from '../public/js/shared.js';
 import { DomainError } from './domain.js';
 import { getAction, hasAction } from './actions.js';
@@ -251,8 +252,12 @@ export class BehaviorEngine {
     v.kind = kind; v.id = ref.id;
     v.name = u ? u.name : (ref.name ?? known?.name ?? ref.id);
     v.color = u ? u.color : null;
-    v.roles = Array.isArray(ref.roles) ? ref.roles.slice() : u ? this.world.rolesOf(u) : (known?.roles ?? []).slice();
-    v.device = u ? u.device ?? null : null;
+    const roles = Array.isArray(ref.roles) ? ref.roles.slice() : u ? this.world.rolesOf(u) : (known?.roles ?? []).slice();
+    // lot B : `actor.device` = l'appareil DÉCLARÉ du joueur, lu dans la fiche serveur (jamais dans la référence ni la charge utile) : { kind, mode, caps } ou null.
+    // Un agent (ou une interface) n'a pas d'appareil : null, et ses rôles ne sont pas filtrés (Role.deviceKinds ne vise que les joueurs).
+    const human = u && kind !== 'agent';
+    v.device = human ? deviceOf(u) : null;
+    v.roles = roleFilterByDevice(roles, human ? { device: v.device } : {}, this.domain.roleDefs);   // un rôle non tenu depuis cet appareil n'est pas lu comme tenu
     return v;
   }
   actorViewById(id) {
@@ -305,6 +310,7 @@ export class BehaviorEngine {
     e.key = ev.key ?? null; e.value = ev.value ?? null; e.old = ev.old ?? null; e.property = ev.property ?? null;
     e.payload = ev.payload ?? null; e.state = ev.state ?? null; e.from = ev.from ?? null; e.machine = ev.machine ?? null;
     e.elapsed = ev.kind === 'time' && ms ? Math.max(0, (this.now() - ms.since) / 1000) : null;
+    e.device = actor ? actor.device : null;   // lot B : l'appareil de l'acteur, rempli par le SERVEUR (jamais par la charge utile d'un client)
     return { self: this.viewOf(o), actor, event: e, world: this.worldView(), holder: this.actorViewById(o.sel) };
   }
 

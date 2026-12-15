@@ -25,7 +25,7 @@ import { boundedReader } from './domainlib.js';
 import { candidateValues } from './agents.js';
 import { hash32 } from '../public/js/prng.js';
 import { declarationFields, recordedDevice } from '../public/js/system.js';
-import { getPropValue, ROLE } from '../public/js/metamodel.js';
+import { getPropValue, ROLE, actionsOf } from '../public/js/metamodel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_ENTRY = path.join(ROOT, 'server', 'index.js');
@@ -313,7 +313,7 @@ async function dynBehaviors({ port, L, ctx, helpers, admin }) {
 
 /** Appareils : des clients qui déclarent chacun une classe d’appareil et un mode ; la même batterie d’actions ; AUCUNE différence ne doit apparaître. */
 const DEVICE_COMBOS = [['computer', 'desktop'], ['smartphone', 'desktop'], ['tablet', 'desktop'], ['xr-headset', 'vr'], ['xr-headset', 'ar'], ['other', 'desktop']];
-async function dynDevices({ port, L, helpers, admin }) {
+async function dynDevices({ port, L, helpers, admin, ctx }) {
   const { sleep } = helpers;
   const s0 = await stateOf(port);
   const target = s0.objects.find((o) => o.selectable !== false);
@@ -342,6 +342,28 @@ async function dynDevices({ port, L, helpers, admin }) {
     } finally { await c.close(); }
     admin.send({ t: 'a:reset' });
     await sleep(150);
+  }
+  // lot B : un modèle qui restreint des rôles par appareil, ou dont une expression lit l'appareil, DIFFÈRE légitimement d'un appareil à l'autre. On vérifie alors
+  // autre chose : (1) les droits servis sont ceux que calcule le modèle pour cet appareil ; (2) aucun appareil n'a PLUS de droits que sans filtre d'appareil
+  // (le périphérique déclaré ne donne jamais de privilège) ; (3) la déclaration est enregistrée.
+  if (L.data.usesDevice) {
+    const defs = ctx.model?.organisation?.roles ?? null;
+    const assigned = (ctx.scene?.assignments ?? []).filter((a) => a.who === 'any-player').map((a) => a.role);
+    const sub = (mine, ceiling) => ceiling === null || (mine !== null && mine.every((a) => ceiling.includes(a)));
+    for (const s of sigs) {
+      const roles = [...new Set([...(s.roles ?? []), ...assigned])];
+      const actor = { kind: 'human', id: 'banc', roles, device: { kind: s.kind, mode: s.mode, caps: [] } };
+      const expected = defs ? actionsOf(actor, defs) : null;
+      const ceiling = defs ? actionsOf({ ...actor, device: undefined }, defs) : null;
+      const got = s.actions === 'tout' ? null : s.actions;
+      if (J(expected) !== J(got)) L.error('device-rights-mismatch', `appareil ${s.kind}/${s.mode}`, `le serveur donne ${J(got ?? 'tout')} alors que le modèle en donne ${J(expected ?? 'tout')} pour cet appareil`, 'le serveur et le modèle doivent appliquer la même règle (Role.deviceKinds)');
+      if (!sub(got, ceiling)) L.error('device-privilege', `appareil ${s.kind}/${s.mode}`, `cet appareil a PLUS de droits (${J(got ?? 'tout')}) que sans filtre d'appareil (${J(ceiling ?? 'tout')})`, 'le périphérique déclaré ne doit jamais donner de privilège (règle de sécurité du lot A, maintenue au lot B)');
+    }
+    for (const s of sigs) if (s.recorded !== `${s.kind}/${s.mode}`) L.warn('device-not-recorded', `appareil ${s.kind}/${s.mode}`, `le serveur a enregistré « ${s.recorded ?? 'aucun appareil'} » au lieu de « ${s.kind}/${s.mode} »`, 'la déclaration d’appareil devrait être consignée (lot A)');
+    const kinds = new Set(sigs.map((s) => J(s.actions)));
+    L.info('device-dependent-by-design', 'appareils', `${plural(sigs.length, 'combinaison')} d’appareil / mode jouée(s) : ${kinds.size > 1 ? 'les droits DIFFÈRENT selon l’appareil, comme le modèle le déclare' : 'mêmes droits partout'} ; aucun appareil n’a plus de droits que sans filtre d’appareil`);
+    L.data.dynamic = { combos: sigs, byDesign: true };
+    return;
   }
   const ref = sigs[0];
   const sameAs = (s) => J({ a: s.actions, r: s.roles, e: s.canEdit, s: s.steps }) === J({ a: ref.actions, r: ref.roles, e: ref.canEdit, s: ref.steps });

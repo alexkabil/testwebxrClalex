@@ -91,7 +91,7 @@ check(equals({ id: 'a', kind: 'human' }, { id: 'a', kind: 'human', name: 'x' }) 
 section('5. Fonctions de la liste blanche');
 const world3 = { ...ctxOf().world, objects: [{ id: 'obj-1', p: [0, 0, 0] }, { id: 'obj-2', p: [3, 4, 0] }, null, { id: 'obj-1', p: [0, 0, 0] }] };
 const C = ctxOf({ world: world3, other: undefined });
-check(J(Object.keys(FUNCTIONS)) === J(['size', 'exists', 'count', 'isState', 'role', 'distance', 'near', 'above', 'inside', 'abs', 'min', 'max']), 'liste blanche (12 fonctions) : size, exists, count, isState, role, distance, near, above, inside, abs, min, max');
+check(J(Object.keys(FUNCTIONS)) === J(['size', 'exists', 'count', 'isState', 'role', 'hasCap', 'distance', 'near', 'above', 'inside', 'abs', 'min', 'max']), 'liste blanche (13 fonctions, « hasCap » ajoutée au lot B) : size, exists, count, isState, role, hasCap, distance, near, above, inside, abs, min, max');
 check(val('size(world.objects)', C) === 4 && val("size('abc')") === 3 && val('size(self.holder)') === 0 && val('size(world)', C) === 3 && val('size(3)') === 'ERR:type', 'size : liste, texte, objet, null, erreur de type');
 check(val('exists(self.holder)') === false && val('exists(self.label)') === true && val('exists(world.nothing)') === false, 'exists : défini ou non');
 check(val('count(world.objects)', C) === 3 && val('count(world.objects, null)', C) === 1 && val("count(world.objects, world.objects[0])", C) === 2 && val('count(self.holder)') === 0 && val('count(1)') === 'ERR:type', 'count : éléments non null / égaux à une valeur (deux objets de même id sont égaux)');

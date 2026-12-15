@@ -96,6 +96,11 @@ export class Domain {
   /** Actions effectives d'un acteur pour les clients : `null` = tout, sinon la liste (vide = rien). */
   actionsOf(actor) { return actionsOf(actor, this.roleDefs); }
 
+  /** Lot B : les rôles qui ne sont tenus que depuis certains appareils (`deviceKinds` non vide) : [{ id, deviceKinds }]. */
+  deviceRoles() { return (this.roleDefs ?? []).filter((r) => r.deviceKinds?.length).map((r) => ({ id: r.id, deviceKinds: [...r.deviceKinds] })); }
+  /** Lot B : ce domaine restreint-il des rôles par appareil ? (Sinon l'appareil d'un joueur ne change jamais ses droits : aucun travail de plus.) */
+  hasDeviceRoles() { return (this.roleDefs ?? []).some((r) => r.deviceKinds?.length); }
+
   /** Les rôles restreints du domaine (liste non vide), pour le journal de démarrage : [{ id, count, known }]. */
   restrictedRoles() {
     return (this.roleDefs ?? []).filter((r) => r.allowedActions.length).map((r) => ({ id: r.id, count: r.allowedActions.length, known: r.allowedActions.filter((a) => CONTROLLED_ACTIONS.includes(a)).length }));
@@ -109,7 +114,7 @@ export class Domain {
     return {
       id: this.id, name: this.name, active: this.active, classes,
       instantiable: this.instantiable().map((k) => ({ id: k.id, name: k.name, selectable: k.interaction.selectable !== false })),
-      roles: (this.roleDefs ?? []).map((r) => ({ id: r.id, actorKind: r.actorKind })),
+      roles: (this.roleDefs ?? []).map((r) => ({ id: r.id, actorKind: r.actorKind, ...(r.deviceKinds?.length ? { deviceKinds: [...r.deviceKinds] } : {}) })),
     };
   }
 }

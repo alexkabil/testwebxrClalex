@@ -1,6 +1,6 @@
 # Stéréotype « utilisateur-système » (appareil : ordinateur, smartphone, casque XR, autre)
 
-**Statut : proposition validée en partie le 2026-12-10. L'ÉTAPE 1 (lot A) est RÉALISÉE sur la branche `lot-a-appareil` (voir [docs/15](../docs/15-appareil-utilisateur-systeme.md) et docs/06 § 19) ; les étapes 2 à 4 ne sont pas faites.** Décisions de l'utilisateur : (1) on commence par l'**étape 1** du § 5 ;
+**Statut : proposition validée en partie le 2026-12-10. L'ÉTAPE 1 (lot A) est RÉALISÉE sur la branche `lot-a-appareil` (voir [docs/15](../docs/15-appareil-utilisateur-systeme.md) et docs/06 § 19). L'ÉTAPE 2 (lot B) est RÉALISÉE sur la branche `lot-b-appareil-modele` (docs/15 § 9, docs/06 § 22, § 9 ci-dessous) ; les étapes 3 et 4 ne sont pas faites.** Décisions de l'utilisateur : (1) on commence par l'**étape 1** du § 5 ;
 (2) **on ne distingue pas les casques** entre eux (pas de casque autonome / relié à un PC, pas de modèle Quest / Pico : un seul `xr-headset`) ; (3) l'appareil est **à la fois un attribut et un rôle**, introduits **par étapes**
 (attribut lisible par les expressions d'abord, `Role.deviceKinds` ensuite). But : pouvoir **discriminer les interactions et les comportements** selon le système que l'utilisateur tient en main
 (navigateur sur ordinateur, smartphone, casque XR, autre à ajouter), et **comparer** ces conditions dans l'analyse.
@@ -70,7 +70,7 @@ L'existant (`desktop` / `xr`) est un mélange des deux. Le stéréotype porte la
 | Étape | Contenu | Taille | Comportement modifié ? |
 |---|---|---|---|
 | **1. Vocabulaire, détection, enregistrement** — **FAIT (lot A, 2026-12-10)** | `deviceKind` + capacités, `hello` enrichi, normalisation serveur, `device` / `mode` dans `join`, colonnes et regroupements par appareil dans l'analyse et le monitoring | **S** | non (le champ `device` existant reste lisible) |
-| **2. Dans le modèle** | `devices[]` dans le M1, `Role.deviceKinds`, `actor.device` et `event.device` dans `expr.js`, validation, stéréotype `«systemUser»` et import XMI | **M** | seulement avec un domaine qui les déclare |
+| **2. Dans le modèle** — **FAIT (lot B, 2026-12-15)** | `devices[]` dans le M1, `Role.deviceKinds`, `actor.device` et `event.device` dans `expr.js`, validation, stéréotype `«systemUser»` et import XMI | **M** | seulement avec un domaine qui les déclare (voir § 9 pour l'écart sur `actor.device`) |
 | **3. Interaction par appareil** | `interaction.byDevice`, éditabilité des propriétés par capacité (remplace la règle codée en dur), adaptation du client (info-bulle, pupitre, déplacements) | **M** | seulement avec un domaine qui les déclare |
 | **4. Procédures, agents, banc d'essai** | étapes soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » dans le banc d'essai du lot 3 | **S à M** | non |
 
@@ -78,7 +78,7 @@ Les étapes 1 et 2 sont le socle. Total : **M à L**. Comme pour les phases pré
 
 ## 6. Dépendances
 
-- **Lot 2** (`allowedActions`) : décider si les actions autorisées peuvent dépendre de l'appareil (`allowedActions` par classe d'appareil) ou seulement du rôle.
+- **Lot 2** (`allowedActions`) : ~~décider si les actions autorisées peuvent dépendre de l'appareil~~ **tranché (étape 0, validé par l'utilisateur) : seulement du rôle**. L'appareil ne fait que restreindre qui **tient** un rôle (`Role.deviceKinds`).
 - **Lot 3** (banc d'essai) : c'est là que « tester comme un casque XR » devient pratique, sans casque.
 - **Vérification** : un vrai casque reste nécessaire pour valider la détection (jamais fait jusqu'ici).
 
@@ -102,3 +102,23 @@ Les étapes 1 et 2 sont le socle. Total : **M à L**. Comme pour les phases pré
 **Reste à faire (étapes 2 à 4)** : `devices[]` dans le M1, `Role.deviceKinds`, `actor.device` / `event.device` / `hasCap` dans les expressions, stéréotype `«systemUser»` et import XMI ; `interaction.byDevice`, éditabilité des propriétés par capacité (remplace la règle codée en dur de `tooltip.js`) ; étapes de procédure soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » (lot 3).
 
 **Dette de vérification** : détection jamais essayée sur un casque, un iPhone, un iPad ou une tablette Android réels (agents utilisateurs plausibles + émulation mobile du navigateur intégré seulement) ; la VR n'a pas été entrée.
+
+## 9. État après le lot B (étape 2)
+
+**Fait** (détail : [docs/15 § 9](../docs/15-appareil-utilisateur-systeme.md), docs/06 § 22) : `devices[]` (`DeviceClass` : `id`, `kind`, `extends`, `capabilities[]`, `tags[]`, `description`) et `Role.deviceKinds` dans le M1, validés avec chemin JSON + cause, héritage `extends` résolu (cycles et `kind` incompatible refusés) ; `actor.device`, `event.device` (rempli par le serveur) et `hasCap(actor, 'capacité')` dans les expressions (sûreté et budget d'`expr.js` inchangés) ; application de `Role.deviceKinds` au serveur (rôle tenu seulement depuis les appareils listés ; refus `forbidden` avec `cause: 'device'`, journalisé et enregistré ; `inactiveRoles` dans `welcome` / `domainChanged` / `perm` ; `perm` quand un changement de mode change les droits) ; stéréotype `«systemUser»` (XMI, aller-retour) ; couche « appareils » du banc d'essai (cohérence, avertissement pour un rôle que plus aucun appareil déclaré ne peut tenir) ; exemple `docs/guide/exemples/labo-appareils` ; tests `device-model.test.mjs` (137) et `device-model-e2e.test.mjs` (51).
+
+**Décisions de l'utilisateur appliquées** : l'appareil déclaré ne donne **jamais** de privilège ; pas d'`allowedActions` par classe d'appareil (les droits restent liés au rôle) ; `tablet` ≠ `smartphone` ; AR = classe conservée, `mode = ar` ; casques non distingués ; `event.device` rempli par le serveur.
+
+**Le piège « liste vide = tout »** (traité et testé) : un rôle non tenu est **retiré** des rôles effectifs, il n'est ni vidé ni remplacé ; les droits sont une union, donc ils ne peuvent que diminuer ; un acteur sans aucun rôle tenu n'a **aucun** droit (`actions: []`). Propriété vérifiée sur plus de 700 combinaisons.
+
+**Écarts et choix à valider**
+1. **`actor.device` devient un objet `{ kind, mode, caps }`** (ou `null`) : avant, la chaîne `desktop` / `xr`, jamais documentée comme lisible. Seul changement visible hors des domaines qui déclarent des appareils ; signalé par le banc d'essai.
+2. **`Role.deviceKinds` cite les cinq classes du vocabulaire**, pas les `id` de `devices[]` (le client ne déclare que sa classe, pas un modèle).
+3. **Appareil non déclaré (client ancien) : un rôle limité à des appareils n'est pas tenu** (échec fermé) ; **agent et interfaces : tenus comme avant** (pas d'appareil). Un rôle de base `Participant` limité à un appareil est signalé par le banc d'essai comme dangereux.
+4. **`deviceKinds` n'est pas un verrou** : un client qui se déclare casque tient les rôles réservés aux casques **que la scène lui a assignés**, pas d'autres (testé). Ne pas compter dessus pour interdire.
+5. **`devices[]` décrit, il n'impose rien** : le serveur n'utilise pas ses capacités (l'appareil d'un joueur est celui qu'il déclare) ; elles servent aux contrôles du banc d'essai et aux étapes 3 et 4.
+6. **Tests existants modifiés à dessein** : `expr.test.mjs` (liste blanche : 13 fonctions), `system.test.mjs` § 6 (la règle du lot A « world.js ne connaît pas l'appareil » devient « il ne le lit que par `deviceOf` »), `domaincheck.test.mjs` § 11, `xmi.test.mjs` § 11 (domaine « riche » complété). Aucune attente d'`equivalence.test.mjs` ni des suites e2e existantes n'a changé.
+
+**Reste à faire (étapes 3 et 4)** : `interaction.byDevice`, éditabilité des propriétés par capacité (remplace la règle codée en dur de `tooltip.js`), adaptation du client ; étapes de procédure soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » dans le banc d'essai.
+
+**Dette de vérification** : aucun casque ni téléphone réels (clients simulés qui *déclarent* une classe) ; aucun vrai modeleur UML pour `«systemUser»` ; interface du joueur avec un rôle non tenu non regardée (message de refus et ligne de journal de `main.js` vérifiés par `node --check` seulement).

@@ -108,7 +108,7 @@ Exemple minimal et **fonctionnel** (rejoué : validé par l’outil, passé au b
 Lecture :
 
 - **`classes`** : `Entite` est **abstraite** (on n’en crée pas d’objet) et porte deux **propriétés** que toutes les classes filles héritent : `regle` (booléen) et `temperature` (décimal borné de −10 à 40, en °C). `writableBy` dit **quels rôles** ont le droit de les modifier. `representation` dit à quoi l’objet ressemble (forme, taille en mètres, matière).
-- **`organisation.roles`** : les quatre rôles que tiennent les sessions du serveur. Sans `allowedActions`, un rôle est **sans restriction** (voir le [chapitre 6](06-roles-droits-appareils.md)).
+- **`organisation.roles`** : les quatre rôles que tiennent les sessions du serveur. Sans `allowedActions`, un rôle est **sans restriction** (voir le [chapitre 6](06-roles-droits-appareils.md), qui montre aussi comment **limiter un rôle à un appareil** : `deviceKinds`, `devices`).
 - **`procedures`** : `Regler`, en deux étapes ; `pre` est une **condition** écrite dans le petit langage d’expressions du projet (ici : « l’objet est tenu par l’acteur »). Une erreur de syntaxe dans une expression est une erreur du modèle, avec sa position.
 
 Fichier `docs/guide/exemples/labo.xrs.json` : la **scène**, avec trois objets et l’attribution des rôles aux sessions (`any-player` = tout joueur) :

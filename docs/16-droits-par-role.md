@@ -128,8 +128,19 @@ Le vocabulaire gagne deux actions, groupe `meta` (`META_ACTIONS`) : **`a:bench`*
 
 ## 9. Limites (hors périmètre du lot)
 
-- **Appareil** : pas de droits dépendant de l'appareil (`Role.deviceKinds`, étape 2 du stéréotype d'appareil).
+- **Appareil** : `allowedActions` ne dépend **pas** de l'appareil (décision : pas d'`allowedActions` par classe d'appareil). Depuis le lot B, `Role.deviceKinds` limite seulement **qui tient** un rôle (§ 10) ; il ne donne jamais un droit de plus.
 - **Procédures** : toujours observées sans jamais refuser (enforcement bloquant : à décider).
 - **Granularité** : pas de droit par objet ni par classe autre que `writableBy` ; pas de nom du type `setProperty:found` (utiliser `writableBy`).
 - **Actions des agents** : un agent n'a pas d'action propre (`a:*`) ; ses actions sont celles du protocole.
 - **Interface** : la mise en lecture seule ou le masquage n'a été vérifié que dans le navigateur de bureau (état du client) ; jamais vu dans un casque.
+
+## 10. `Role.deviceKinds` : tenir un rôle depuis certains appareils (lot B)
+
+Un rôle peut porter `deviceKinds` (classes d'appareil : `computer`, `smartphone`, `tablet`, `xr-headset`, `other`). Un joueur **humain** ne **tient** ce rôle que si son appareil **déclaré** est dans la liste ; sinon le rôle **n'est pas tenu** : il sort de ses rôles effectifs, et **les règles ci-dessus s'appliquent à ce qui reste**. Conséquences, toutes testées :
+
+- **Jamais plus de droits** : on retire un terme de l'union (§ 1). Un rôle à liste **vide** (« tout ») qui n'est pas tenu ne donne **pas** tout : il ne donne rien.
+- **Aucun rôle tenu ⇒ aucun droit** (`actions: []` dans `welcome` / `perm`, pas de clé absente), comme pour un acteur sans rôle effectif (§ 1).
+- **Appareil non déclaré** (client ancien) : le rôle limité n'est pas tenu. **Agent** et **interfaces** (administration, monitoring) : pas d'appareil, rôle tenu comme avant.
+- Le refus est le `forbidden` habituel, avec en plus `cause: 'device'` et `roles` (ceux qui manquent) ; journal et enregistrement l'indiquent (§ 6). `welcome`, `domainChanged` et `perm` portent `inactiveRoles` quand il y en a.
+
+Ce n'est **pas un verrou** : l'appareil est déclaré par le client. Voir [15 § 9](15-appareil-utilisateur-systeme.md).

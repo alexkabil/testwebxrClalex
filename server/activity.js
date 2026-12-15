@@ -23,6 +23,7 @@
 // messages par `onEmit` ; index.js les envoie. Il n'évalue les expressions que par expr.js (sans eval, à budget).
 import { evalExpr, parseExpr, formatError } from '../public/js/expr.js';
 import { isActorRef, parseStepAction } from '../public/js/metamodel.js';
+import { deviceOf } from '../public/js/system.js';
 
 export const ACTIVITY_LIMITS = {
   runs: 300,            // exécutions en cours
@@ -113,6 +114,7 @@ export class ActivityEngine {
     const kind = u ? (u.actorKind ?? 'human') : ref.kind;
     const base = u ? this.world.rolesOf(u) : Array.isArray(ref.roles) ? ref.roles : (known?.roles ?? []);
     const actor = { kind, id: ref.id, roles: [...base] };
+    if (u && kind !== 'agent') actor.device = deviceOf(u);   // lot B : appareil DÉCLARÉ du joueur (Role.deviceKinds) ; un agent n'en a pas : ses rôles sont tenus comme avant
     if (!u?.forcedRoles) for (const a of this.assignments) if (!actor.roles.includes(a.role) && this.whoMatches(a.who, actor)) actor.roles.push(a.role);   // lot 3 : rôles forcés d'une session de test = exactement ceux demandés
     actor.roles = this.domain.rolesOf(actor);
     if (u) actor.name = u.name; else if (ref.name || known?.name) actor.name = ref.name ?? known.name;
@@ -153,6 +155,7 @@ export class ActivityEngine {
     e.entity = ev.entity ? this.views.viewOf(this.world.objects.get(ev.entity)) : null;
     e.name = null; e.sender = null; e.key = ev.key ?? ev.property ?? null; e.value = ev.value ?? null; e.old = ev.old ?? null; e.property = ev.property ?? ev.key ?? null;
     e.payload = null; e.state = null; e.from = null; e.machine = null; e.elapsed = null;
+    e.device = actorView?.device ?? null;   // lot B : l'appareil de l'acteur, lu CÔTÉ SERVEUR (jamais dans une charge utile du client)
     return e;
   }
 

@@ -27,6 +27,7 @@ Toutes se lancent depuis le dossier du projet. `npm start` et `npm test` n’ont
 | `npm run test:generators` | tests des générateurs (unitaires et de bout en bout) |
 | `npm run test:domain-reload` | tests du rechargement à chaud et de la bibliothèque |
 | `npm run test:system` | tests de la détection d’appareil |
+| `npm run test:device-model` | tests de l’appareil dans le modèle (`devices[]`, `Role.deviceKinds`, `hasCap`, `«systemUser»`, unitaires et de bout en bout) |
 | `npm run test:permissions` | tests des droits par rôle |
 | `npm run test:bench` | tests du banc d’essai et des sessions de test |
 | `npm run bench -- <domaine.xrm.json>` | banc d’essai d’un domaine, couche par couche ([7d](07d-tester-un-domaine.md)) ; `--static`, `--json`, `--layers`, `--quiet` |

@@ -182,10 +182,16 @@ section('6. Règle de sécurité : aucun privilège ne dépend de l’appareil d
   check(suspect.length === 0, 'aucune condition de droit, de refus ou de limite ne lit l’appareil', J(suspect));
   const forbidden = uses.filter((u) => /canEdit|isEditor|isAdmin|allowed|deny|refus|permit|role|token|bucket/i.test(u.line.replace(/\/\/.*$/, '')));
   check(forbidden.length === 0, 'les lignes qui lisent l’appareil ne parlent ni de droit, ni de rôle, ni de limite', J(forbidden));
-  const others = readdirSync(path.join(ROOT, 'public', 'js')).filter((f) => f !== 'system.js' && f !== 'main.js' && f !== 'monitor.js');
+  const others = readdirSync(path.join(ROOT, 'public', 'js')).filter((f) => f !== 'system.js' && f !== 'main.js' && f !== 'monitor.js' && f !== 'metamodel.js');
   const leaks = others.filter((f) => /from '\.\/system\.js'/.test(readFileSync(path.join(ROOT, 'public', 'js', f), 'utf8')));
   check(leaks.length === 0, 'aucun autre module client n’importe system.js (aucune adaptation de comportement dans ce lot)', leaks.join());
-  check(/\bworld\.(rolesOf|isEditor)\b/.test(readFileSync(path.join(ROOT, 'server', 'index.js'), 'utf8')) && !/system/.test(readFileSync(path.join(ROOT, 'server', 'world.js'), 'utf8').replace(/\/\/.*$/gm, '')), 'world.js (rôles, droit d’édition) ne connaît pas l’appareil');
+  // Lot B : le métamodèle n’importe que le VOCABULAIRE fermé (classes et capacités) ; les droits lisent l’appareil par UNE fonction, deviceOf (voir test/device-model.test.mjs)
+  const metaImports = readFileSync(path.join(ROOT, 'public', 'js', 'metamodel.js'), 'utf8').match(/import \{[^}]*\} from '\.\/system\.js';/g) ?? [];
+  check(metaImports.length === 1 && /^import \{ KINDS as DEVICE_KINDS, CAPS as DEVICE_CAPS \} from/.test(metaImports[0]), 'metamodel.js (lot B) n’importe de system.js que le vocabulaire fermé : KINDS et CAPS', J(metaImports));
+  const strip = (f) => readFileSync(path.join(ROOT, 'server', f), 'utf8').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const world = strip('world.js').replace(/^import .*system\.js';$/m, '');
+  check(/\bdeviceOf\(u\)/.test(world) && !/\.system\b|\bsystem\b/.test(world), 'world.js (rôles, droit d’édition) ne lit l’appareil que par deviceOf(u) : aucune lecture directe de user.system', '');
+  check(/\bworld\.(rolesOf|isEditor)\b/.test(readFileSync(path.join(ROOT, 'server', 'index.js'), 'utf8')), 'index.js passe par world.rolesOf / world.isEditor pour les rôles');
 }
 
 console.log(failures ? `\n${failures} ÉCHEC(S) sur ${total}` : `\nTout est OK (${total} vérifications)`);

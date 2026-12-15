@@ -13,7 +13,7 @@
 import { parseXml, textOf, XmlError, LIMITS as XML_LIMITS } from './xml-safe.mjs';
 import {
   validateDomain, FORMAT_DOMAIN, FORMAT_SCENE, VERSION, M_LIMITS, PROPERTY_TYPES, EVENT_KINDS, ACTION_KINDS, ACTOR_KINDS, ROLE,
-  PROPERTY_DISPLAYS, LEGACY_PATHS, checkValue, AGENT_MODES, AGENT_LOCOMOTIONS, standardRoles,
+  PROPERTY_DISPLAYS, LEGACY_PATHS, checkValue, AGENT_MODES, AGENT_LOCOMOTIONS, standardRoles, DEVICE_KINDS, DEVICE_CAPS,
 } from '../public/js/metamodel.js';
 import { SHAPES, CATEGORIES } from '../public/js/shared.js';
 
@@ -27,6 +27,7 @@ export const STEREOTYPES = {
   entityclass: { name: 'entityClass', base: 'Class' },
   roleclass: { name: 'roleClass', base: ['Class', 'Interface'] },
   agentclass: { name: 'agentClass', base: 'Class' },
+  systemuser: { name: 'systemUser', base: ['Class', 'Actor'] },   // lot B : un appareil de l'utilisateur-système (classe d'appareil : kind + capacités)
   xrproperty: { name: 'xrProperty', base: 'Property' },
   topologicalproperty: { name: 'topologicalProperty', base: 'Property' },
   composition: { name: 'composition', base: 'Association' },
@@ -39,7 +40,8 @@ const normKey = (s) => String(s).toLowerCase().replace(/[\s_\-]/g, '');
 /** Propriétés étiquetées connues, par stéréotype (les autres sont signalées « étiquette inconnue »). */
 export const TAGS = {
   entityclass: ['displayName', 'description', 'machine', 'selectable', 'blocksRay', 'hoverable', 'morph', 'representation', 'shape', 'scale', 'category', 'color', 'model', 'stereotypes'],
-  roleclass: ['actorKind', 'description'],
+  roleclass: ['actorKind', 'description', 'deviceKinds'],
+  systemuser: ['deviceKind', 'capabilities', 'tags', 'description'],
   agentclass: ['perceptionRadius', 'perceptionFov', 'behavior', 'languages', 'description', 'mode', 'locomotion', 'speed'],
   xrproperty: ['label', 'unit', 'type', 'min', 'max', 'writableBy', 'observable', 'display', 'legacyPath', 'valueLabels'],
   topologicalproperty: ['axis'],
@@ -224,7 +226,7 @@ function convertInner(input, opts, report) {
       switch (t) {
         case 'Package': visitPackage(c, depth + 1); break;
         case 'Model': visitPackage(c, depth + 1); break;
-        case 'Class': case 'Interface': case 'Component': classEls.push(c); break;
+        case 'Class': case 'Interface': case 'Component': case 'Actor': classEls.push(c); break;   // `Actor` : converti seulement s'il porte «systemUser» (lot B)
         case 'Enumeration': enums.set(xmiId(c), c); break;
         case 'PrimitiveType': case 'DataType': prims.set(xmiId(c), c); break;
         case 'Association': case 'AssociationClass': assocEls.push(c); if (t === 'AssociationClass') classEls.push(c); break;
@@ -273,12 +275,18 @@ function convertInner(input, opts, report) {
     if (id !== base) report.warn('id-collision', `${what} : l’identifiant « ${base} » existe déjà, renommé « ${id} »`);
     return id;
   };
-  const roleEls = [], agentEls = [], entityEls = [];
+  const roleEls = [], agentEls = [], entityEls = [], deviceEls = [];
   const classIdOf = new Map();          // xmi:id UML → identifiant XR (classes d'entités seulement)
   for (const c of classEls) {
     const id = xmiId(c);
     const name = c.attrs.get('name') ?? '';
-    const ent = appOf(id, 'entityclass'), role = appOf(id, 'roleclass'), agent = appOf(id, 'agentclass');
+    const ent = appOf(id, 'entityclass'), role = appOf(id, 'roleclass'), agent = appOf(id, 'agentclass'), sys = appOf(id, 'systemuser');
+    if (xmiType(c) === 'Actor' && !sys) { report.ignore('Actor', 'type d’élément non supporté', name, lineOf(c)); continue; }   // un acteur UML n'est lu que stéréotypé «systemUser»
+    if (sys) {
+      deviceEls.push(c);
+      if (ent || role || agent) report.warn('systemuser-and-other', `« ${name} » porte «systemUser» et un autre stéréotype de classe : traitée comme appareil seulement`, name, lineOf(c));
+      continue;
+    }
     if (agent) { agentEls.push(c); if (ent) report.warn('agent-and-entity', `« ${name} » porte «agentClass» et «entityClass» : traitée comme agent`, name, lineOf(c)); continue; }
     if (role) { roleEls.push(c); if (!ent) continue; }
     if (xmiType(c) === 'Interface' && !ent) { report.ignore('Interface', 'interface sans stéréotype «roleClass» ni «entityClass»', name, lineOf(c)); continue; }
@@ -309,6 +317,13 @@ function convertInner(input, opts, report) {
     }
     const desc = safeText(tagOf(app, 'description') ?? commentOf(c), 200);
     if (desc) role.description = desc;
+    // lot B : `deviceKinds` = classes d'appareil depuis lesquelles le rôle est tenu (liste séparée par des virgules ; un nom hors vocabulaire est signalé et retiré)
+    const dks = splitList(tagOf(app, 'deviceKinds'));
+    if (dks) {
+      const ok = [];
+      for (const k of dks) { if (!DEVICE_KINDS.includes(k)) report.warn('device-kind', `rôle « ${id} » : deviceKinds « ${k.slice(0, 20)} » inconnu (${DEVICE_KINDS.join(', ')}) : retiré`, id, lineOf(c)); else if (!ok.includes(k)) ok.push(k); }
+      if (ok.length) role.deviceKinds = ok;
+    }
     roles.push(role);
     report.convert('role', id, c.attrs.get('name'));
   }
@@ -723,6 +738,48 @@ function convertInner(input, opts, report) {
     report.convert('agent', id, c.attrs.get('name'));
   }
 
+  /* ---------- 10 bis. classes d'appareil «systemUser» (lot B) ---------- */
+  const usedDevices = new Set();
+  const deviceIdOf = new Map();
+  const deviceDefs = [];
+  for (const c of deviceEls.slice(0, M_LIMITS.devices)) {
+    const umlId = xmiId(c);
+    const app = appOf(umlId, 'systemuser');
+    checkTags(app, 'systemuser', c.attrs.get('name') ?? '');
+    const did = sanitizeId(c.attrs.get('name'));
+    if (!did) { report.ignore('systemUser', 'appareil sans nom exploitable', null, lineOf(c)); continue; }
+    const id = uniq(did, usedDevices, 'appareil');
+    deviceIdOf.set(umlId, id);
+    const dev = { id, capabilities: [], tags: [] };
+    const kind = tagOf(app, 'deviceKind');
+    if (kind !== undefined) { if (DEVICE_KINDS.includes(kind)) dev.kind = kind; else report.warn('device-kind', `appareil « ${id} » : deviceKind « ${String(kind).slice(0, 20)} » inconnu (${DEVICE_KINDS.join(', ')}) : ignoré`, id, lineOf(c)); }
+    const caps = splitList(tagOf(app, 'capabilities')) ?? [];
+    for (const cap of caps) { if (!DEVICE_CAPS.includes(cap)) report.warn('device-capability', `appareil « ${id} » : capacité « ${cap.slice(0, 30)} » inconnue : retirée`, id, lineOf(c)); else if (!dev.capabilities.includes(cap)) dev.capabilities.push(cap); }
+    for (const t of (splitList(tagOf(app, 'tags')) ?? []).slice(0, M_LIMITS.stereotypes)) { const tid = sanitizeId(t); if (tid && !dev.tags.includes(tid)) dev.tags.push(tid); }
+    const ddesc = safeText(tagOf(app, 'description') ?? commentOf(c), 200);
+    if (ddesc) dev.description = ddesc;
+    deviceDefs.push({ dev, el: c });
+    report.convert('device', id, c.attrs.get('name'));
+  }
+  if (deviceEls.length > M_LIMITS.devices) report.warn('limit', `plus de ${M_LIMITS.devices} appareils : les suivants sont ignorés`);
+  // héritage entre appareils (generalization vers un autre «systemUser») ; un cycle est coupé ; un appareil sans classe ni parent reçoit « other » (signalé)
+  for (const { dev, el } of deviceDefs) for (const g of kids(el, 'generalization')) { const gid = g.attrs.get('general'); if (deviceIdOf.has(gid)) { dev.extends = deviceIdOf.get(gid); break; } }
+  const devById = new Map(deviceDefs.map(({ dev }) => [dev.id, dev]));
+  for (const { dev } of deviceDefs) {
+    const seen = new Set([dev.id]);
+    for (let cur = dev; cur.extends; cur = devById.get(cur.extends)) {
+      if (seen.has(cur.extends)) { report.warn('cycle', `cycle d’héritage entre appareils autour de « ${cur.id} » : lien vers « ${cur.extends} » retiré`, cur.id); delete cur.extends; break; }
+      seen.add(cur.extends);
+    }
+  }
+  for (const { dev, el } of deviceDefs) {
+    let anc = dev, k = dev.kind;
+    for (let n = 0; !k && anc.extends && n < 50; n++) { anc = devById.get(anc.extends); k = anc?.kind; }
+    if (!k) { dev.kind = 'other'; report.warn('device-kind', `appareil « ${dev.id} » : aucune classe d’appareil (étiquette deviceKind) dans sa chaîne d’héritage : « other » retenu`, dev.id, lineOf(el)); }
+    else if (dev.kind && dev.extends && k !== dev.kind) { /* incompatible : validateDomain le dira, la réparation retirera la valeur fautive */ }
+  }
+  if (deviceDefs.length) domain.devices = deviceDefs.map(({ dev }) => dev);
+
   /* ---------- 11. validation : le domaine produit est TOUJOURS valide ---------- */
   const result = repairAndValidate(domain, report);
   if (!result) { report.errors.push({ code: 'invalid', message: 'le domaine converti reste invalide après réparation (voir « repairs »)' }); return { ok: false, domain: null, scene: null, report }; }
@@ -737,6 +794,7 @@ function convertInner(input, opts, report) {
     constraints: d.classes.reduce((n, k) => n + k.constraints.length, 0), enums: enumInfo.size,
     machines: d.machines.length, states: d.machines.reduce((n, m) => n + m.states.length, 0), transitions: d.machines.reduce((n, m) => n + m.transitions.length, 0),
     roles: d.organisation.roles.length, agents: d.agents.length, instances: scene.instances.length,
+    ...(d.devices?.length ? { devices: d.devices.length } : {}),
   };
   if (!report.profile.applied) report.note('aucun stéréotype du profil XR-VEM trouvé : le modèle UML est converti avec les règles par défaut (toute classe devient une classe d’entité ; voir docs/08)');
   report.ok = true;
@@ -875,7 +933,14 @@ export function domainToXmi(domainInput) {
     w(2, `<packagedElement xmi:type="uml:Class" xmi:id="role_${r.id}" name="${escAttr(r.id)}">`);
     r.allowedActions.forEach((a, i) => w(3, `<ownedOperation xmi:id="role_${r.id}_op${i}" name="${escAttr(a)}"/>`));
     w(2, '</packagedElement>');
-    app('roleClass', 'Class', `role_${r.id}`, { actorKind: r.actorKind, description: r.description });
+    app('roleClass', 'Class', `role_${r.id}`, { actorKind: r.actorKind, description: r.description, deviceKinds: r.deviceKinds?.length ? r.deviceKinds.join(',') : undefined });
+  }
+  // classes d'appareil «systemUser» (lot B)
+  for (const dev of d.devices ?? []) {
+    w(2, `<packagedElement xmi:type="uml:Class" xmi:id="dev_${dev.id}" name="${escAttr(dev.id)}">`);
+    if (dev.extends) w(3, `<generalization xmi:type="uml:Generalization" xmi:id="gen_dev_${dev.id}" general="dev_${dev.extends}"/>`);
+    w(2, '</packagedElement>');
+    app('systemUser', 'Class', `dev_${dev.id}`, { deviceKind: dev.kind, capabilities: dev.capabilities.length ? dev.capabilities.join(',') : undefined, tags: dev.tags.length ? dev.tags.join(',') : undefined, description: dev.description });
   }
   // énumérations (une par propriété énumérée)
   const enumId = (k, p) => `enum_${k.id}_${p.name}`;

@@ -11,7 +11,7 @@ import { DomainError } from './domain.js';
 import { World } from './world.js';
 import { candidateValues } from './agents.js';
 import { mulberry32, hash32 } from '../public/js/prng.js';
-import { resolveClass, parseStepAction, setPropValue, getPropValue, checkValue, ROLE } from '../public/js/metamodel.js';
+import { resolveClass, parseStepAction, setPropValue, getPropValue, checkValue, ROLE, resolvedDevices, unreachableRoles } from '../public/js/metamodel.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -370,8 +370,12 @@ export function checkAgents(ctx, L, h) {
 function roleCan2(roles, id, action) { const d = roles.find((r) => r.id === id); return !d || !d.allowedActions.length || d.allowedActions.includes(action); }
 
 /* ================================================================================================== APPAREILS */
+/** Lecture de l'appareil dans une expression : la forme d'AVANT le lot B (« actor.device » seul : une chaîne desktop / xr) et les formes du lot B (kind, mode, caps, hasCap, event.device). */
+const LEGACY_DEVICE_RE = /\b(actor|holder|event\.(user|actor|sender))\.device\b(?!\s*\.)/;
+const AWARE_DEVICE_RE = /\b(actor|holder|event\.(user|actor|sender))\.device\s*\.|\bevent\.device\b|\bhasCap\s*\(/;
+
 export function checkDevices(ctx, L) {
-  L.info('no-device-interaction', 'appareils', 'l’interaction par appareil n’existe pas encore (étapes 2 à 4 du stéréotype d’appareil : todo/stereotype-utilisateur-systeme.md) ; ce banc vérifie seulement qu’AUCUN droit ni comportement ne dépend de l’appareil déclaré (règle de sécurité du lot A)');
+  L.info('no-device-interaction', 'appareils', 'lot B : l’appareil DÉCLARÉ par le client peut RESTREINDRE qui tient un rôle (Role.deviceKinds) et être lu par les expressions (actor.device, event.device, hasCap) ; il ne donne JAMAIS de privilège. L’interaction par appareil (byDevice) n’existe pas encore (étapes 3 et 4 du stéréotype d’appareil : todo/stereotype-utilisateur-systeme.md)');
   const sources = [];
   const doc = ctx.modelDoc;
   if (isObj(doc)) {
@@ -383,16 +387,35 @@ export function checkDevices(ctx, L) {
       arr(p?.steps).forEach((s, k) => { arr(s?.pre).forEach((c, j) => sources.push([`organisation.procedures[${i}].steps[${k}].pre[${j}]`, c])); arr(s?.post).forEach((c, j) => sources.push([`organisation.procedures[${i}].steps[${k}].post[${j}]`, c])); });
     });
     arr(doc.agents).forEach((a, i) => arr(a?.goals).forEach((g, j) => sources.push([`agents[${i}].goals[${j}]`, g])));
-    arr(doc.organisation?.roles).forEach((r, i) => { if (isObj(r) && ('deviceKinds' in r)) L.warn('role-devicekinds', `organisation.roles[${i}]`, '« deviceKinds » n’existe pas dans cette version (droits par appareil : hors périmètre) : le champ est ignoré', 'ne comptez pas dessus pour restreindre un rôle'); });
   }
-  let n = 0;
+  // classes d'appareil et rôles par appareil : lus dans le modèle VALIDÉ (ctx.model : la couche « structure » a déjà signalé les erreurs précises de devices[] et deviceKinds)
+  const model = ctx.model ?? null;
+  const devices = model ? resolvedDevices(model) : [];
+  const deviceRoles = model ? model.organisation.roles.filter((r) => r.deviceKinds?.length) : [];
+  if (devices.length) L.info('devices-declared', 'devices', `${plural(devices.length, 'classe')} d’appareil déclarée(s) : ${devices.map((d) => `${d.id} (${d.kind}${d.capabilities.length ? `, ${d.capabilities.length} capacité(s)` : ''})`).join(' ; ')}`);
+  for (const r of deviceRoles) L.info('role-device-only', `organisation.roles « ${r.id} »`, `le rôle n’est tenu que depuis : ${r.deviceKinds.join(', ')} (depuis un autre appareil, ou un appareil non déclaré, il n’est pas tenu : refus « forbidden » expliqué ; jamais de droit en plus)`);
+  for (const u of model ? unreachableRoles(model) : []) L.warn('role-no-device', `organisation.roles « ${u.role} »`, `aucun appareil déclaré (devices) n’est de classe ${u.deviceKinds.join(' ou ')} : ce rôle ne peut plus être tenu de façon cohérente avec le domaine (appareils déclarés : ${u.offered.join(', ')})`, 'ajoutez une classe d’appareil de ce type dans devices[], ou changez deviceKinds du rôle');
+  if (devices.length) {
+    const offered = new Set(devices.map((d) => d.kind));
+    for (const r of deviceRoles) { const miss = r.deviceKinds.filter((k) => !offered.has(k)); if (miss.length && miss.length < r.deviceKinds.length) L.info('role-kind-not-declared', `organisation.roles « ${r.id} »`, `deviceKinds cite ${miss.join(', ')}, que aucune classe d’appareil déclarée ne porte`); }
+  }
+  const base = deviceRoles.find((r) => r.id === ROLE.PARTICIPANT);
+  if (base) L.warn('participant-device-limited', `organisation.roles « ${ROLE.PARTICIPANT} »`, `le rôle de base « ${ROLE.PARTICIPANT} » n’est tenu que depuis ${base.deviceKinds.join(', ')} : un joueur venant d’un autre appareil (ou qui n’en déclare pas : client ancien) n’aura AUCUN droit`, 'réservez plutôt un rôle supplémentaire à l’appareil voulu, et laissez Participant sans restriction d’appareil');
+  let legacy = 0, aware = 0;
   for (const [where, src] of sources) {
-    if (typeof src === 'string' && /\b(actor|holder|event\.(user|actor|sender))\.device\b/.test(src)) {
-      n++;
-      L.warn('device-dependent-expression', where, `« ${src} » lit « device » de l’acteur : ce champ vient du mode déclaré par le CLIENT (desktop / xr), pas d’une preuve ; ne l’utilisez pas pour un droit ou un comportement`, 'retirez la dépendance : rien ne doit dépendre de l’appareil déclaré (docs/15)');
+    if (typeof src !== 'string') continue;
+    if (LEGACY_DEVICE_RE.test(src)) {
+      legacy++;
+      L.warn('device-dependent-expression', where, `« ${src} » lit « device » sans le détailler : depuis le lot B c’est un objet { kind, mode, caps } (ou null sans déclaration), plus la chaîne desktop / xr ; cette comparaison n’est jamais vraie`, 'écrivez actor.device.kind = \'xr-headset\' ou hasCap(actor, \'text-input\')');
+    }
+    if (AWARE_DEVICE_RE.test(src)) {
+      aware++;
+      L.info('device-aware-expression', where, `« ${src} » lit l’appareil DÉCLARÉ par le client (falsifiable) : à utiliser pour ADAPTER ou RESTREINDRE, jamais pour accorder un droit sur sa seule foi`);
     }
   }
-  L.data = { expressionsScanned: sources.length, deviceDependent: n, combos: [] };
-  L.summary = n ? `${plural(n, 'expression')} dépend(ent) de l’appareil` : 'aucune expression ne dépend de l’appareil (statique)';
+  const n = legacy + aware;
+  L.data = { expressionsScanned: sources.length, deviceDependent: n, legacyForm: legacy, deviceAware: aware, devices: devices.map((d) => ({ id: d.id, kind: d.kind, capabilities: d.capabilities })), deviceRoles: deviceRoles.map((r) => ({ id: r.id, deviceKinds: r.deviceKinds })), usesDevice: deviceRoles.length > 0 || aware > 0, combos: [] };
+  L.summary = !devices.length && !deviceRoles.length && !n ? 'aucune classe d’appareil, aucun rôle par appareil, aucune expression ne lit l’appareil (statique)'
+    : `${plural(devices.length, 'classe')} d’appareil, ${plural(deviceRoles.length, 'rôle')} par appareil, ${plural(n, 'expression')} lisant l’appareil`;
   return L;
 }

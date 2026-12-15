@@ -10,7 +10,7 @@ Ce chapitre dit **ce qui n’est pas vérifié**, **ce qui est repoussé**, l’
 |---|---|---|
 | **Casque VR / AR** (Quest, Pico) | aucun casque n’a été utilisé, ni pour les phases, ni pour ce guide | les étapes de connexion en casque, les manettes, la carte de tâche fixée à la tête, le pupitre 3D, la teinte « on me pointe » sont décrits d’après la documentation et les tests, jamais vus |
 | **Vrai smartphone, iPhone, iPad, tablette** | seule l’**émulation mobile** du navigateur de bureau a été utilisée | détection d’appareil vérifiée en émulation (Android / Pixel 8) ; tactile réel et performances non vus |
-| **Vrai export XMI** (Papyrus, Modelio) | les deux fichiers d’exemple sont écrits à la main « dans le style » de ces logiciels | le premier vrai export demandera sans doute des ajustements du profil ; le modeleur n’est pas choisi |
+| **Vrai export XMI** (Papyrus, Modelio) | les deux fichiers d’exemple sont écrits à la main « dans le style » de ces logiciels ; le stéréotype `«systemUser»` (appareil) n’a été lu que sur des XMI écrits à la main | le premier vrai export demandera sans doute des ajustements du profil ; le modeleur n’est pas choisi |
 | **Autre machine** | tout s’est déroulé sur un seul PC Windows 10, Node 26 | l’empreinte de référence des générateurs et la reproductibilité des agents ne sont **pas comparées** à un autre système ; le pare-feu, l’accès depuis un autre appareil du réseau et le Wi-Fi n’ont pas été essayés |
 | **FBX réel** | seul un fichier d’exemple fabriqué à la main a été importé | un FBX de Blender, Maya… n’a pas été essayé |
 | **Charge** | agents mesurés une fois hors réseau (20 agents, tick médian 1,6 ms) | rien sur un PC modeste ni avec beaucoup de joueurs |
@@ -47,12 +47,12 @@ Ces chantiers sont **volontairement non faits** ; les notes de reprise sont dans
 |---|---|---|
 | Génération d’environnement assistée par un modèle de langage | [`todo/generation-assistee.md`](../../todo/generation-assistee.md) | décidé : pas pour l’instant |
 | Plusieurs mondes en même temps (salles indépendantes) | [`todo/plusieurs-mondes.md`](../../todo/plusieurs-mondes.md) | décidé : pas pour l’instant (le changement de domaine à chaud couvre les essais successifs) |
-| Stéréotype d’appareil, étapes 2 à 4 (appareil lisible par les expressions, droits et interaction par appareil) | [`todo/stereotype-utilisateur-systeme.md`](../../todo/stereotype-utilisateur-systeme.md) | à décider |
+| Stéréotype d’appareil, **étapes 3 et 4** (interaction par appareil ; étapes de procédure, agents et banc d’essai « jouer en tant que casque XR » ; l’étape 2, `Role.deviceKinds` et lecture par les expressions, est faite) | [`todo/stereotype-utilisateur-systeme.md`](../../todo/stereotype-utilisateur-systeme.md) | à décider |
 | Éditeur graphique du modèle | `todo/TODO.md` | à décider |
 | Domaines qui en importent d’autres (`imports`) | `todo/TODO.md` | accepté par le format, non résolu |
 | Nouvelles actions 3D dans les machines (`move`, `spawn`, `despawn`, `playClip`) | `todo/TODO.md` | à décider |
 | Contraintes de classe imposées par le moteur | `todo/TODO.md` | analysées et évaluées par le banc d’essai, jamais imposées |
-| Droits qui dépendent de l’appareil | `todo/TODO.md` | à décider avec le stéréotype d’appareil |
+| Droits `allowedActions` qui dépendent de l’appareil | `todo/TODO.md` | **décidé : non** (l’appareil ne fait que restreindre qui tient un rôle, `Role.deviceKinds`) |
 | Procédures qui **refusent** les actions hors procédure | `todo/TODO.md` | à décider (aujourd’hui : observation seule) |
 | `fromTemplate` (générateurs) | `todo/TODO.md` | non réalisé, faible priorité |
 

@@ -20,6 +20,7 @@ import {
   sanitizeMaterial, sanitizeAnim, sanitizeSettings, sanitizeObject, EXP_TAGS, EXP_LEVEL_MAX, LEGACY_CLASS,
 } from './shared.js';
 import { parseExpr, compileArg } from './expr.js';
+import { KINDS as DEVICE_KINDS, CAPS as DEVICE_CAPS } from './system.js';   // lot B : vocabulaire fermé de l'appareil (module pur partagé)
 
 export const FORMAT_DOMAIN = 'xr-vem-domain';
 export const FORMAT_SCENE = 'xr-vem-scene';
@@ -52,7 +53,10 @@ export const REQUEST_EVENTS = ['user.select', 'user.deselect'];
 /** Champs que toute entité expose aux expressions (en plus des propriétés de sa classe), et ceux des acteurs, des événements, du monde. */
 export const ENTITY_FIELDS = ['id', 'label', 'classId', 'selectable', 'blocksRay', 'morph', 'p', 's', 'state', 'states', 'machine', 'holder', 'shape', 'category'];
 export const ACTOR_FIELDS = ['kind', 'id', 'name', 'color', 'roles', 'device'];
-export const EVENT_FIELDS = ['kind', 'user', 'actor', 'entity', 'name', 'sender', 'key', 'value', 'old', 'property', 'payload', 'elapsed', 'state', 'from', 'machine'];
+export const EVENT_FIELDS = ['kind', 'user', 'actor', 'entity', 'name', 'sender', 'key', 'value', 'old', 'property', 'payload', 'elapsed', 'state', 'from', 'machine', 'device'];
+/** Lot B : ce que porte `actor.device` et `event.device` (appareil DÉCLARÉ par le client, normalisé par le serveur ; `null` sans déclaration). */
+export const DEVICE_FIELDS = ['kind', 'mode', 'caps'];
+export { DEVICE_KINDS, DEVICE_CAPS };
 export const WORLD_FIELDS = ['selectionMode', 'floorRadius', 'colorMix', 'time', 'objects', 'users'];
 export const ACTOR_KINDS = ['human', 'agent'];
 /** Exécution d'une procédure : `individual` (une exécution par participant, le défaut : mesurer chacun) ou `shared` (une seule, collective). */
@@ -71,7 +75,7 @@ export const LEGACY_PATHS = ['exp.found', 'exp.level', 'exp.tag'];
 export const M_LIMITS = {
   classes: 200, properties: 40, relations: 20, constraints: 20, stereotypes: 8,
   machines: 50, states: 30, transitions: 120, actions: 12,
-  roles: 20, procedures: 20, steps: 60, listed: 30,
+  roles: 20, procedures: 20, steps: 60, listed: 30, devices: 20,
   agents: 20, generators: 20, instances: 200, assignments: 40, imports: 10,
   id: 40, text: 200, expr: 300, enumValues: 20,
   jsonDepth: 4, jsonNodes: 200,
@@ -188,14 +192,52 @@ export function rolesForSession({ iface = 'player', editor = false } = {}) {
 }
 
 /**
+ * Lot B : le rôle `def` est-il TENU depuis l'appareil de l'acteur ? (`Role.deviceKinds`.) Règle de sécurité : l'appareil est DÉCLARÉ, il ne donne jamais un rôle
+ * qu'on n'a pas déjà (assigné par la session ou par la scène) : il ne fait que RETIRER un rôle assigné à un acteur dont l'appareil n'est pas dans la liste.
+ *   - rôle sans `deviceKinds` (absent ou vide) : tenu de partout (comportement d'avant) ;
+ *   - acteur sans clé `device` (agent sans appareil, interface d'administration, de monitoring…) : tenu comme avant (une interface n'a pas d'appareil) ;
+ *   - acteur dont l'appareil n'est pas déclaré (`device: null`, client ancien) : NON tenu (échec fermé : omettre sa déclaration ne rend aucun rôle) ;
+ *   - sinon : tenu si la classe de son appareil figure dans la liste.
+ */
+export function heldFromDevice(def, actor) {
+  const kinds = def?.deviceKinds;
+  if (!Array.isArray(kinds) || !kinds.length) return true;
+  if (!actor || actor.device === undefined) return true;
+  const k = actor.device?.kind;
+  return typeof k === 'string' && kinds.includes(k);
+}
+
+/**
  * Rôles EFFECTIFS d'un acteur : ceux qu'il porte ET que le domaine autorise pour son genre (un rôle `actorKind: 'human'` n'est
- * jamais tenu par un agent). `roleDefs` = `domain.organisation.roles` ; absent : aucun filtrage (classe implicite Legacy).
- * @param {{kind:string,id:string,roles?:string[]}} actor
+ * jamais tenu par un agent) ET (lot B) qu'il tient depuis son appareil (`Role.deviceKinds`, voir `heldFromDevice`). `roleDefs` = `domain.organisation.roles` ;
+ * absent : aucun filtrage (classe implicite Legacy). Retirer un rôle ne peut JAMAIS élargir les droits : les droits sont l'union des rôles restants ;
+ * un acteur privé de tous ses rôles ne peut rien faire (échec fermé, comme `allowedActionsOf([])`).
+ * @param {{kind:string,id:string,roles?:string[],device?:object|null}} actor
  */
 export function effectiveRoles(actor, roleDefs = null) {
   const roles = Array.isArray(actor?.roles) ? actor.roles : [];
   if (!roleDefs) return roles.slice();
-  return roles.filter((id) => { const d = roleDefs.find((x) => x.id === id); return !d || d.actorKind === 'any' || d.actorKind === actor.kind; });
+  return roles.filter((id) => { const d = roleDefs.find((x) => x.id === id); return !d || ((d.actorKind === 'any' || d.actorKind === actor.kind) && heldFromDevice(d, actor)); });
+}
+
+/** Lot B : seulement le filtre d'appareil (sans celui du genre) : les rôles que lit une expression (`role(actor, 'R')`, `actor.roles`). Sans `deviceKinds` : liste inchangée. */
+export function roleFilterByDevice(roles, actor, roleDefs = null) {
+  if (!roleDefs) return roles.slice();
+  return roles.filter((id) => heldFromDevice(roleDefs.find((x) => x.id === id), actor));
+}
+
+/**
+ * Lot B : les rôles que l'acteur porte (et que son genre permet) mais ne TIENT PAS à cause de son appareil : `[{ role, deviceKinds }]`. Sert à EXPLIQUER un refus
+ * ou une perte de droits (message « rôle X réservé à… »), jamais à décider.
+ */
+export function inactiveRolesOf(actor, roleDefs = null) {
+  if (!roleDefs) return [];
+  const out = [];
+  for (const id of Array.isArray(actor?.roles) ? actor.roles : []) {
+    const d = roleDefs.find((x) => x.id === id);
+    if (d && (d.actorKind === 'any' || d.actorKind === actor.kind) && !heldFromDevice(d, actor)) out.push({ role: id, deviceKinds: [...d.deviceKinds] });
+  }
+  return out;
 }
 
 /** `Property.writableBy` : la propriété est modifiable par au moins un des rôles. Liste vide : personne (propriété en lecture seule). */
@@ -279,7 +321,7 @@ export function roleMatrix(domain) {
     const restricted = list.length > 0;
     const can = {};
     for (const a of CONTROLLED_ACTIONS) can[a] = !restricted || list.includes(a) || !!NEVER_REFUSED[a]?.includes(r.id);
-    return { id: r.id, actorKind: r.actorKind ?? 'any', restricted, allowed: restricted ? CONTROLLED_ACTIONS.filter((a) => can[a]) : 'all', unknown: list.filter((a) => !CONTROLLED_ACTIONS.includes(a)), can };
+    return { id: r.id, actorKind: r.actorKind ?? 'any', ...(Array.isArray(r.deviceKinds) && r.deviceKinds.length ? { deviceKinds: [...r.deviceKinds] } : {}), restricted, allowed: restricted ? CONTROLLED_ACTIONS.filter((a) => can[a]) : 'all', unknown: list.filter((a) => !CONTROLLED_ACTIONS.includes(a)), can };
   });
   return { actions: [...CONTROLLED_ACTIONS], groups: { player: [...PLAYER_ACTIONS], admin: [...ADMIN_ACTIONS], monitor: [...MONITOR_ACTIONS], meta: [...META_ACTIONS] }, roles, neverRefused: Object.fromEntries(Object.entries(NEVER_REFUSED).map(([a, w]) => [a, [...w]])) };
 }
@@ -667,6 +709,17 @@ function readOrganisation(x, path, r) {
     role.allowedActions.forEach((a, j) => { if (!CONTROLLED_ACTIONS.includes(a)) r.warn(`${p}.allowedActions[${j}]`, `action inconnue : « ${a} » (ignorée ; vocabulaire : ${CONTROLLED_ACTIONS.join(', ')})`); });
     if (role.allowedActions.length && !role.allowedActions.some((a) => CONTROLLED_ACTIONS.includes(a))) r.warn(`${p}.allowedActions`, `aucune action connue : le rôle « ${role.id} » ne pourra rien faire (une liste non vide n'autorise que ses actions ; videz-la pour ne rien restreindre)`);
     if (ro.description !== undefined) role.description = readText(ro.description, `${p}.description`, r);
+    // lot B : `deviceKinds` (facultatif, ajouté SEULEMENT quand le document le donne) = classes d'appareil depuis lesquelles le rôle est tenu. Absent ou vide : tenu de partout.
+    if (ro.deviceKinds !== undefined) {
+      const seen = new Set();
+      role.deviceKinds = readList(ro.deviceKinds, DEVICE_KINDS.length + 2, `${p}.deviceKinds`, r, (k, pk) => {
+        if (typeof k !== 'string' || !DEVICE_KINDS.includes(k)) { r.err(pk, `classe d'appareil inconnue : ${JSON.stringify(typeof k === 'string' ? k.slice(0, 30) : k)} (attendu : ${DEVICE_KINDS.join(', ')})`); return null; }
+        if (seen.has(k)) { r.warn(pk, `« ${k} » en double (ignoré)`); return null; }
+        seen.add(k);
+        return k;
+      }).filter(Boolean);
+      if (role.id && [ROLE.ADMIN, ROLE.MONITOR, ROLE.METAADMIN].includes(role.id) && role.deviceKinds.length) r.warn(`${p}.deviceKinds`, `sans effet : le rôle « ${role.id} » est tenu par une interface (administration, monitoring), qui n'a pas d'appareil`);
+    }
     return role;
   }).filter(Boolean);
   noDuplicates(org.roles, 'id', `${path}.roles`, r);
@@ -705,6 +758,95 @@ function readOrganisation(x, path, r) {
   return org;
 }
 
+/* --------------------------------------------------- classes d'appareil (lot B) */
+/**
+ * `devices[]` : des CLASSES D'APPAREIL (`DeviceClass`) que le domaine prévoit. Chacune : `id`, `kind` (vocabulaire fermé de system.js : computer, smartphone,
+ * tablet, xr-headset, other ; facultatif seulement si `extends` en hérite), `extends` (une autre classe d'appareil du domaine : spécialiser), `capabilities[]` (liste
+ * blanche de system.js), `tags[]`, `description`. Erreurs précises (chemin + cause) ; cycles d'héritage et `kind` incompatible avec celui du parent refusés.
+ */
+function readDevices(v, r) {
+  const list = readList(v, M_LIMITS.devices, 'devices', r, (x, p) => {
+    if (!isObj(x)) { r.err(p, 'doit être un objet'); return null; }
+    warnUnknown(x, ['id', 'kind', 'extends', 'capabilities', 'tags', 'description'], p, r);
+    const dev = { id: readId(x.id, `${p}.id`, r) };
+    if (x.kind !== undefined && x.kind !== null) {
+      if (typeof x.kind === 'string' && DEVICE_KINDS.includes(x.kind)) dev.kind = x.kind;
+      else r.err(`${p}.kind`, `classe d'appareil inconnue : ${JSON.stringify(typeof x.kind === 'string' ? x.kind.slice(0, 30) : x.kind)} (attendu : ${DEVICE_KINDS.join(', ')})`);
+    }
+    if (x.extends !== undefined && x.extends !== null) dev.extends = readId(x.extends, `${p}.extends`, r);
+    const seenCap = new Set();
+    dev.capabilities = readList(x.capabilities, DEVICE_CAPS.length + 2, `${p}.capabilities`, r, (c, pc) => {
+      if (typeof c !== 'string' || !DEVICE_CAPS.includes(c)) { r.err(pc, `capacité inconnue : ${JSON.stringify(typeof c === 'string' ? c.slice(0, 40) : c)} (attendu : ${DEVICE_CAPS.join(', ')})`); return null; }
+      if (seenCap.has(c)) { r.warn(pc, `« ${c} » en double (ignorée)`); return null; }
+      seenCap.add(c);
+      return c;
+    }).filter(Boolean);
+    dev.tags = readIdList(x.tags, M_LIMITS.stereotypes, `${p}.tags`, r);
+    if (x.description !== undefined) dev.description = readText(x.description, `${p}.description`, r);
+    if (!dev.kind && !dev.extends && x.kind === undefined) r.err(`${p}.kind`, "obligatoire (sans « extends » : une classe d'appareil sans parent doit dire quel appareil elle est)");
+    return dev;
+  }).filter(Boolean);
+  noDuplicates(list, 'id', 'devices', r);
+  const byId = new Map(list.map((x) => [x.id, x]));
+  list.forEach((dev, i) => {
+    if (dev.extends && !byId.has(dev.extends)) { r.err(`devices[${i}].extends`, `classe d'appareil parente inconnue : « ${dev.extends} »`); return; }
+    const seen = [dev.id];
+    let cycle = false;
+    for (let cur = dev; cur?.extends && byId.has(cur.extends); cur = byId.get(cur.extends)) {
+      if (seen.includes(cur.extends)) { r.err(`devices[${i}].extends`, `cycle d'héritage : ${[...seen, cur.extends].join(' → ')}`); cycle = true; break; }
+      seen.push(cur.extends);
+    }
+    if (cycle) return;
+    // `kind` hérité ou compatible : une classe qui étend un casque ne peut pas se dire ordinateur
+    let inherited = null;
+    for (let cur = dev.extends ? byId.get(dev.extends) : null, n = 0; cur && n < 50; cur = cur.extends ? byId.get(cur.extends) : null, n++) if (cur.kind) { inherited = cur.kind; break; }
+    if (dev.kind && inherited && dev.kind !== inherited) r.err(`devices[${i}].kind`, `« ${dev.kind} » incompatible avec le parent (« ${dev.extends} » est de classe « ${inherited} ») : une classe d'appareil spécialise celle de son parent, elle n'en change pas`);
+    else if (!dev.kind && !inherited && dev.extends) r.err(`devices[${i}].kind`, `aucune classe d'appareil dans la chaîne d'héritage de « ${dev.id} » : donnez « kind » à l'ancêtre`);
+  });
+  return list;
+}
+
+/** Chaîne d'héritage d'une classe d'appareil, de la racine vers elle (mêmes garde-fous que classChain). */
+export function deviceChain(domain, id) {
+  const byId = new Map((domain?.devices ?? []).map((x) => [x.id, x]));
+  const chain = [];
+  for (let cur = byId.get(id), n = 0; cur && n < 50; cur = cur.extends ? byId.get(cur.extends) : null, n++) chain.unshift(cur);
+  return chain;
+}
+
+/**
+ * Classe d'appareil « à plat » : `kind` (le plus proche dans la chaîne), `capabilities` et `tags` CUMULÉS (parent d'abord, sans doublon), description de la plus
+ * proche. `null` si la classe est inconnue. Le moteur de droits ne s'en sert pas (l'appareil d'un joueur est celui qu'il DÉCLARE) : elle décrit ce que le domaine prévoit.
+ */
+export function resolveDevice(domain, id) {
+  const chain = deviceChain(domain, id);
+  if (!chain.length) return null;
+  const out = { id, kind: null, extends: chain.at(-1).extends ?? null, chain: chain.map((x) => x.id), capabilities: [], tags: [] };
+  for (const x of chain) {
+    if (x.kind) out.kind = x.kind;
+    for (const c of x.capabilities ?? []) if (!out.capabilities.includes(c)) out.capabilities.push(c);
+    for (const t of x.tags ?? []) if (!out.tags.includes(t)) out.tags.push(t);
+    if (x.description) out.description = x.description;
+  }
+  return out;
+}
+
+/** Les classes d'appareil d'un domaine, résolues. `[]` si le domaine n'en déclare pas. */
+export function resolvedDevices(domain) {
+  return (domain?.devices ?? []).map((x) => resolveDevice(domain, x.id)).filter(Boolean);
+}
+
+/**
+ * Rôles que PLUS AUCUN appareil déclaré ne peut tenir : `deviceKinds` non vide, domaine qui déclare des classes d'appareil, aucune ne porte une de ces classes.
+ * (Sans `devices[]`, rien n'est comparé : n'importe quel client peut déclarer n'importe quelle classe.) @returns {{role:string, deviceKinds:string[], offered:string[]}[]}
+ */
+export function unreachableRoles(domain) {
+  const offered = [...new Set(resolvedDevices(domain).map((x) => x.kind).filter(Boolean))];
+  if (!offered.length) return [];
+  return (domain?.organisation?.roles ?? domain?.roles ?? []).filter((ro) => Array.isArray(ro.deviceKinds) && ro.deviceKinds.length && !ro.deviceKinds.some((k) => offered.includes(k)))
+    .map((ro) => ({ role: ro.id, deviceKinds: [...ro.deviceKinds], offered }));
+}
+
 /* ------------------------------------------------------------------ domaine */
 /**
  * Valide un domaine (M1). @returns {{ok:boolean, errors:{path,msg}[], warnings:{path,msg}[], domain:object|null}}
@@ -713,7 +855,7 @@ function readOrganisation(x, path, r) {
 export function validateDomain(input) {
   const r = new Report();
   if (!isObj(input)) { r.err('', 'le domaine doit être un objet JSON'); return { ok: false, errors: r.errors, warnings: r.warnings, domain: null }; }
-  warnUnknown(input, ['format', 'version', 'id', 'name', 'description', 'imports', 'classes', 'machines', 'organisation', 'agents', 'generators'], '', r);
+  warnUnknown(input, ['format', 'version', 'id', 'name', 'description', 'imports', 'classes', 'machines', 'organisation', 'agents', 'generators', 'devices'], '', r);
   if (input.format !== FORMAT_DOMAIN) r.err('format', `attendu : « ${FORMAT_DOMAIN} »`);
   if (input.version !== VERSION) r.err('version', `version ${VERSION} attendue (reçu : ${JSON.stringify(input.version)})`);
   const d = { format: FORMAT_DOMAIN, version: VERSION, id: readId(input.id, 'id', r), name: readText(input.name, 'name', r, { max: 80 }) || (typeof input.id === 'string' ? input.id : '') };
@@ -812,6 +954,9 @@ export function validateDomain(input) {
   }).filter(Boolean);
   noDuplicates(d.generators, 'id', 'generators', r);
 
+  // lot B : classes d'appareil (facultatives : le champ n'existe dans le domaine normalisé que si le document le donne)
+  if (input.devices !== undefined) d.devices = readDevices(input.devices, r);
+
   checkReferences(d, r);
 
   const ok = r.errors.length === 0;
@@ -874,9 +1019,12 @@ function checkReferences(d, r) {
         if (known.length && !known.some((set) => set.has(first))) warn(path, msgOf(`propriété inconnue pour ${classes.length > 1 ? 'les classes' : 'la classe'} ${classes.join(', ')}`, [...new Set(known.flatMap((x) => [...x]))].concat(ENTITY_FIELDS)), pos);
       } else if (root === 'actor' || root === 'holder') {
         if (!ACTOR_FIELDS.includes(first)) warn(path, msgOf('champ inconnu pour un acteur', ACTOR_FIELDS), pos);
+        else if (first === 'device' && names[1] !== undefined && !DEVICE_FIELDS.includes(names[1])) warn(path, msgOf('champ inconnu pour un appareil', DEVICE_FIELDS), pos);
       } else if (root === 'event') {
         if (!EVENT_FIELDS.includes(first)) warn(path, msgOf('champ inconnu pour un événement', EVENT_FIELDS), pos);
+        else if (first === 'device' && names[1] !== undefined && !DEVICE_FIELDS.includes(names[1])) warn(path, msgOf('champ inconnu pour un appareil', DEVICE_FIELDS), pos);
         else if ((first === 'user' || first === 'actor' || first === 'sender') && names[1] !== undefined && !ACTOR_FIELDS.includes(names[1]) && !ENTITY_FIELDS.includes(names[1])) warn(path, msgOf('champ inconnu pour un acteur', ACTOR_FIELDS), pos);
+        else if ((first === 'user' || first === 'actor') && names[1] === 'device' && names[2] !== undefined && !DEVICE_FIELDS.includes(names[2])) warn(path, msgOf('champ inconnu pour un appareil', DEVICE_FIELDS), pos);
       } else if (root === 'world') {
         if (!WORLD_FIELDS.includes(first)) warn(path, msgOf('champ inconnu pour le monde', WORLD_FIELDS), pos);
       }

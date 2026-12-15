@@ -186,7 +186,8 @@ export function createAdmin(ctx) {
         const r = world.setEditor(msg.uid, !!msg.canEdit);
         if (!r.ok) return err(conn, 'droit impossible (limite de 50 éditeurs ?)');
         const acts = world.actionsOf(world.actorOf(u.id));   // lot 2 : actions effectives (clé absente = toutes)
-        send(u.conn, { t: 'perm', canEdit: world.isEditor(u), roles: world.rolesOf(u), ...(acts ? { actions: acts } : {}) });
+        const off = world.inactiveRoles(world.actorOf(u.id));   // lot B : rôles non tenus depuis l'appareil du joueur (absent quand il n'y en a pas)
+        send(u.conn, { t: 'perm', canEdit: world.isEditor(u), roles: world.rolesOf(u), ...(acts ? { actions: acts } : {}), ...(off.length ? { inactiveRoles: off } : {}) });
         slog('info', 'admin', `${u.name} ${world.isEditor(u) ? 'devient' : 'n’est plus'} éditeur`);
         changed();
         break;

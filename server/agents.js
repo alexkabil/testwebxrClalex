@@ -588,7 +588,7 @@ export class AgentRuntime {
     const actor = this.views.actorView(this.actorRef(a));
     const event = Object.create(null);
     for (const f of EVENT_FIELDS) event[f] = null;
-    event.kind = 'agent.goal'; event.actor = actor; event.user = actor;
+    event.kind = 'agent.goal'; event.actor = actor; event.user = actor; event.device = actor?.device ?? null;   // lot B : un agent n'a pas d'appareil (null) tant qu'il n'en simule pas un (étape 4)
     return { self: self ?? this.views.viewOf(o), actor, event, world: this.views.worldView(), holder: this.views.actorViewById(o.sel) };
   }
 

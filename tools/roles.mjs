@@ -7,6 +7,7 @@
 // Lecture seule : aucun serveur n'est lancé. Les règles sont celles du serveur (public/js/metamodel.js : roleMatrix, allowedActionsOf) :
 //   - liste absente ou vide = le rôle peut TOUT (« tout ») ; liste non vide = seulement ces actions ;
 //   - un acteur a plusieurs rôles : l'union de leurs actions (un rôle sans restriction suffit) ;
+//   - lot B : `deviceKinds` d'un rôle = classes d'appareil depuis lesquelles il est tenu (indiqué sous la matrice) ;
 //   - a:domain n'est jamais refusé au rôle Admin (anti-verrouillage) ; les messages d'infrastructure ne sont jamais contrôlés.
 // Code de sortie : 0 = domaine valide (même avec des avertissements), 1 = domaine invalide, 2 = usage / fichier illisible.
 import fs from 'node:fs';
@@ -57,5 +58,6 @@ else {
     if (r.unknown.length) console.log(`! ${r.id} : action(s) inconnue(s), ignorée(s) par le serveur : ${r.unknown.join(', ')}${r.restricted && r.allowed.length === 0 ? ' — ce rôle ne peut RIEN faire' : ''}`);
     const kinds = { human: 'humains', agent: 'agents' };
     if (r.actorKind !== 'any') console.log(`  ${r.id} : tenu seulement par des ${kinds[r.actorKind]}`);
+    if (r.deviceKinds) console.log(`  ${r.id} : tenu seulement depuis : ${r.deviceKinds.join(', ')} (appareil DÉCLARÉ par le client : il retire un rôle assigné, il n’en donne jamais ; un appareil non déclaré ne le tient pas)`);
   }
 }
