@@ -11,7 +11,8 @@ import { DomainError } from './domain.js';
 import { World } from './world.js';
 import { candidateValues } from './agents.js';
 import { mulberry32, hash32 } from '../public/js/prng.js';
-import { resolveClass, parseStepAction, setPropValue, getPropValue, checkValue, ROLE, resolvedDevices, unreachableRoles } from '../public/js/metamodel.js';
+import { resolveClass, parseStepAction, setPropValue, getPropValue, checkValue, ROLE, resolvedDevices, unreachableRoles, hasDeviceInteraction, INTERACTION_KEYS_BY_DEVICE } from '../public/js/metamodel.js';
+import { KINDS as DEVICE_KINDS } from '../public/js/system.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -375,7 +376,7 @@ const LEGACY_DEVICE_RE = /\b(actor|holder|event\.(user|actor|sender))\.device\b(
 const AWARE_DEVICE_RE = /\b(actor|holder|event\.(user|actor|sender))\.device\s*\.|\bevent\.device\b|\bhasCap\s*\(/;
 
 export function checkDevices(ctx, L) {
-  L.info('no-device-interaction', 'appareils', 'lot B : l’appareil DÉCLARÉ par le client peut RESTREINDRE qui tient un rôle (Role.deviceKinds) et être lu par les expressions (actor.device, event.device, hasCap) ; il ne donne JAMAIS de privilège. L’interaction par appareil (byDevice) n’existe pas encore (étapes 3 et 4 du stéréotype d’appareil : todo/stereotype-utilisateur-systeme.md)');
+  L.info('device-is-declared', 'appareils', 'l’appareil DÉCLARÉ par le client peut RESTREINDRE qui tient un rôle (Role.deviceKinds, lot B), exiger des capacités pour écrire une propriété (Property.editableOn, lot C), ADAPTER l’interface (interaction.byDevice, lot C) et être lu par les expressions (actor.device, event.device, hasCap) ; il ne donne JAMAIS de privilège (l’étape 4 : procédures, agents, « jouer en casque » : pas encore faite : todo/stereotype-utilisateur-systeme.md)');
   const sources = [];
   const doc = ctx.modelDoc;
   if (isObj(doc)) {
@@ -399,6 +400,36 @@ export function checkDevices(ctx, L) {
     const offered = new Set(devices.map((d) => d.kind));
     for (const r of deviceRoles) { const miss = r.deviceKinds.filter((k) => !offered.has(k)); if (miss.length && miss.length < r.deviceKinds.length) L.info('role-kind-not-declared', `organisation.roles « ${r.id} »`, `deviceKinds cite ${miss.join(', ')}, que aucune classe d’appareil déclarée ne porte`); }
   }
+  /* lot C : interaction par appareil (interaction.byDevice) et propriétés à capacité (Property.editableOn) */
+  const byDevice = model?.interaction?.byDevice ?? {};
+  for (const w of ctx.structureWarnings ?? []) if (/^interaction\.byDevice/.test(w.path ?? '') && /réglage inconnu/.test(w.msg)) L.warn('unknown-interaction-setting', `interaction ${w.path}`, w.msg, `réglages connus : ${INTERACTION_KEYS_BY_DEVICE.join(', ')}`);
+  const offeredKinds = new Set(devices.map((d) => d.kind));
+  for (const [key, entry] of Object.entries(byDevice)) {
+    const names = Object.keys(entry);
+    L.info('interaction-by-device', `interaction.byDevice « ${key} »`, names.length ? `réglages d'interface pour ${DEVICE_KINDS.includes(key) ? 'la classe' : 'la classe d’appareil'} « ${key} » : ${names.map((k) => `${k} = ${JSON.stringify(entry[k])}`).join(', ')} (jamais un droit : l'appareil est déclaré par le client)` : 'entrée vide : aucun réglage');
+    if (!names.length) L.warn('interaction-empty', `interaction.byDevice « ${key} »`, 'entrée sans aucun réglage connu : elle ne change rien', 'donnez-lui au moins un réglage, ou retirez-la');
+    if (DEVICE_KINDS.includes(key) && devices.length && !offeredKinds.has(key)) L.warn('interaction-kind-undeclared', `interaction.byDevice « ${key} »`, `des réglages sont prévus pour la classe « ${key} », mais aucun appareil déclaré (devices) n'en est : le domaine ne prévoit pas cet appareil (un client qui le déclare les recevra quand même)`, 'ajoutez une classe d’appareil de ce type dans devices[], ou retirez l’entrée');
+  }
+  const interactionDevices = devices.filter((d) => Object.hasOwn(byDevice, d.id) && !DEVICE_KINDS.includes(d.id));
+  for (const d of interactionDevices) if (!d.kind) L.warn('interaction-device-kind', `interaction.byDevice « ${d.id} »`, `la classe d'appareil « ${d.id} » n'a pas de classe de base : ses réglages ne s'appliqueront jamais`, 'donnez-lui un kind (ou un parent qui en a un)');
+  let editableOnCount = 0;
+  if (model) {
+    const caps = devices.map((d) => ({ id: d.id, caps: new Set(d.capabilities) }));
+    for (const kc of model.classes) {
+      if (kc.abstract) continue;
+      const cls = resolveClass(model, kc.id);
+      for (const p of cls?.properties ?? []) {
+        if (p.editableOn?.length) {
+          editableOnCount++;
+          L.info('property-device-only', `classe ${kc.id} propriété ${p.name}`, `modifiable seulement depuis un appareil qui a : ${p.editableOn.join(' + ')} (sinon refus « forbidden » expliqué par la capacité manquante ; jamais un droit de plus)`);
+          if (caps.length && !caps.some((c) => p.editableOn.every((x) => c.caps.has(x)))) L.warn('property-no-device', `classe ${kc.id} propriété ${p.name}`, `aucun appareil déclaré (devices) n'a toutes les capacités exigées (${p.editableOn.join(' + ')}) : cette propriété ne peut plus être modifiée de façon cohérente avec le domaine`, 'ajoutez ces capacités à une classe d’appareil de devices[], ou changez editableOn');
+          if (!p.writableBy.length) L.info('property-readonly', `classe ${kc.id} propriété ${p.name}`, 'editableOn sur une propriété que personne ne peut écrire (writableBy vide) : sans effet');
+        } else if (p.type === 'string' && p.writableBy.length) {
+          L.info('string-not-editable-default', `classe ${kc.id} propriété ${p.name}`, 'texte inscriptible par un rôle mais sans editableOn : il reste en LECTURE SEULE dans l’info-bulle (règle d’avant : pas de clavier en VR) ; déclarez editableOn: ["text-input"] pour le rendre modifiable depuis un appareil qui a un clavier');
+        }
+      }
+    }
+  }
   const base = deviceRoles.find((r) => r.id === ROLE.PARTICIPANT);
   if (base) L.warn('participant-device-limited', `organisation.roles « ${ROLE.PARTICIPANT} »`, `le rôle de base « ${ROLE.PARTICIPANT} » n’est tenu que depuis ${base.deviceKinds.join(', ')} : un joueur venant d’un autre appareil (ou qui n’en déclare pas : client ancien) n’aura AUCUN droit`, 'réservez plutôt un rôle supplémentaire à l’appareil voulu, et laissez Participant sans restriction d’appareil');
   let legacy = 0, aware = 0;
@@ -414,8 +445,9 @@ export function checkDevices(ctx, L) {
     }
   }
   const n = legacy + aware;
-  L.data = { expressionsScanned: sources.length, deviceDependent: n, legacyForm: legacy, deviceAware: aware, devices: devices.map((d) => ({ id: d.id, kind: d.kind, capabilities: d.capabilities })), deviceRoles: deviceRoles.map((r) => ({ id: r.id, deviceKinds: r.deviceKinds })), usesDevice: deviceRoles.length > 0 || aware > 0, combos: [] };
-  L.summary = !devices.length && !deviceRoles.length && !n ? 'aucune classe d’appareil, aucun rôle par appareil, aucune expression ne lit l’appareil (statique)'
-    : `${plural(devices.length, 'classe')} d’appareil, ${plural(deviceRoles.length, 'rôle')} par appareil, ${plural(n, 'expression')} lisant l’appareil`;
+  L.data = { expressionsScanned: sources.length, deviceDependent: n, legacyForm: legacy, deviceAware: aware, devices: devices.map((d) => ({ id: d.id, kind: d.kind, capabilities: d.capabilities })), deviceRoles: deviceRoles.map((r) => ({ id: r.id, deviceKinds: r.deviceKinds })), usesDevice: deviceRoles.length > 0 || aware > 0 || editableOnCount > 0, interaction: hasDeviceInteraction(model) ? Object.fromEntries(Object.entries(byDevice).map(([k, v]) => [k, Object.keys(v)])) : null, editableOn: editableOnCount, combos: [] };
+  const nInter = Object.keys(byDevice).length;
+  L.summary = !devices.length && !deviceRoles.length && !n && !nInter && !editableOnCount ? 'aucune classe d’appareil, aucun rôle par appareil, aucune expression ne lit l’appareil, aucun réglage par appareil (statique)'
+    : `${plural(devices.length, 'classe')} d’appareil, ${plural(deviceRoles.length, 'rôle')} par appareil, ${plural(n, 'expression')} lisant l’appareil, ${plural(nInter, 'entrée')} d’interaction par appareil, ${plural(editableOnCount, 'propriété')} à capacité`;
   return L;
 }

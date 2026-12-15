@@ -130,7 +130,7 @@ et un **mode** : `desktop` (page 2D), `vr`, `ar`. Un casque qui ouvre la page en
 
 Vérifié ici : un navigateur de bureau en **émulation mobile** (agent « Android 14, Pixel 8 ») est reconnu `smartphone`, avec les capacités `pointer:touch` et `locomotion:touch-joystick` ; les participants simulés du chapitre 7a ont déclaré `computer`, `smartphone` et `xr-headset`. **Non vérifié** : un vrai casque, un iPhone, un iPad, une tablette Android réels.
 
-Les adaptations de **l’interface** selon l’appareil (info-bulle, pupitre, déplacements) **n’existent pas encore** : elles sont « à décider » dans [`todo/stereotype-utilisateur-systeme.md`](../../todo/stereotype-utilisateur-systeme.md) (étape 3, voir le [chapitre 10](10-limites-et-suite.md)). Détails techniques : [docs/15](../15-appareil-utilisateur-systeme.md).
+Depuis le **lot C**, un domaine peut aussi **adapter l’interface** selon l’appareil (taille de l’info-bulle et du pupitre, retour de survol, pointage, vitesses, aide) et exiger une **capacité** pour modifier une propriété : § 7 ci-dessous. L’**aide** du bas de l’écran suit toujours la classe d’appareil et le mode (clavier / souris, toucher, manettes en VR, AR), même sans domaine.
 
 ## 6. Limiter un rôle à un appareil (exemple rejouable)
 
@@ -431,3 +431,49 @@ Et sa scène, `docs/guide/exemples/labo-appareils.xrs.json` :
 ```
 
 Ensuite : les scénarios de bout en bout, en commençant par [7a — Recherche de cibles](07a-experience-recherche-de-cibles.md).
+
+## 7. Adapter l’interaction à l’appareil (exemple rejouable)
+
+Le domaine `docs/guide/exemples/labo-interaction` (variante de `labo-appareils`) montre ce que le domaine peut **adapter** selon l’appareil déclaré. Rien de ce qui suit ne donne un droit : ce sont des réglages d’interface, et une restriction d’écriture.
+
+**1. Des réglages par appareil** (`interaction.byDevice`, extrait) :
+
+```json
+"interaction": {
+  "byDevice": {
+    "smartphone":   { "tooltipScale": 1.4, "hoverFeedback": false, "morph": false, "panelScale": 1.4, "lookSpeed": 1.5 },
+    "xr-headset":   { "tooltipScale": 1.3, "panelHeight": 1, "speedScale": 0.8 },
+    "casque-mains": { "tooltipScale": 1.5 }
+  }
+}
+```
+
+La clé est une des cinq classes d’appareil, ou l’identifiant d’une classe de `devices[]` (ici `casque-mains`, qui **étend** `casque` : un casque qui déclare le suivi des mains reçoit les réglages de `xr-headset`, puis ceux de `casque`, puis ceux de `casque-mains`). Les neuf réglages (tous bornés ; une valeur hors bornes est une erreur précise au chargement, un réglage inconnu un avertissement) :
+
+| Réglage | Effet |
+|---|---|
+| `tooltipScale` | taille de l’info-bulle (0,5 à 3 ; 1 = comme avant) |
+| `hoverFeedback` | `false` : pas de halo de survol, ni d’impulsion de manette, **ni de diffusion du survol** aux autres joueurs (utile au toucher) |
+| `morph` | `false` : l’objet tenu ne change ni de forme ni de taille sur cet appareil |
+| `pointing` | `cursor` (sous le curseur ou le doigt, comme avant) ou `ray` (au **centre** de l’écran, avec un réticule ; sans effet en VR / AR) |
+| `panelScale`, `panelHeight` | taille (0,5 à 2,5) et hauteur en mètres (0,5 à 2) du pupitre 3D des éditeurs |
+| `help` | `false` : pas de texte d’aide en bas de l’écran |
+| `lookSpeed`, `speedScale` | sensibilité du regard (0,3 à 3) et multiplicateur de la vitesse choisie (0,5 à 2) |
+
+**2. Une propriété qui exige une capacité** (`Property.editableOn`) : dans l’exemple, la **Note** des lentilles :
+
+```json
+{ "name": "note", "type": "string", "label": "Note", "default": "", "writableBy": ["Participant", "Operateur", "Admin"], "editableOn": ["text-input"] }
+```
+
+Sans `editableOn`, une chaîne reste **en lecture seule** dans l’info-bulle, comme avant. Avec `["text-input"]`, elle devient modifiable depuis un appareil qui déclare un clavier (ordinateur, smartphone et tablette en page 2D) : un bouton ouvre une petite fenêtre de saisie. Depuis un casque **en VR** (sans `text-input`) elle s’affiche en lecture seule — « NOTE · EXIGE TEXT-INPUT » — **et le serveur refuse aussi l’écriture** si un client la tente : `{"t":"deny","reason":"forbidden","action":"setParam","cause":"capability","property":"note","needs":["text-input"]}`. Journal du serveur : `Réglage d'objet refusé (forbidden — note : exige la capacité text-input, que cet appareil n'a pas ; appareil : casque XR, capacités déclarées : …)`.
+
+**Pour l’essayer** :
+
+```powershell
+$env:DOMAIN = "docs/guide/exemples/labo-interaction.xrm.json"; npm start
+```
+
+Puis ouvrez la page sur un ordinateur, et sur un smartphone (ou l’émulation mobile du navigateur : l’info-bulle y est 1,4 fois plus grande, l’aide parle de toucher, le tableau « Commandes » n’a plus les lignes de manettes). Le banc d’essai ([chapitre 7d](07d-tester-un-domaine.md)) **avertit** d’un réglage inconnu et d’une propriété qu’aucun appareil déclaré ne peut modifier, et rejoue les refus par capacité.
+
+**À retenir** : les réglages ne viennent que du **domaine** (un client qui joint des « réglages » à sa déclaration n’en reçoit aucun) ; ils sont servis **par appareil**, jamais en bloc ; l’aide du bas de l’écran suit **la classe et le mode** (clavier / souris, toucher, manettes en VR, AR) même sans domaine. Ce qui reste à faire : étapes de procédure soumises à l’appareil et « jouer en tant que casque » ([chapitre 10](10-limites-et-suite.md)). Détail de conception : [docs/15 § 10](../15-appareil-utilisateur-systeme.md).

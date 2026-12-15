@@ -24,8 +24,8 @@ import { sceneFileFor } from './domain.js';
 import { boundedReader } from './domainlib.js';
 import { candidateValues } from './agents.js';
 import { hash32 } from '../public/js/prng.js';
-import { declarationFields, recordedDevice } from '../public/js/system.js';
-import { getPropValue, ROLE, actionsOf } from '../public/js/metamodel.js';
+import { declarationFields, recordedDevice, capsFor } from '../public/js/system.js';
+import { getPropValue, ROLE, actionsOf, interactionFor, hasDeviceInteraction, missingCaps } from '../public/js/metamodel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_ENTRY = path.join(ROOT, 'server', 'index.js');
@@ -335,14 +335,39 @@ async function dynDevices({ port, L, helpers, admin, ctx }) {
       };
       const steps = [await outcome('select', { t: 'select', id: target.id })];
       if (prop && value !== undefined) steps.push(await outcome('setParam', { t: 'setParam', id: target.id, key: prop.name, value }));
+      // lot C : les propriétés qui EXIGENT une capacité (Property.editableOn), que mes rôles peuvent écrire : le serveur doit refuser « forbidden / capability » exactement quand l'appareil
+      // déclaré n'a pas la capacité, et jamais autrement
+      const declaredCaps = capsFor(kind, mode);   // les capacités que ce client simulé a déclarées (declarationFields les prend de capsFor)
+      const capChecks = [];
+      for (const p of cls?.properties ?? []) {
+        if (!p.editableOn?.length || !p.writableBy?.some((r) => (c.welcome.roles ?? []).includes(r))) continue;
+        const v = candidateValues(p).find((x) => JSON.stringify(x) !== JSON.stringify(getPropValue(obj, p)));
+        if (v === undefined) continue;
+        const i = c.mark(); c.send({ t: 'setParam', id: target.id, key: p.name, value: v }); await c.barrier();
+        const got = c.since(i);
+        capChecks.push({ property: p.name, needs: p.editableOn, expectDenied: missingCaps(p, declaredCaps).length > 0, denied: got.some((m) => m.t === 'deny' && m.reason === 'forbidden' && m.cause === 'capability'), deniedOther: got.some((m) => m.t === 'deny' && !(m.reason === 'forbidden' && m.cause === 'capability')) });
+      }
+      const perms = c.since(0, 'perm');
       steps.push(await outcome('hover', { t: 'hover', ids: [target.id] }), await outcome('deselect', { t: 'deselect', id: target.id }));
       const st = await stateOf(port);
       const me = st.users.find((u) => u.id === c.id);
-      sigs.push({ kind, mode, actions: c.welcome.actions ?? 'tout', roles: c.welcome.roles, canEdit: c.welcome.canEdit, steps, recorded: recordedDevice(me) });
+      sigs.push({ kind, mode, actions: c.welcome.actions ?? 'tout', roles: c.welcome.roles, canEdit: c.welcome.canEdit, steps, recorded: recordedDevice(me), caps: declaredCaps, capChecks, served: perms.length ? (perms.at(-1).interaction ?? {}) : (c.welcome.interaction ?? {}) });
     } finally { await c.close(); }
     admin.send({ t: 'a:reset' });
     await sleep(150);
   }
+  // lot C : (1) les réglages d'interaction SERVIS à chaque appareil sont ceux que calcule le modèle (interaction.byDevice, héritage compris) ; (2) le serveur refuse l'écriture
+  // d'une propriété à capacité exactement quand l'appareil déclaré n'a pas cette capacité (cause « capability »), et jamais pour une autre raison
+  for (const s of sigs) {
+    if (ctx.model && hasDeviceInteraction(ctx.model)) {
+      const expected = interactionFor(ctx.model, { kind: s.kind, caps: s.caps });
+      if (J(expected) !== J(s.served)) L.error('device-interaction-mismatch', `appareil ${s.kind}/${s.mode}`, `le serveur sert ${J(s.served)} alors que le modèle donne ${J(expected)} pour cet appareil`, 'le serveur et le modèle doivent résoudre interaction.byDevice de la même façon');
+    } else if (J(s.served) !== '{}') L.error('device-interaction-unexpected', `appareil ${s.kind}/${s.mode}`, `le serveur sert des réglages d'interaction (${J(s.served)}) alors que le modèle n'en déclare aucun`, 'sans interaction.byDevice, rien ne doit être servi');
+    for (const k of s.capChecks) {
+      if (k.expectDenied !== k.denied) L.error('device-capability-mismatch', `appareil ${s.kind}/${s.mode} propriété ${k.property}`, k.expectDenied ? `la propriété exige ${k.needs.join(' + ')}, que cet appareil n'a pas : le serveur aurait dû refuser (forbidden / capability)` : `la propriété exige ${k.needs.join(' + ')}, que cet appareil a : le serveur l'a refusée à tort (forbidden / capability)`, 'le serveur applique Property.editableOn d\'après les capacités déclarées');
+    }
+  }
+  if (sigs.some((s) => s.capChecks.length)) L.info('device-capability-checked', 'appareils', `écriture des propriétés à capacité jouée depuis ${plural(sigs.length, 'combinaison')} d'appareil / mode : refus « forbidden / capability » exactement quand la capacité manque`);
   // lot B : un modèle qui restreint des rôles par appareil, ou dont une expression lit l'appareil, DIFFÈRE légitimement d'un appareil à l'autre. On vérifie alors
   // autre chose : (1) les droits servis sont ceux que calcule le modèle pour cet appareil ; (2) aucun appareil n'a PLUS de droits que sans filtre d'appareil
   // (le périphérique déclaré ne donne jamais de privilège) ; (3) la déclaration est enregistrée.

@@ -28,6 +28,8 @@ Ce chapitre décrit la page du jeu. Les commandes (clavier, souris, manettes) so
 
 ## Le menu de réglages
 
+**Aide à l’écran.** Le texte en bas de l’écran suit votre appareil et votre mode : **clavier / souris** sur ordinateur (clic, glisser, ZQSD, `L`) ; **toucher** sur smartphone et tablette (toucher pour sélectionner ou se téléporter, glisser le doigt pour regarder ; pas de clavier) ; **manettes** en VR (gâchette, sticks, B = menu, X / Y = journal), affichées un instant en entrant dans la session ; en **AR**, toucher sur un smartphone ou une tablette, manettes sur un casque. Un domaine peut aussi adapter la taille de l’info-bulle, le retour de survol ou le pointage selon l’appareil ([chapitre 6](06-roles-droits-appareils.md) § 7).
+
 Bouton **Menu** (ordinateur) ou touche **B** (manette droite ; le menu s’affiche sur la gauche). On y règle : **pseudo**, **couleur** (les pastilles barrées sont déjà prises ; chaque joueur a une couleur unique), **vitesse** de déplacement, **retours sonores** (sélection, refus, téléportation), **fondu au noir** à la téléportation (confort en VR) et **teinte de l’écran** quand un joueur vous pointe (voir plus bas). Le son n’est autorisé par les navigateurs qu’après un **premier clic ou toucher** dans la page.
 
 ## L’info-bulle et le réglage des paramètres de l’objet tenu

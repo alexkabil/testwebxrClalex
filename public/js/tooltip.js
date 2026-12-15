@@ -4,13 +4,17 @@
 //     l'objet que mes rôles m'autorisent à écrire (`Property.writableBy`). Elle disparaît dès que je relâche l'objet.
 //
 // Le panneau d'édition est GÉNÉRÉ depuis les propriétés de la classe (phase 1 du métamodèle) : booléen → bouton, entier ou décimal borné
-// → « − valeur + », énuméré → un bouton qui fait défiler les valeurs ; texte, couleur et référence s'affichent sans pouvoir être
-// saisis (pas de clavier en VR). Pour la classe implicite « Legacy » cela redonne les trois réglages d'avant : trouvé, confiance, étiquette.
+// → « − valeur + », énuméré → un bouton qui fait défiler les valeurs, texte → un bouton qui ouvre la saisie. Pour la classe implicite « Legacy » cela
+// redonne les trois réglages d'avant : trouvé, confiance, étiquette.
+//
+// Lot C : QUELLES propriétés se modifient dépend des CAPACITÉS de l'appareil (`editableOnDevice`, metamodel.js ; `Property.editableOn`), plus d'une règle codée en dur
+// ici. Sans `editableOn` dans le domaine : la règle d'avant (booléen, nombre, énuméré : oui ; texte, couleur, référence : non, « faute de clavier en VR »). Une propriété
+// non modifiable depuis cet appareil s'affiche en lecture seule, avec la capacité qui lui manque. Le serveur refuse aussi l'écriture : ce n'est pas qu'une question d'affichage.
 //
 // C'est un rectangle 3D orienté vers la caméra dont la texture est un <canvas> : en VR le HTML n'est pas visible. Les boutons sont
 // retrouvés par lancer de rayon (coordonnées de texture `uv` → pixels du canvas), exactement comme pour XRMenu.
 import * as THREE from 'three';
-import { stepOf } from './metamodel.js';
+import { stepOf, editableOnDevice } from './metamodel.js';
 
 const W = 512;
 const H_INFO = 128;
@@ -57,14 +61,22 @@ export class Tooltip {
     this.hoverKey = null;
     this.camPos = new THREE.Vector3();
     this.camQ = new THREE.Quaternion();
+    this.scale = 1;                  // lot C : `interaction.byDevice.tooltipScale` (borné par metamodel.sanitizeInteraction avant d'arriver ici)
+  }
+
+  /** Lot C : échelle d'affichage, réglée par main.js d'après les réglages d'interaction de l'appareil. 1 = la taille d'avant. */
+  setScale(s) {
+    const v = Number.isFinite(s) ? Math.min(3, Math.max(0.5, s)) : 1;
+    if (v !== this.scale) { this.scale = v; this.key = ''; }
   }
 
   get visible() { return this.mesh.visible; }
   get interactive() { return this.mesh.visible && !!this.edit; }
 
   /**
-   * @param {{title:string, lines:{text:string,color?:string}[], edit?:{props:object[], get:()=>object, set:(name:string,value:any)=>void}}} content
-   *   `edit.props` : propriétés de la classe que le joueur peut écrire (nom, type, intervalle, libellés…) ; `get()` : leurs valeurs COURANTES
+   * @param {{title:string, lines:{text:string,color?:string}[], edit?:{props:object[], get:()=>object, set:(name:string,value:any)=>void, canEdit?:(p:object)=>boolean, text?:(name:string,current:string)=>void}}} content
+   *   `edit.props` : propriétés de la classe que le joueur peut écrire (nom, type, intervalle, libellés…) ; `get()` : leurs valeurs COURANTES ;
+   *   `edit.canEdit(p)` (lot C) : cette propriété est-elle modifiable depuis cet appareil ? (défaut : la règle d'avant, sans capacités) ; `edit.text(name, courant)` : ouvre la saisie d'un texte
    * @param {THREE.Vector3} pos position monde du POINT D'ANCRAGE : le bord bas de l'info-bulle se place là (au-dessus de l'objet)
    */
   show(content, pos, camera) {
@@ -72,12 +84,12 @@ export class Tooltip {
     const rows = this.edit ? Math.min(this.edit.props.length, MAX_ROWS) : 0;
     const h = this.edit ? HEAD + rows * ROW + 12 : H_INFO;
     const values = this.edit ? this.edit.get() : null;
-    const key = JSON.stringify([content.title, content.lines, this.edit?.props.map((p) => p.name), values, h, this.hoverKey]);
+    const key = JSON.stringify([content.title, content.lines, this.edit?.props.map((p) => [p.name, this.editable(p)]), values, h, this.hoverKey]);
     if (key !== this.key) { this.key = key; this.h = h; this.draw(content, values); }
     camera.getWorldPosition(this.camPos);
     const d = Math.max(0.5, this.camPos.distanceTo(pos));
     const unit = Math.min(Math.max(d * 0.065, 0.08), 3);     // reste lisible de près comme de loin, sans écraser la scène
-    const w = unit * (this.edit ? 4.2 : 3.4);
+    const w = unit * (this.edit ? 4.2 : 3.4) * this.scale;
     const hw = w * (h / W);
     this.mesh.scale.set(w, hw, 1);
     // ancrage par le BORD BAS (l'info-bulle grandit vers le haut) et jamais plus bas que 15 cm du sol : elle ne touche plus le sol
@@ -89,6 +101,9 @@ export class Tooltip {
     tex.offset.set(0, 1 - h / H_MAX);
     this.mesh.visible = true;
   }
+
+  /** Lot C : la propriété est-elle modifiable depuis cet appareil ? (`edit.canEdit` de main.js : les capacités DÉCLARÉES ; sinon la règle d'avant.) */
+  editable(p) { return this.edit?.canEdit ? !!this.edit.canEdit(p) : editableOnDevice(p, null); }
 
   hide() {
     this.mesh.visible = false;
@@ -150,8 +165,11 @@ export class Tooltip {
     props.slice(0, MAX_ROWS).forEach((p, i) => {
       const y0 = HEAD + i * ROW, yb = y0 + 36, hb = 56;
       const v = values?.[p.name] ?? p.default;
-      label(propLabel(p), y0 + 20);
-      if (p.type === 'bool') {
+      const ok = this.editable(p);
+      label(propLabel(p) + (!ok && p.editableOn?.length ? `  ·  exige ${p.editableOn.join(' + ')}` : ''), y0 + 20);
+      if (!ok) {
+        plain(p.type === 'bool' ? (v ? '✓ Oui' : '✗ Non') : p.type === 'int' || p.type === 'float' ? numberText(p, Number(v) || 0) : p.type === 'enum' ? valueLabel(p, v) : (String(v ?? '') || '—'), yb + hb / 2 + 2);   // lecture seule : la valeur sans bouton
+      } else if (p.type === 'bool') {
         btn(28, yb, W - 56, hb, v ? '✓ Oui' : '✗ Non', () => set(p.name, !cur()[p.name]), { on: !!v });
       } else if (p.type === 'int' || p.type === 'float') {
         const n = Number(v) || 0;
@@ -162,8 +180,10 @@ export class Tooltip {
       } else if (p.type === 'enum') {
         const list = p.values ?? [];
         btn(28, yb, W - 56, hb, valueLabel(p, v), () => set(p.name, list[(list.indexOf(cur()[p.name]) + 1) % list.length]), { small: true });
+      } else if (p.type === 'string') {
+        btn(28, yb, W - 56, hb, String(v ?? '') || '—', () => this.edit?.text?.(p.name, String(cur()[p.name] ?? '')), { small: true });   // ouvre la saisie (main.js) : demande la capacité text-input
       } else {
-        plain(p.type === 'color' ? String(v) : String(v ?? '—'), yb + hb / 2 + 2);   // texte, couleur, référence : affichés, non modifiables en VR
+        plain(String(v ?? '—'), yb + hb / 2 + 2);   // couleur, référence : jamais de saisie
       }
     });
   }

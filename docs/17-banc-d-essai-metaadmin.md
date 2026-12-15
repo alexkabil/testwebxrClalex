@@ -141,7 +141,7 @@ Joueur → serveur : `hello.ticket` (facultatif).
 - **Participants simulés limités** : les agents n’ont pas de manettes ; une étape réservée à des humains n’est pas jouée.
 - **Une procédure à la fois**, un monde éphémère remis à zéro entre deux.
 - **Les contraintes de classe** sont vérifiées mais **jamais imposées** par le moteur.
-- **L’interaction par appareil** n’existe pas (étapes 3 et 4) : le banc vérifie la restriction de rôle et la lecture de l’appareil (lot B), pas une adaptation.
+- **L’interaction par appareil** (lot C) : le banc vérifie les réglages `interaction.byDevice` (inconnus, sans appareil déclaré), les propriétés qu’aucun appareil déclaré ne peut modifier (`editableOn`), et rejoue ce que sert le serveur et ses refus par capacité ; il ne vérifie pas ce que le **client** en fait (l’affichage). Les étapes de procédure soumises à l’appareil et « jouer en tant que casque » complet restent à faire (étape 4).
 - Plusieurs mondes, génération assistée, éditeur graphique, enforcement bloquant des procédures : hors périmètre.
 
 ## 8. Les domaines versionnés et la migration du lot 2

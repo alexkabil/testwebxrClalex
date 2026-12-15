@@ -207,7 +207,7 @@ try {
   section('11. Appareils : rien ne doit dépendre de l’appareil déclaré');
   const dev = run(variant((m) => { machine(m, 'SelectionMachine').transitions[0].guard = "actor.device = 'xr'"; }));
   check(find(dev, 'appareils', 'device-dependent-expression') && layerOf(dev, 'appareils').status === 'avertissement', 'expression qui lit actor.device : avertissement');
-  check(find(run(load('monde-initial')), 'appareils', 'no-device-interaction') && /étapes 3 et 4/.test(find(run(load('monde-initial')), 'appareils', 'no-device-interaction').message), 'la couche signale que l’interaction par appareil n’existe pas encore (étapes 3 et 4 ; lot B : restriction de rôle et expressions seulement)');
+  check(find(run(load('monde-initial')), 'appareils', 'device-is-declared') && /étape 4/.test(find(run(load('monde-initial')), 'appareils', 'device-is-declared').message) && !find(run(load('monde-initial')), 'appareils', 'no-device-interaction'), 'la couche rappelle que l’appareil est déclaré (lots B et C : rôles, capacités, interaction ; reste l’étape 4) — lot C : l’ancien message « l’interaction par appareil n’existe pas encore » disparaît à dessein');
   const dk = run(variant((m) => { m.organisation.roles[0].deviceKinds = ['xr-headset']; }));
   check(find(dk, 'appareils', 'participant-device-limited') && find(dk, 'appareils', 'role-device-only'), 'Role.deviceKinds (lot B) : un rôle de base limité à un appareil est signalé (avertissement) et le rôle par appareil est décrit');
 

@@ -524,6 +524,10 @@ export class World {
     const prop = cls.properties.find((p) => p.name === key);
     if (!prop) return { ok: false, reason: 'invalid' };
     if (!this.domain.mayWrite(actor, prop)) return { ok: false, reason: 'forbidden', detail: `${prop.name} : réservée aux rôles ${prop.writableBy.join(', ') || '(aucun)'}` };
+    // lot C : `Property.editableOn` — exige des capacités de l'appareil DÉCLARÉ. Vérifié APRÈS le droit de rôle : la cause « capability » n'est donnée que si le rôle l'aurait permis.
+    // Une restriction, jamais un droit : sans appareil déclaré (client ancien) ou sans la capacité, refus ; un agent ou une interface n'ont pas d'appareil (comme avant).
+    const ed = this.domain.mayEditOn(actor, prop);
+    if (!ed.ok) return { ok: false, reason: 'forbidden', cause: 'capability', property: prop.name, needs: ed.needs, missing: ed.missing, detail: `${prop.name} : exige la capacité ${ed.needs.join(' + ')}, que cet appareil n'a pas` };
     let next;
     if (cls.lenient && prop.legacyPath) next = sanitizeExp({ [key]: value }, o.exp)[key];   // classe implicite : valeur bornée / ignorée, comme avant
     else {

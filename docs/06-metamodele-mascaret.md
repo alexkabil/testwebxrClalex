@@ -1091,9 +1091,33 @@ Les droits sont l'union des rôles ; une liste d'actions vide veut dire « tout 
 1. **`actor.device` devient un objet** (avant : la chaîne `desktop` / `xr`, jamais documentée comme lisible). Seul changement visible hors domaines qui déclarent des appareils ; signalé par le banc d'essai.
 2. **`Role.deviceKinds` cite les classes du vocabulaire**, pas les `id` de `devices[]`.
 3. **Non déclaré = rôle limité non tenu ; agent et interface = tenus comme avant.**
-4. **Pas de `Property.editableOn`, `interaction.byDevice`, `AgentClass.simulates`** (étapes 3 et 4, volontairement non faits).
+4. **Pas de `Property.editableOn`, `interaction.byDevice`, `AgentClass.simulates`** (étapes 3 et 4, volontairement non faits ; `editableOn` et `byDevice` sont faits au lot C, § 23).
 5. **Un test du lot A modifié à dessein** (`system.test.mjs` § 6 : la règle « world.js ne connaît pas l'appareil » devient « il ne le lit que par `deviceOf` »), un du lot 3 (`domaincheck.test.mjs` § 11) et la liste blanche de fonctions (`expr.test.mjs`).
 
 ### 22.4 Non vérifié
 
 Aucun casque ni téléphone réels ; aucun modeleur UML réel pour `«systemUser»` ; l'interface du joueur avec un rôle non tenu (seulement le protocole).
+
+## 23. Lot C : réalisé et écarts (stéréotype utilisateur-système, étape 3 : l'interaction s'adapte à l'appareil)
+
+**Le domaine (M1) peut régler l'interaction par classe d'appareil et exiger des capacités pour modifier une propriété ; le client applique ces réglages ; l'aide suit la classe d'appareil et le mode.** Spécification complète : **[15 § 10](15-appareil-utilisateur-systeme.md)**. Règle inchangée : l'appareil est déclaré par le client, il **adapte ou restreint, il ne donne jamais un droit**. Sans domaine qui les déclare, le comportement est identique à celui d'avant.
+
+### 23.1 Ce qui a été fait
+
+| Élément | Où | Contenu |
+|---|---|---|
+| M1 | `public/js/metamodel.js` | `interaction.byDevice` (liste blanche de 9 réglages bornés ; clés : classes du vocabulaire ou `devices[]`), `Property.editableOn` ; `INTERACTION_SETTINGS`, `checkInteractionSetting`, `sanitizeInteraction`, `withInteractionDefaults`, `interactionFor` (héritage `extends`, capacités), `editableOnDevice`, `missingCaps` |
+| Serveur | `server/domain.js`, `world.js`, `index.js` | `mayEditOn` ; `setParam` refusé `forbidden` / `cause: 'capability'` (journal, enregistrement) ; `interaction` dans `welcome` / `domainChanged` / `perm` (seulement s'il y en a) ; `perm` quand un changement de mode change les réglages ; journal de démarrage |
+| Client | `tooltip.js`, `panel3d.js`, `controls.js`, `scene.js`, `main.js`, `help.js`, `index.html` | échelle de l'info-bulle et du pupitre, hauteur, retour de survol, `morph`, pointage au réticule, vitesses ; règle de modifiabilité **remplacée** par `editableOnDevice` ; saisie de texte ; aide selon classe et mode |
+| Banc d'essai | `server/domaincheck-model.js`, `bench.js` | réglages inconnus, propriétés qu'aucun appareil ne peut modifier (avertissements) ; partie dynamique : réglages servis et refus par capacité |
+| XMI | `tools/xmi-lib.mjs` | `editableOn` (étiquette de «xrProperty»), `interactionByDevice` (JSON, étiquette de «xrDomain») ; aller-retour identique |
+| Exemple | `docs/guide/exemples/labo-interaction.*` | smartphone, casque, `casque-mains`, Note à `text-input` |
+| Tests | `interaction-device.test.mjs` (**138**), `interaction-device-e2e.test.mjs` (**60**) | voir `npm test` (33 suites) |
+
+### 23.2 Écarts avec la fiche
+
+Détail : [15 § 10.8](15-appareil-utilisateur-systeme.md). En bref : `byDevice` au niveau du **domaine** (pas de la classe) ; `editableOn` = capacités exigées **toutes**, **vide = règle d'avant** (une chaîne reste en lecture seule tant que le domaine ne déclare pas `editableOn`) ; `pointing: 'ray'` = centre de l'écran en 2D ; pas de joystick tactile ; un test existant modifié (`domaincheck.test.mjs` § 11) ; lignes « manettes » du tableau Commandes cachées sur smartphone / tablette.
+
+### 23.3 Non vérifié
+
+Aucun casque, téléphone ni tablette réels ; l'émulation « tablette » du navigateur intégré n'est pas détectée comme tablette ; VR et AR jamais vus. Défaut préexistant non corrigé : `Property.writableBy` ne tient pas compte des rôles assignés par la scène (voir [15 § 10.9](15-appareil-utilisateur-systeme.md)).

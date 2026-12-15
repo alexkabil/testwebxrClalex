@@ -1,0 +1,225 @@
+{
+  "format": "xr-vem-domain",
+  "version": 1,
+  "id": "labo-interaction",
+  "name": "Laboratoire (interaction par appareil)",
+  "description": "Variante de « labo-appareils » (lot C) : l’interaction s’ADAPTE à l’appareil DÉCLARÉ. Sur smartphone : info-bulle (1,4 fois) et pupitre (1,4 fois) plus grands, pas de retour de survol ni de « morph », regard plus rapide. Dans un casque : info-bulle un peu plus grande, pupitre plus bas, marche ralentie. La « Note » d’une lentille n’est modifiable que depuis un appareil qui a un clavier (text-input). Rien de tout cela ne donne un droit : l’appareil est déclaré par le client.",
+  "organisation": {
+    "roles": [
+      {
+        "id": "Participant",
+        "actorKind": "any",
+        "allowedActions": [
+          "hover",
+          "point",
+          "setColor",
+          "rename"
+        ]
+      },
+      {
+        "id": "Operateur",
+        "actorKind": "any",
+        "deviceKinds": [
+          "computer",
+          "smartphone",
+          "tablet",
+          "xr-headset"
+        ],
+        "allowedActions": [
+          "select",
+          "deselect",
+          "setParam"
+        ],
+        "description": "Prend et règle les objets ; tenu depuis un ordinateur, un smartphone, une tablette ou un casque XR (l’interaction s’y adapte : voir interaction.byDevice)."
+      },
+      {
+        "id": "Editeur",
+        "actorKind": "human"
+      },
+      {
+        "id": "Admin",
+        "actorKind": "human"
+      },
+      {
+        "id": "Moniteur",
+        "actorKind": "human"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "Regler",
+        "description": "Prendre la lentille puis la déclarer réglée (rôle Operateur).",
+        "mode": "individual",
+        "steps": [
+          {
+            "id": "Prendre",
+            "role": "Operateur",
+            "action": "user.select",
+            "on": "Lentille",
+            "description": "Visez la lentille et sélectionnez-la.",
+            "next": [
+              "Declarer"
+            ]
+          },
+          {
+            "id": "Declarer",
+            "role": "Operateur",
+            "action": "setProperty:regle",
+            "on": "Lentille",
+            "description": "Réglez « Réglée » sur la lentille que vous tenez.",
+            "pre": [
+              "self.holder = actor",
+              "actor.kind = 'agent' or hasCap(actor, 'pointer:mouse') or hasCap(actor, 'pointer:ray6dof')"
+            ],
+            "next": []
+          }
+        ]
+      }
+    ]
+  },
+  "classes": [
+    {
+      "id": "Entite",
+      "abstract": true,
+      "properties": [
+        {
+          "name": "regle",
+          "type": "bool",
+          "label": "Réglée",
+          "default": false,
+          "writableBy": [
+            "Operateur",
+            "Admin"
+          ]
+        },
+        {
+          "name": "temperature",
+          "type": "float",
+          "label": "Température",
+          "unit": "°C",
+          "range": [
+            -10,
+            40
+          ],
+          "default": 20,
+          "writableBy": [
+            "Operateur",
+            "Admin"
+          ]
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "label": "Note",
+          "default": "",
+          "writableBy": [
+            "Participant",
+            "Operateur",
+            "Admin"
+          ],
+          "editableOn": [
+            "text-input"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Lentille",
+      "extends": "Entite",
+      "representation": {
+        "shape": "sphere",
+        "s": 0.3,
+        "material": {
+          "color": "#9fd8ff",
+          "opacity": 0.6
+        }
+      }
+    },
+    {
+      "id": "Miroir",
+      "extends": "Entite",
+      "representation": {
+        "shape": "box",
+        "s": 0.4,
+        "material": {
+          "color": "#cfd8dc"
+        }
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "poste",
+      "kind": "computer",
+      "capabilities": [
+        "pointer:mouse",
+        "locomotion:keyboard",
+        "text-input",
+        "display:2d"
+      ],
+      "tags": [
+        "bureau"
+      ]
+    },
+    {
+      "id": "casque",
+      "kind": "xr-headset",
+      "capabilities": [
+        "pointer:ray6dof",
+        "locomotion:teleport",
+        "hands:controllers",
+        "display:stereo",
+        "haptics"
+      ]
+    },
+    {
+      "id": "casque-mains",
+      "extends": "casque",
+      "capabilities": [
+        "hands:tracking"
+      ],
+      "description": "Casque à suivi des mains : mêmes capacités que « casque », plus hands:tracking."
+    },
+    {
+      "id": "telephone",
+      "kind": "smartphone",
+      "capabilities": [
+        "pointer:touch",
+        "locomotion:touch-joystick",
+        "display:2d"
+      ]
+    },
+    {
+      "id": "tablette",
+      "kind": "tablet",
+      "capabilities": [
+        "pointer:touch",
+        "locomotion:touch-joystick",
+        "display:2d"
+      ]
+    }
+  ],
+  "interaction": {
+    "byDevice": {
+      "smartphone": {
+        "tooltipScale": 1.4,
+        "hoverFeedback": false,
+        "morph": false,
+        "panelScale": 1.4,
+        "lookSpeed": 1.5
+      },
+      "tablet": {
+        "tooltipScale": 1.3,
+        "hoverFeedback": false
+      },
+      "xr-headset": {
+        "tooltipScale": 1.3,
+        "panelHeight": 1,
+        "speedScale": 0.8
+      },
+      "casque-mains": {
+        "tooltipScale": 1.5
+      }
+    }
+  }
+}

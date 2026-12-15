@@ -18,7 +18,7 @@ import { createEngines, createDomainHost, writeBackup } from './domainhost.js';
 import { DomainLibrary } from './domainlib.js';
 import { createBenchService } from './bench.js';
 import { createTicketStore } from './testsession.js';
-import { normalizeSystem, normalizeMode, forceDevice, forcedDeviceView, describeForcedDevice, withoutDeclaration } from '../public/js/system.js';
+import { normalizeSystem, normalizeMode, forceDevice, forcedDeviceView, describeForcedDevice, withoutDeclaration, deviceOf } from '../public/js/system.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -313,8 +313,18 @@ function actionsField(u) { const a = world.actionsOf(world.actorOf(u.id)); retur
  * aucun (messages identiques à ceux d'avant). Une EXPLICATION pour l'interface ; le serveur reste l'autorité.
  */
 function inactiveField(u) { const off = world.inactiveRoles(world.actorOf(u.id)); return off.length ? { inactiveRoles: off } : {}; }
-/** Les droits d'un joueur tels que ses messages `welcome` / `domainChanged` / `perm` les portent : `actions` (confort) + `inactiveRoles` (lot B). */
-const rightsFields = (u) => ({ ...actionsField(u), ...inactiveField(u) });
+/**
+ * Lot C : les réglages d'interaction (`interaction.byDevice` du domaine) qui s'appliquent à l'appareil DÉCLARÉ du joueur : `interaction: { tooltipScale, morph… }`, PARTIELS (seulement
+ * ceux que le domaine déclare) et bornés (liste blanche : jamais de texte libre). ABSENT quand le domaine n'en déclare pas, ou n'en a aucun pour cet appareil (messages identiques à ceux d'avant :
+ * le client garde ses réglages d'avant). Ce sont des réglages d'INTERFACE : ils ne donnent aucun droit.
+ */
+function interactionField(u) {
+  if (u.conn?.virtual || !world.domain.hasDeviceInteraction()) return {};
+  const it = world.domain.interactionFor(deviceOf(u));
+  return Object.keys(it).length ? { interaction: it } : {};
+}
+/** Les droits d'un joueur tels que ses messages `welcome` / `domainChanged` / `perm` les portent : `actions` (confort) + `inactiveRoles` (lot B) + `interaction` (lot C, réglages d'interface par appareil). */
+const rightsFields = (u) => ({ ...actionsField(u), ...inactiveField(u), ...interactionField(u) });
 const DEVICE_LABEL = { computer: 'ordinateur', smartphone: 'smartphone', tablet: 'tablette', 'xr-headset': 'casque XR', other: 'autre appareil' };
 const deviceName = (k) => DEVICE_LABEL[k] ?? k;
 
@@ -552,8 +562,12 @@ function handleClientMessage(conn, msg) {
         // accepté mais sans changement : ni enregistrement « param », ni diffusion, ni machine ; seul le moteur d’activités est prévenu (une étape active peut ainsi s’accomplir)
         if (activity) track(() => activity.notify({ kind: 'user.param', entity: r.obj.id, actor: world.actorOf(user.id), property: r.key, key: r.key, value: r.value, unchanged: true }));
       } else {
-        send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: null });
-        slog('warn', 'interaction', `Réglage d'objet refusé (${r.reason}${r.detail ? ` — ${r.detail}` : ''})`, user, { to: user });
+        // lot C : refus dû à la CAPACITÉ de l'appareil (Property.editableOn) : « forbidden » + cause lisible, comme le refus dû au rôle par appareil (lot B)
+        const byCap = r.cause === 'capability';
+        const dv = deviceOf(user);   // explication seulement (jamais une décision) : l'appareil déclaré, par la seule fonction qui le lit
+        send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: null, ...(byCap ? { action: 'setParam', cause: 'capability', property: r.property, needs: r.needs } : {}) });
+        slog('warn', 'interaction', `Réglage d'objet refusé (${r.reason}${r.detail ? ` — ${r.detail}` : ''}${byCap ? ` ; appareil : ${dv ? deviceName(dv.kind) : 'non déclaré'}, capacités déclarées : ${dv?.caps?.join(', ') || '(aucune)'}` : ''})`, user, { to: user });
+        if (byCap) rec.record({ e: 'deny', uid: user.id, obj: clean(msg.id, 40), reason: 'forbidden', action: 'setParam', cause: 'capability', property: r.property });
       }
       break;
     }
@@ -616,7 +630,7 @@ function handleClientMessage(conn, msg) {
       // lot A : appareil déclaré avec le mode (optionnel). Sans `system`, un client ancien garde exactement le comportement d’avant.
       const declared = normalizeSystem(msg.system);
       const before = user.system?.kind;
-      const rightsBefore = world.domain.hasDeviceRoles?.() ? JSON.stringify(rightsFields(user)) : null;   // lot B : seulement si le domaine restreint des rôles par appareil
+      const rightsBefore = world.domain.hasDeviceRoles?.() || world.domain.hasDeviceInteraction?.() ? JSON.stringify(rightsFields(user)) : null;   // lots B et C : seulement si le domaine restreint des rôles ou règle l'interaction par appareil
       if (declared) user.system = { kind: declared.kind, mode, caps: declared.caps, declared: true };
       else if (user.system) user.system = { ...user.system, mode };
       if (user.system && before !== undefined && before !== user.system.kind) rec.record({ e: 'system', uid: user.id, kind: user.system.kind, caps: user.system.caps });   // la classe a changé en cours de session
@@ -626,7 +640,7 @@ function handleClientMessage(conn, msg) {
       // lot B : un ordinateur qui entre en VR devient `xr-headset` (et inversement) : ses rôles tenus par appareil changent avec lui ; le joueur en est informé
       if (rightsBefore !== null && rightsBefore !== JSON.stringify(rightsFields(user))) {
         send(conn, { t: 'perm', canEdit: world.isEditor(user), roles: world.rolesOf(user), ...rightsFields(user) });
-        slog('info', 'interaction', `${user.name} : ses rôles tenus par appareil changent (${user.system ? deviceName(user.system.kind) : 'appareil non déclaré'}, mode ${mode})`, user);
+        slog('info', 'interaction', `${user.name} : ses rôles ou ses réglages d'interaction tenus par appareil changent (${user.system ? deviceName(user.system.kind) : 'appareil non déclaré'}, mode ${mode})`, user);
       }
       break;
     }
@@ -723,6 +737,9 @@ function logRights(dom) {
   if (!dom.active) return;
   const dr = dom.deviceRoles();
   if (dr.length) slog('info', 'server', `Droits (deviceKinds) : ${dr.map((r) => `${r.id} tenu seulement depuis ${r.deviceKinds.join(' / ')}`).join(', ')} ; l'appareil est DÉCLARÉ par le client : il retire un rôle assigné, il n'en donne jamais`);
+  // lot C : interaction par appareil et propriétés qui exigent des capacités (informatif : ce ne sont ni des rôles ni des droits)
+  if (dom.hasDeviceInteraction()) slog('info', 'server', `Interaction par appareil (interaction.byDevice) : ${Object.keys(dom.model.interaction.byDevice).join(', ')} ; réglages d'interface servis à l'appareil DÉCLARÉ, aucun droit`);
+  if (dom.hasEditableOn()) slog('info', 'server', `Propriétés qui exigent une capacité d'appareil (editableOn) : ${[...dom.classes.values()].flatMap((k) => k.properties.filter((p) => p.editableOn?.length).map((p) => `${k.id}.${p.name} (${p.editableOn.join(' + ')})`)).join(', ')} ; refus « forbidden » depuis un appareil qui ne les déclare pas`);
   const rs = dom.restrictedRoles();
   if (!rs.length) { slog('info', 'server', 'Droits : aucun rôle restreint (allowedActions vides : tout est permis)'); return; }
   slog('info', 'server', `Droits (allowedActions) : ${rs.map((r) => `${r.id} limité à ${r.count} action(s)${r.known < r.count ? ` dont ${r.count - r.known} inconnue(s)` : ''}`).join(', ')} ; les autres rôles sont sans restriction`);

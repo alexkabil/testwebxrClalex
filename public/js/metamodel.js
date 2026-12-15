@@ -243,6 +243,29 @@ export function inactiveRolesOf(actor, roleDefs = null) {
 /** `Property.writableBy` : la propriété est modifiable par au moins un des rôles. Liste vide : personne (propriété en lecture seule). */
 export const canWriteProp = (prop, roles) => Array.isArray(prop?.writableBy) && prop.writableBy.some((r) => roles.includes(r));
 
+/* ----------------------------------------- éditabilité par capacité (lot C : Property.editableOn) */
+/** Types pour lesquels l'info-bulle sait proposer une saisie. `color` et `ref` n'ont pas d'interface de saisie : toujours en lecture seule. */
+export const EDITABLE_TYPES = ['bool', 'int', 'float', 'enum', 'string'];
+/** Types qui, SANS `editableOn`, ne se modifient pas dans l'info-bulle (la règle d'avant le lot C, codée en dur dans tooltip.js : « faute de clavier en VR »). */
+export const READONLY_BY_DEFAULT = ['string', 'color', 'ref'];
+
+/**
+ * Lot C : la propriété est-elle MODIFIABLE depuis un appareil qui a ces capacités ? Remplace la règle codée en dur de l'info-bulle.
+ *   - `editableOn` absent ou vide : la règle d'AVANT (équivalence) — bool, int, float, enum : oui, depuis n'importe quel appareil ; string, color, ref : non ;
+ *   - `editableOn` non vide : TOUTES ces capacités sont exigées (et le type doit avoir une saisie : pas color ni ref).
+ * C'est une RESTRICTION : elle ne donne jamais le droit d'écrire (`writableBy`, rôles et propriétaire restent exigés). `caps` : capacités DÉCLARÉES de l'appareil
+ * (liste ; `null` / absent : appareil non déclaré = aucune capacité, échec fermé).
+ */
+export function editableOnDevice(prop, caps) {
+  if (!prop || !EDITABLE_TYPES.includes(prop.type)) return false;
+  const need = Array.isArray(prop.editableOn) ? prop.editableOn : [];
+  if (!need.length) return !READONLY_BY_DEFAULT.includes(prop.type);
+  return Array.isArray(caps) && need.every((c) => caps.includes(c));
+}
+
+/** Les capacités qui manquent à un appareil pour modifier la propriété (liste vide : il le peut, ou la règle par défaut s'applique). */
+export const missingCaps = (prop, caps) => (Array.isArray(prop?.editableOn) ? prop.editableOn : []).filter((c) => !Array.isArray(caps) || !caps.includes(c));
+
 /* ----------------------------------------------- actions contrôlables : Role.allowedActions (lot 2) */
 // Vocabulaire FERMÉ des actions qu'un rôle peut autoriser. Une action = un message du protocole (joueurs, agents) ou une famille d'administration /
 // de monitoring ; les noms sont ceux du protocole (`msg.t`), sauf pour l'administration (préfixe « a: ») et le monitoring (observe, record).
@@ -523,7 +546,7 @@ export function describeClass(k) {
     id: k.id, name: k.name, abstract: !!k.abstract, lenient: !!k.lenient, chain: k.chain.slice(),
     properties: k.properties.map((p) => {
       const out = { name: p.name, type: p.type, default: p.default, writableBy: p.writableBy.slice() };
-      for (const key of ['range', 'values', 'valueLabels', 'unit', 'label', 'display', 'legacyPath']) if (p[key] !== undefined) out[key] = clone(p[key]);
+      for (const key of ['range', 'values', 'valueLabels', 'unit', 'label', 'display', 'legacyPath', 'editableOn']) if (p[key] !== undefined) out[key] = clone(p[key]);
       return out;
     }),
     interaction: clone(k.interaction ?? {}),
@@ -533,7 +556,7 @@ export function describeClass(k) {
 
 function readProperty(x, path, r) {
   if (!isObj(x)) { r.err(path, 'doit être un objet'); return null; }
-  warnUnknown(x, ['name', 'type', 'default', 'range', 'values', 'valueLabels', 'unit', 'label', 'display', 'observable', 'writableBy', 'topological', 'legacyPath'], path, r);
+  warnUnknown(x, ['name', 'type', 'default', 'range', 'values', 'valueLabels', 'unit', 'label', 'display', 'observable', 'writableBy', 'editableOn', 'topological', 'legacyPath'], path, r);
   const p = { name: readId(x.name, `${path}.name`, r), type: null };
   if (!PROPERTY_TYPES.includes(x.type)) r.err(`${path}.type`, `type inconnu (attendu : ${PROPERTY_TYPES.join(', ')})`); else p.type = x.type;
   if (p.type === 'enum') {
@@ -563,6 +586,17 @@ function readProperty(x, path, r) {
   }
   p.observable = readBool(x.observable, `${path}.observable`, r, false);
   p.writableBy = readIdList(x.writableBy, M_LIMITS.listed, `${path}.writableBy`, r);
+  // lot C : `editableOn` (facultatif, ajouté SEULEMENT quand le document le donne) = capacités d'appareil EXIGÉES pour modifier la propriété. Restriction, jamais un droit.
+  if (x.editableOn !== undefined) {
+    const seenCap = new Set();
+    p.editableOn = readList(x.editableOn, DEVICE_CAPS.length + 2, `${path}.editableOn`, r, (c, pc) => {
+      if (typeof c !== 'string' || !DEVICE_CAPS.includes(c)) { r.err(pc, `capacité inconnue : ${JSON.stringify(typeof c === 'string' ? c.slice(0, 40) : c)} (attendu : ${DEVICE_CAPS.join(', ')})`); return null; }
+      if (seenCap.has(c)) { r.warn(pc, `« ${c} » en double (ignorée)`); return null; }
+      seenCap.add(c);
+      return c;
+    }).filter(Boolean);
+    if (p.type === 'color' || p.type === 'ref') r.warn(`${path}.editableOn`, `sans effet : une propriété de type ${p.type} n'a pas d'interface de saisie (toujours en lecture seule)`);
+  }
   if (x.topological !== undefined) {
     if (!isObj(x.topological)) r.err(`${path}.topological`, 'doit être un objet');
     else p.topological = { axis: readText(x.topological.axis, `${path}.topological.axis`, r, { max: 24 }) };
@@ -847,6 +881,113 @@ export function unreachableRoles(domain) {
     .map((ro) => ({ role: ro.id, deviceKinds: [...ro.deviceKinds], offered }));
 }
 
+/* ------------------------------------------- interaction par appareil (lot C : interaction.byDevice) */
+/**
+ * LISTE BLANCHE des réglages d'interaction qu'un domaine peut adapter par classe d'appareil. Chaque réglage a un type fermé et des bornes : jamais de texte libre.
+ * `def` = valeur quand le domaine n'en dit rien (c'est le comportement d'avant le lot C). Le client applique ces réglages ; le serveur ne les lit que pour les servir.
+ */
+export const INTERACTION_SETTINGS = Object.freeze({
+  tooltipScale:  Object.freeze({ type: 'number', min: 0.5, max: 3, def: 1, doc: 'échelle de l\'info-bulle (1 = taille d\'avant)' }),
+  hoverFeedback: Object.freeze({ type: 'bool', def: true, doc: 'retour de survol : halo local, impulsion de la manette, curseur, et diffusion du survol aux autres joueurs' }),
+  morph:         Object.freeze({ type: 'bool', def: true, doc: 'un objet tenu prend la forme de son propriétaire et grossit (faux : jamais sur cet appareil ; l\'attribut de l\'objet reste exigé en plus)' }),
+  pointing:      Object.freeze({ type: 'enum', values: Object.freeze(['cursor', 'ray']), def: 'cursor', doc: 'pointage en 2D : cursor = sous le curseur ou le doigt (comme avant) ; ray = au centre de l\'écran (réticule) ; sans effet en VR / AR (rayon des manettes)' }),
+  panelScale:    Object.freeze({ type: 'number', min: 0.5, max: 2.5, def: 1, doc: 'taille du pupitre 3D (1 = taille d\'avant)' }),
+  panelHeight:   Object.freeze({ type: 'number', min: 0.5, max: 2, def: null, doc: 'hauteur de la tablette du pupitre 3D, en mètres (absent = celle de la scène)' }),
+  help:          Object.freeze({ type: 'bool', def: true, doc: 'afficher l\'aide (texte en bas de l\'écran)' }),
+  lookSpeed:     Object.freeze({ type: 'number', min: 0.3, max: 3, def: 1, doc: 'sensibilité du regard au glissement (souris ou doigt)' }),
+  speedScale:    Object.freeze({ type: 'number', min: 0.5, max: 2, def: 1, doc: 'multiplicateur de la vitesse de déplacement choisie par le joueur' }),
+});
+export const INTERACTION_KEYS_BY_DEVICE = Object.freeze(Object.keys(INTERACTION_SETTINGS));
+
+/** Les réglages d'interaction par défaut (ceux d'avant le lot C). */
+export const interactionDefaults = () => Object.fromEntries(INTERACTION_KEYS_BY_DEVICE.map((k) => [k, INTERACTION_SETTINGS[k].def]));
+
+/** Contrôle la valeur d'UN réglage. @returns {{ok:boolean, value?:any, error?:string}} */
+export function checkInteractionSetting(key, v) {
+  const spec = Object.hasOwn(INTERACTION_SETTINGS, key) ? INTERACTION_SETTINGS[key] : null;
+  if (!spec) return { ok: false, error: 'réglage inconnu' };
+  if (spec.type === 'bool') return typeof v === 'boolean' ? { ok: true, value: v } : { ok: false, error: 'vrai ou faux attendu' };
+  if (spec.type === 'enum') return typeof v === 'string' && spec.values.includes(v) ? { ok: true, value: v } : { ok: false, error: `valeur parmi ${spec.values.join(', ')} attendue` };
+  if (typeof v !== 'number' || !Number.isFinite(v)) return { ok: false, error: 'nombre attendu' };
+  if (v < spec.min || v > spec.max) return { ok: false, error: `nombre entre ${spec.min} et ${spec.max} attendu (reçu : ${v})` };
+  return { ok: true, value: v };
+}
+
+/**
+ * Réglages d'interaction lus d'un objet quelconque (document, message du réseau) : SEULES les clés de la liste blanche aux valeurs valides sont gardées,
+ * dans un objet neuf (jamais de copie : pas de pollution de prototype). Le reste est ignoré sans bruit. @returns {object} partiel
+ */
+export function sanitizeInteraction(raw) {
+  const out = {};
+  if (!isObj(raw)) return out;
+  for (const k of INTERACTION_KEYS_BY_DEVICE) {
+    if (!Object.hasOwn(raw, k)) continue;
+    const c = checkInteractionSetting(k, raw[k]);
+    if (c.ok) out[k] = c.value;
+  }
+  return out;
+}
+
+/** Les réglages COMPLETS : les valeurs par défaut, complétées par ce que le domaine a servi (valeurs bornées de nouveau : le réseau n'est pas cru). */
+export const withInteractionDefaults = (partial) => ({ ...interactionDefaults(), ...sanitizeInteraction(partial) });
+
+/** Lit `interaction` du domaine. Les clés de `byDevice` : une des cinq classes d'appareil, ou l'identifiant d'une classe de `devices[]` (déjà lue). */
+function readDomainInteraction(x, d, r) {
+  if (!isObj(x)) { r.err('interaction', 'doit être un objet (par ex. { "byDevice": { "smartphone": { "tooltipScale": 1.5 } } })'); return undefined; }
+  warnUnknown(x, ['byDevice'], 'interaction', r);
+  const out = {};
+  if (x.byDevice === undefined) return out;
+  if (!isObj(x.byDevice)) { r.err('interaction.byDevice', 'doit être un objet { classe d\'appareil : réglages }'); return out; }
+  const ids = new Map((d.devices ?? []).map((dv) => [dv.id, dv]));
+  const keys = Object.keys(x.byDevice);
+  const max = DEVICE_KINDS.length + M_LIMITS.devices;
+  if (keys.length > max) r.err('interaction.byDevice', `trop d'entrées (${keys.length} > ${max})`);
+  out.byDevice = {};
+  for (const key of keys.slice(0, max)) {
+    const label = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(key) ? `interaction.byDevice.${key}` : `interaction.byDevice[${JSON.stringify(key.slice(0, 40))}]`;
+    const isKind = DEVICE_KINDS.includes(key);
+    const dev = ids.get(key);
+    if (!isKind && !dev) { r.err(label, `classe d'appareil inconnue : ${JSON.stringify(key.slice(0, 40))} (attendu : ${DEVICE_KINDS.join(', ')}${ids.size ? `, ou un identifiant de devices[] : ${[...ids.keys()].join(', ')}` : ''})`); continue; }
+    if (isKind && dev && dev.kind && dev.kind !== key) { r.err(label, `ambigu : « ${key} » est à la fois une classe du vocabulaire et l'identifiant d'une classe d'appareil de classe « ${dev.kind} » (renommez la classe d'appareil)`); continue; }
+    const e = x.byDevice[key];
+    if (!isObj(e)) { r.err(label, 'doit être un objet de réglages'); continue; }
+    const entry = {};
+    for (const k of Object.keys(e)) {
+      if (!Object.hasOwn(INTERACTION_SETTINGS, k)) { r.warn(`${label}.${/^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(k) ? k : JSON.stringify(k.slice(0, 30))}`, `réglage inconnu (ignoré ; réglages : ${INTERACTION_KEYS_BY_DEVICE.join(', ')})`); continue; }
+      const c = checkInteractionSetting(k, e[k]);
+      if (c.ok) entry[k] = c.value; else r.err(`${label}.${k}`, c.error);
+    }
+    out.byDevice[key] = entry;
+  }
+  return out;
+}
+
+/**
+ * Les réglages d'interaction qui s'appliquent à un appareil DÉCLARÉ (`system` : { kind, caps } normalisé, voir system.js) : fonction pure, utilisée par le serveur (pour les servir)
+ * et par le banc d'essai. Résolution, du plus général au plus précis (le dernier l'emporte, réglage par réglage) :
+ *   1. l'entrée de la CLASSE du vocabulaire (`byDevice.smartphone`) ;
+ *   2. pour chaque classe d'appareil de `devices[]` de cette classe dont TOUTES les capacités sont déclarées par l'appareil : sa chaîne d'héritage (`extends`), racine d'abord
+ *      (une classe qui étend une autre en hérite les réglages et peut les redéfinir) ; les classes plus profondes passent après les moins profondes, à égalité dans l'ordre du document.
+ * Appareil non déclaré (`null`) ou domaine sans `byDevice` : `{}` (aucun réglage : comportement d'avant). Ne donne JAMAIS de droit : ce ne sont que des réglages d'interface.
+ * @returns {object} réglages PARTIELS (seulement ceux que le domaine déclare), tous valides
+ */
+export function interactionFor(domain, system) {
+  const by = domain?.interaction?.byDevice;
+  if (!isObj(by) || !isObj(system) || typeof system.kind !== 'string') return {};
+  const caps = Array.isArray(system.caps) ? system.caps : [];
+  const out = {};
+  const apply = (id) => { if (Object.hasOwn(by, id)) Object.assign(out, sanitizeInteraction(by[id])); };
+  if (DEVICE_KINDS.includes(system.kind)) apply(system.kind);
+  const matching = resolvedDevices(domain).map((dv, i) => ({ dv, i })).filter(({ dv }) => dv.kind === system.kind && dv.capabilities.every((c) => caps.includes(c)))
+    .sort((a, b) => a.dv.chain.length - b.dv.chain.length || a.i - b.i);
+  const done = new Set();
+  for (const { dv } of matching) for (const id of dv.chain) if (!done.has(id)) { done.add(id); if (!DEVICE_KINDS.includes(id)) apply(id); }
+  return out;
+}
+
+/** Ce domaine déclare-t-il des réglages d'interaction par appareil ? (Sinon rien n'est servi aux clients : messages identiques à ceux d'avant.) */
+export const hasDeviceInteraction = (domain) => isObj(domain?.interaction?.byDevice) && Object.keys(domain.interaction.byDevice).length > 0;
+
 /* ------------------------------------------------------------------ domaine */
 /**
  * Valide un domaine (M1). @returns {{ok:boolean, errors:{path,msg}[], warnings:{path,msg}[], domain:object|null}}
@@ -855,7 +996,7 @@ export function unreachableRoles(domain) {
 export function validateDomain(input) {
   const r = new Report();
   if (!isObj(input)) { r.err('', 'le domaine doit être un objet JSON'); return { ok: false, errors: r.errors, warnings: r.warnings, domain: null }; }
-  warnUnknown(input, ['format', 'version', 'id', 'name', 'description', 'imports', 'classes', 'machines', 'organisation', 'agents', 'generators', 'devices'], '', r);
+  warnUnknown(input, ['format', 'version', 'id', 'name', 'description', 'imports', 'classes', 'machines', 'organisation', 'agents', 'generators', 'devices', 'interaction'], '', r);
   if (input.format !== FORMAT_DOMAIN) r.err('format', `attendu : « ${FORMAT_DOMAIN} »`);
   if (input.version !== VERSION) r.err('version', `version ${VERSION} attendue (reçu : ${JSON.stringify(input.version)})`);
   const d = { format: FORMAT_DOMAIN, version: VERSION, id: readId(input.id, 'id', r), name: readText(input.name, 'name', r, { max: 80 }) || (typeof input.id === 'string' ? input.id : '') };
@@ -956,6 +1097,8 @@ export function validateDomain(input) {
 
   // lot B : classes d'appareil (facultatives : le champ n'existe dans le domaine normalisé que si le document le donne)
   if (input.devices !== undefined) d.devices = readDevices(input.devices, r);
+  // lot C : interaction par classe d'appareil (facultative : la clé n'existe dans le domaine normalisé que si le document la donne ; lue APRÈS devices[] dont elle cite les identifiants)
+  if (input.interaction !== undefined) { const it = readDomainInteraction(input.interaction, d, r); if (it) d.interaction = it; }
 
   checkReferences(d, r);
 

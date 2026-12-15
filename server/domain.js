@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  validateDomain, validateScene, resolveClass, instantiate, buildWorld, legacyClass, describeClass, effectiveRoles, canWriteProp, mayDo, actionsOf, CONTROLLED_ACTIONS,
+  validateDomain, validateScene, resolveClass, instantiate, buildWorld, legacyClass, describeClass, effectiveRoles, canWriteProp, mayDo, actionsOf, CONTROLLED_ACTIONS, interactionFor, hasDeviceInteraction, missingCaps,
 } from '../public/js/metamodel.js';
 import { LEGACY_CLASS, defaultObject, sanitizeObject } from '../public/js/shared.js';
 import { validateGeneratorDecl, expandScene, expandedScene, describeGenerators } from './generators.js';
@@ -100,6 +100,29 @@ export class Domain {
   deviceRoles() { return (this.roleDefs ?? []).filter((r) => r.deviceKinds?.length).map((r) => ({ id: r.id, deviceKinds: [...r.deviceKinds] })); }
   /** Lot B : ce domaine restreint-il des rôles par appareil ? (Sinon l'appareil d'un joueur ne change jamais ses droits : aucun travail de plus.) */
   hasDeviceRoles() { return (this.roleDefs ?? []).some((r) => r.deviceKinds?.length); }
+
+  /**
+   * Lot C : `Property.editableOn`, appliqué. Une propriété dont l'écriture EXIGE des capacités d'appareil n'est modifiable (par setParam) que depuis un appareil DÉCLARÉ qui les a toutes.
+   * C'est une RESTRICTION qui s'ajoute à `writableBy` et à la règle du propriétaire : elle ne donne jamais un droit. Un acteur sans clé `device` (agent, interface) n'est pas concerné
+   * (comme pour `Role.deviceKinds`) ; un joueur dont l'appareil n'est pas déclaré (`device: null`, client ancien) n'a aucune capacité : refusé (échec fermé).
+   * Sans `editableOn` : toujours permis ici (la règle d'avant ne vivait que dans l'interface).
+   * @returns {{ok:boolean, needs?:string[], missing?:string[]}}
+   */
+  mayEditOn(actor, prop) {
+    const needs = Array.isArray(prop?.editableOn) ? prop.editableOn : [];
+    if (!needs.length || !actor || actor.device === undefined) return { ok: true };
+    const missing = missingCaps(prop, actor.device?.caps);
+    return missing.length ? { ok: false, needs: [...needs], missing } : { ok: true };
+  }
+
+  /** Lot C : des propriétés du domaine exigent-elles des capacités d'appareil ? (Sinon l'appareil d'un joueur ne change jamais ce qu'il peut régler.) */
+  hasEditableOn() { return [...this.classes.values()].some((k) => k.properties.some((p) => p.editableOn?.length)); }
+
+  /** Lot C : ce domaine déclare-t-il des réglages d'interaction par appareil (`interaction.byDevice`) ? */
+  hasDeviceInteraction() { return hasDeviceInteraction(this.model); }
+
+  /** Lot C : les réglages d'interaction servis à un appareil DÉCLARÉ (`{ kind, caps }` ; `null` : aucun). Partiels et bornés ; `{}` sans `byDevice` : le comportement d'avant. */
+  interactionFor(system) { return this.active ? interactionFor(this.model, system) : {}; }
 
   /** Les rôles restreints du domaine (liste non vide), pour le journal de démarrage : [{ id, count, known }]. */
   restrictedRoles() {

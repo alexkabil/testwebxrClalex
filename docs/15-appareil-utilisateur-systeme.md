@@ -1,7 +1,7 @@
-# 15 — L’appareil de l’utilisateur (lots A et B, étapes 1 et 2 du stéréotype « utilisateur-système »)
+# 15 — L’appareil de l’utilisateur (lots A, B et C, étapes 1 à 3 du stéréotype « utilisateur-système »)
 
 Ce document décrit ce que le lot A livre : **savoir de quel système se sert l’utilisateur** (ordinateur, smartphone, tablette, casque XR, autre), l’**enregistrer** et l’**analyser**, pour pouvoir plus tard discriminer interactions et comportements et comparer ces conditions.
-**L’étape 1 ne change aucun comportement** : elle détecte, normalise, enregistre et analyse. **L’étape 2 (lot B, § 9 ci-dessous) met l’appareil dans le modèle** : classes d’appareil, rôles limités à certains appareils, lecture par les expressions — toujours sans jamais donner un privilège. La conception d’ensemble (rôle, expressions, interaction par appareil…) est dans [todo/stereotype-utilisateur-systeme.md](../todo/stereotype-utilisateur-systeme.md).
+**L’étape 1 ne change aucun comportement** : elle détecte, normalise, enregistre et analyse. **L’étape 2 (lot B, § 9 ci-dessous) met l’appareil dans le modèle** : classes d’appareil, rôles limités à certains appareils, lecture par les expressions — toujours sans jamais donner un privilège. **L’étape 3 (lot C, § 10) adapte l’interaction** : réglages par classe d’appareil (`interaction.byDevice`), propriétés modifiables selon les capacités (`Property.editableOn`), aide par classe et par mode. La conception d’ensemble (rôle, expressions, interaction par appareil…) est dans [todo/stereotype-utilisateur-systeme.md](../todo/stereotype-utilisateur-systeme.md).
 
 ## 1. Deux notions
 
@@ -123,7 +123,7 @@ Quand l’enregistrement contient au moins un `kind` :
 
 ## 8. Hors périmètre du lot A
 
-Ce que le lot A laissait aux étapes suivantes : l’appareil lisible par les expressions (`actor.device`, `hasCap`), `Role.deviceKinds`, l’import XMI du stéréotype `«systemUser»` — **faits au lot B (§ 9)** — ; l’interaction ou la représentation par appareil (étape 3), les agents qui simulent un appareil (`simulates`) et le banc d’essai « jouer en tant que casque XR » (étape 4) restent à faire. Distinction entre casques : volontairement absente.
+Ce que le lot A laissait aux étapes suivantes : l’appareil lisible par les expressions (`actor.device`, `hasCap`), `Role.deviceKinds`, l’import XMI du stéréotype `«systemUser»` — **faits au lot B (§ 9)** — ; l’interaction par appareil (étape 3 : **faite au lot C, § 10** ; la représentation par appareil reste à faire), les agents qui simulent un appareil (`simulates`) et le banc d’essai « jouer en tant que casque XR » (étape 4) restent à faire. Distinction entre casques : volontairement absente.
 
 ## 9. Lot B : l’appareil dans le modèle (étape 2)
 
@@ -236,3 +236,98 @@ Applicable à une `Class` **ou** un `Actor`. Étiquettes : `deviceKind`, `capabi
 - Aucun **casque** ni **téléphone** réels : tout est joué par des clients simulés qui *déclarent* une classe.
 - Aucun **vrai modeleur UML** : le stéréotype `«systemUser»` n’a été lu que sur des XMI écrits à la main et par l’exporteur du dépôt.
 - L’interface du joueur n’a pas été regardée avec un rôle non tenu (message de refus et ligne de journal ajoutés dans `main.js`, vérifiés par `node --check` seulement ; le message `perm` et le refus sont vérifiés côté protocole).
+
+## 10. Lot C : l’interaction s’adapte à l’appareil (étape 3)
+
+> **Règle inchangée** : l’appareil est **déclaré** par le client, donc falsifiable. Les réglages ci-dessous **adaptent l’interface** ou **restreignent** une écriture ; ils ne donnent **jamais** un droit. Un client qui ment ne reçoit que des réglages d’interface, et ne peut écrire que ce que son rôle lui permettait déjà. **Sans domaine qui les déclare, le comportement est identique à celui d’avant** (suites d’équivalence et suites e2e existantes inchangées).
+
+### 10.1 `interaction.byDevice` (M1)
+
+Une clé **de premier niveau** du domaine : `"interaction": { "byDevice": { <clé>: { réglages } } }`. La clé est **une des cinq classes** du vocabulaire (`smartphone`…) **ou l’identifiant d’une classe d’appareil de `devices[]`** (lot B). Liste blanche de neuf réglages, tous **bornés** (jamais de texte libre) :
+
+| Réglage | Type et bornes | Défaut (= avant) | Effet côté client |
+|---|---|---|---|
+| `tooltipScale` | nombre 0,5 à 3 | 1 | taille de l’info-bulle (`tooltip.js`) |
+| `hoverFeedback` | booléen | vrai | faux : ni halo local, ni survol du pupitre, ni impulsion de manette, ni curseur « main », **ni diffusion du survol** aux autres joueurs (au toucher, le « survol » reste collé au dernier doigt posé) ; la sélection et l’info-bulle de l’objet pointé restent |
+| `morph` | booléen | vrai | faux : un objet tenu ne change ni de forme ni de taille sur CET appareil (l’attribut `morph` de l’objet reste exigé en plus) |
+| `pointing` | `cursor` ou `ray` | `cursor` | en page 2D : `cursor` = sous le curseur ou le doigt ; `ray` = **au centre de l’écran** (réticule) ; sans effet en VR / AR (rayon des manettes) |
+| `panelScale` | nombre 0,5 à 2,5 | 1 | taille de la tablette du pupitre 3D (le pied ne grossit pas) |
+| `panelHeight` | nombre 0,5 à 2 (m) | (celle de la scène) | hauteur de la tablette du pupitre |
+| `help` | booléen | vrai | faux : pas de texte d’aide en bas de l’écran |
+| `lookSpeed` | nombre 0,3 à 3 | 1 | sensibilité du regard au glissement (souris ou doigt) |
+| `speedScale` | nombre 0,5 à 2 | 1 | multiplicateur de la vitesse choisie par le joueur (clavier et sticks) |
+
+**Validation** (`validateDomain`, chemin JSON + cause) : clé inconnue (`interaction.byDevice.telephone` : « classe d’appareil inconnue … attendu : computer, smartphone, … ou un identifiant de devices[] : … ») ; valeur hors bornes (`…tooltipScale` : « nombre entre 0.5 et 3 attendu (reçu : 9) ») ; mauvais type ; énuméré hors liste ; identifiant de `devices[]` qui prend le nom d’une autre classe du vocabulaire (« ambigu ») ; trop d’entrées. **Un réglage inconnu est un avertissement** (ignoré, jamais gardé), comme les autres clés inconnues du M1. Sans `interaction`, le domaine normalisé n’a pas cette clé.
+
+**Résolution** (`interactionFor(domaine, appareil)`, fonction pure) pour l’appareil **déclaré** `{ kind, caps }`, du plus général au plus précis (le dernier l’emporte, réglage par réglage) :
+1. l’entrée de la **classe du vocabulaire** (`byDevice.smartphone`) ;
+2. pour chaque classe de `devices[]` **de cette classe dont toutes les capacités sont déclarées** par l’appareil : sa chaîne d’héritage (`extends`), racine d’abord. Les classes plus profondes passent après les moins profondes ; à égalité, l’ordre du document. Un enfant hérite donc des réglages de son parent et peut les redéfinir.
+
+Appareil non déclaré (client ancien) : `{}` (le comportement d’avant). **Exemple** : `casque` (`pointer:ray6dof`) et `casque-mains` (qui l’étend, `hands:tracking`) ; un casque qui ne déclare pas `hands:tracking` ne reçoit que l’entrée de `casque`.
+
+**Servi au client** : `welcome`, `domainChanged` et `perm` portent `interaction: { … }` — **seulement ses réglages à lui**, partiels, relus et bornés (`sanitizeInteraction`) — et seulement quand il y en a (messages identiques à ceux d’avant sinon). Quand un changement de **mode** change les réglages (un casque qui entre en VR correspond à une classe d’appareil plus précise), le serveur envoie un `perm` (même mécanisme que les rôles du lot B) ; le tableau `byDevice` complet n’est jamais envoyé. Le client relit encore ce qu’il reçoit (`withInteractionDefaults`) : aucune valeur du réseau n’est crue.
+
+### 10.2 `Property.editableOn` : modifiable selon les capacités
+
+Facultatif sur une propriété : une liste de **capacités** du vocabulaire fermé (§ 1) que l’appareil doit **toutes** déclarer pour modifier la propriété. Validation : capacité inconnue = erreur (`classes[0].properties[1].editableOn[1]`) ; doublon = avertissement ; `color` et `ref` n’ont pas d’interface de saisie : avertissement « sans effet ».
+
+`editableOnDevice(propriété, capacités)` (`metamodel.js`) **remplace la règle codée en dur de `tooltip.js`** :
+
+| `editableOn` | Résultat |
+|---|---|
+| absent ou vide | **la règle d’avant, identique** : booléen, entier, décimal, énuméré modifiables depuis tout appareil ; texte, couleur, référence non (testé sur tous les types et tous les appareils, y compris non déclaré) |
+| liste non vide | modifiable seulement si l’appareil déclare **toutes** ces capacités (appareil non déclaré = aucune capacité : échec fermé) |
+
+Pour qu’un texte soit modifiable, le domaine écrit donc `"editableOn": ["text-input"]` ; l’info-bulle propose alors un bouton qui ouvre une petite saisie (champ HTML borné à 200 caractères ; en VR elle n’existe pas, et la capacité non plus). Une propriété non modifiable depuis l’appareil s’affiche **en lecture seule avec la capacité qui manque** (« NOTE · EXIGE TEXT-INPUT »).
+
+**Côté serveur** : `World.setParam` refuse l’écriture, **après** le droit de rôle et la règle du propriétaire, par `{ t: 'deny', reason: 'forbidden', action: 'setParam', cause: 'capability', property, needs: [capacités] }`. Journal : `Réglage d'objet refusé (forbidden — note : exige la capacité text-input, que cet appareil n'a pas ; appareil : casque XR, capacités déclarées : …)` ; enregistrement : `{ e: 'deny', reason: 'forbidden', action: 'setParam', cause: 'capability', property }`. Un agent et une interface n’ont pas d’appareil : **comme avant** ; un client qui ne déclare rien est **refusé** (échec fermé, comme `deviceKinds`). Seul `setParam` d’un joueur est concerné : les écritures du moteur (machines, procédures) et de l’administration ne le sont pas. **Aucun droit en plus** : la cause « capability » n’est donnée que si le rôle aurait permis l’écriture ; un test parcourt les combinaisons appareil × rôles × propriété et vérifie que ce que permet `editableOn` est toujours inclus dans ce que permet le même domaine sans lui.
+
+### 10.3 Ce que le client fait (`public/js/`)
+
+| Module | Adaptation |
+|---|---|
+| `tooltip.js` | `setScale` ; propriétés modifiables d’après `edit.canEdit` (les capacités DÉCLARÉES : `sysFor(mode).caps`) ; texte : bouton de saisie ; lecture seule avec la capacité manquante |
+| `panel3d.js` | `setScale` (la tablette, pas le pied) ; hauteur `panelHeight` |
+| `controls.js` | `setInteraction` : `hoverFeedback`, `pointing` (visée au centre + réticule), `lookSpeed`, `speedScale` |
+| `scene.js` | `morphOn` |
+| `main.js` | lit `interaction` de `welcome`, `domainChanged`, `perm` ; message de refus « capability » ; aide ; saisie de texte |
+| `help.js` | **aide selon la classe ET le mode** (voir ci-dessous) |
+
+**L’aide** (`helpFor(kind, mode, { pointing })`, module pur) : ordinateur, autre et casque **en page 2D** : clavier / souris (le texte d’avant, inchangé) ; smartphone et tablette en page 2D : toucher (pas de clavier, pas de journal « L », lignes « manettes » du tableau Commandes cachées) ; **VR** : manettes (gâchette, sticks, B = menu, X / Y = journal) ; **AR** : toucher sur smartphone et tablette, manettes sur un casque ; `pointing: 'ray'` : la phrase parle du réticule. En VR / AR la page 2D n’est pas visible : l’aide du mode s’affiche un instant devant le regard (`hud.toast`). C’est le défaut relevé par le lot Z (« l’aide n’est adaptée qu’au tactile ») ; l’aide reste un **texte** (le serveur ne la connaît pas).
+
+### 10.4 Banc d’essai
+
+Couche « appareils » : **statique** — décrit chaque entrée `byDevice` (information `interaction-by-device`) et chaque propriété à capacité (`property-device-only`) ; **avertit** d’un **réglage inconnu** (`unknown-interaction-setting`), d’une entrée sans aucun réglage connu (`interaction-empty`), de réglages prévus pour une classe qu’aucun appareil déclaré ne porte (`interaction-kind-undeclared`) et d’une **propriété qu’aucun appareil déclaré ne peut modifier** (`property-no-device`) ; une chaîne inscriptible sans `editableOn` est signalée en information (lecture seule par défaut). **Dynamique** — pour chaque combinaison appareil / mode : les réglages **servis** doivent être ceux que calcule le modèle (`device-interaction-mismatch`), et le serveur doit refuser une écriture « forbidden / capability » **exactement** quand la capacité manque (`device-capability-mismatch`) ; `editableOn` compte comme dépendance à l’appareil (les droits peuvent légitimement différer). L’ancienne information « l’interaction par appareil n’existe pas encore » (`no-device-interaction`) disparaît : elle devient `device-is-declared`.
+
+### 10.5 XMI
+
+`editableOn` : valeur étiquetée de **`«xrProperty»`** (capacités séparées par des virgules ; capacité inconnue : avertissement et retrait). `interaction.byDevice` : **un seul JSON** dans la valeur étiquetée **`interactionByDevice`** de **`«xrDomain»`** (comme `valueLabels`), borné à 8000 caractères ; JSON illisible : avertissement et ignoré ; clés ou valeurs invalides : retirées par la réparation, le domaine produit est toujours valide. Choix assumé : un JSON, parce que les clés peuvent être une classe du vocabulaire (qui n’a pas d’élément UML) ou un `devices[]`, et que l’export doit rester un **aller-retour identique** (testé octet pour octet). Inconvénient : un modeleur UML l’édite comme du texte, pas comme des étiquettes par appareil.
+
+### 10.6 Exemple
+
+`docs/guide/exemples/labo-interaction.*` (variante de `labo-appareils`) : smartphone : info-bulle et pupitre 1,4 fois plus grands, sans `morph`, sans retour de survol, regard 1,5 fois plus rapide ; casque : info-bulle 1,3, pupitre à 1 m, marche à 80 % ; `casque-mains` : info-bulle 1,5 ; la **Note** des lentilles exige `text-input`. Pas à pas : [guide, chapitre 6](guide/06-roles-droits-appareils.md) § 7.
+
+### 10.7 Tests
+
+| Suite | Vérifie |
+|---|---|
+| `test/interaction-device.test.mjs` (**138**) | validation (chemins et causes, bornes, `__proto__`, ambiguïté), résolution et héritage, appareil piégé, `editableOn` (équivalence avec l’ancienne règle sur tous les types), `World.setParam` (refus, rôle et propriétaire d’abord, **aucun élargissement** sur toutes les combinaisons), aide par classe et mode, XMI aller-retour identique, banc statique, exemple, analyse statique |
+| `test/interaction-device-e2e.test.mjs` (**60**) | serveur éphémère : ordinateur, smartphone, tablette, casque (2D → VR → 2D), client ancien, menteur ; réglages servis, `perm`, refus par capacité journalisés et enregistrés, rechargement à chaud, exemple versionné, sans domaine / `monde-initial` / appareils sans réglages : rien ne change, **banc d’essai dynamique** |
+
+Les deux suites **échouent** sur le code du lot B (vérifié : l’une ne s’importe pas, l’autre échoue 5 vérifications sur 8 puis s’arrête).
+
+### 10.8 Écarts avec la fiche et décisions prises en route
+
+1. **`interaction.byDevice` est au niveau du domaine, pas de la classe d’entité** : les réglages (info-bulle, pupitre, aide, déplacement) sont globaux à l’interface ; `morph` existe aussi par classe et par objet (inchangé) et le réglage d’appareil s’y ajoute (les deux doivent le permettre).
+2. **`editableOn` est une liste de capacités exigées TOUTES** (ET, pas OU), **vide = règle d’avant** : pour rendre un texte modifiable il faut le dire (`["text-input"]`) ; par défaut une chaîne reste en lecture seule même sur ordinateur, pour garder l’équivalence. La fiche disait « une chaîne n’est modifiable que si l’appareil a `text-input` » : c’est vrai **dès que le domaine le déclare**.
+3. **Les clés de `byDevice` sont des classes du vocabulaire ou des `devices[]`** ; une classe de `devices[]` s’applique quand l’appareil **déclare toutes ses capacités** (le client ne déclare pas de modèle).
+4. **`pointing`** : `ray` en page 2D veut dire « au centre de l’écran » (réticule) ; en VR / AR le rayon des manettes reste la seule visée.
+5. **Déplacements** : pas de joystick tactile (la capacité `locomotion:touch-joystick` reste une estimation sans interface) ; seuls `lookSpeed` et `speedScale` adaptent le déplacement.
+6. **Tests existants modifiés à dessein** : `domaincheck.test.mjs` § 11 (le message « l’interaction par appareil n’existe pas encore » devient « l’appareil est déclaré… reste l’étape 4 »). Aucune attente de `equivalence.test.mjs` ni des suites e2e n’a changé.
+7. **Aide du tableau « Commandes »** : sur smartphone et tablette en page 2D les lignes de manettes sont maintenant cachées (changement visible hors de tout domaine, voulu : c’est la correction de l’aide).
+
+### 10.9 Non vérifié, et défauts trouvés en route
+
+- **Jamais essayé** : casque, téléphone, tablette réels. Vérifié à la main dans le navigateur intégré : ordinateur (info-bulle, saisie de texte, écriture acceptée), émulation **mobile** 375 × 812 (réglages reçus, info-bulle agrandie, lignes « manettes » cachées, aide tactile, réticule `pointing: 'ray'`), refus par capacité et message du journal, info-bulle en lecture seule avec la capacité qui manque. **Non vu** : l’émulation « tablette » (768 px) du navigateur n’est pas détectée comme tablette (agent de bureau → `computer`) ; **jamais vus** : VR et AR réels (aide en toast, pupitre à `panelHeight`, marche à `speedScale`), le retour de survol supprimé (halo, impulsion), `pointing: 'ray'` en cliquant sur un objet. Ces points ne sont vérifiés que par lecture de code et par les tests de protocole.
+- **Défaut préexistant, non corrigé** : `World.setParam` (et l’info-bulle, via `me.roles`) ne tiennent pas compte des rôles **assignés par la scène** (`assignments`) pour `Property.writableBy` : seul le rôle de session (`Participant`, `Editeur`) compte, alors que `allowedActions` tient compte des affectations. Une propriété réservée à `Operateur` (affecté à tous par la scène) n’est donc pas modifiable par un joueur ; l’exemple `labo-interaction` y échappe en ajoutant `Participant` à `writableBy` de la Note.
+- Un agrandissement de l’info-bulle de 1,6 fois débordait de l’écran d’un téléphone de 375 px : l’exemple retient 1,4 (la borne du réglage reste 3 ; c’est au domaine de choisir).

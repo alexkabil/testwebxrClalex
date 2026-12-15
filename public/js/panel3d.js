@@ -93,6 +93,9 @@ export function createPanel3D(scene, { onAdd, onRemoveMine }) {
     meshes,
     get visible() { return root.visible; },
 
+    /** Lot C : taille de la tablette (`interaction.byDevice.panelScale`, bornée avant d'arriver ici) ; 1 = la taille d'avant. Le pied ne grossit pas. */
+    setScale(s) { board.scale.setScalar(Number.isFinite(s) ? Math.min(2.5, Math.max(0.5, s)) : 1); },
+
     /** Les entrées « Ajouter » : [{ key, label }] (classes du domaine, ou formes). Reconstruit les boutons. */
     setItems(list) { items = list.length ? list : SHAPE_ITEMS; page = 0; rebuild(); },
 

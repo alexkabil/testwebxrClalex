@@ -1,6 +1,6 @@
 # Stéréotype « utilisateur-système » (appareil : ordinateur, smartphone, casque XR, autre)
 
-**Statut : proposition validée en partie le 2026-12-10. L'ÉTAPE 1 (lot A) est RÉALISÉE sur la branche `lot-a-appareil` (voir [docs/15](../docs/15-appareil-utilisateur-systeme.md) et docs/06 § 19). L'ÉTAPE 2 (lot B) est RÉALISÉE sur la branche `lot-b-appareil-modele` (docs/15 § 9, docs/06 § 22, § 9 ci-dessous) ; les étapes 3 et 4 ne sont pas faites.** Décisions de l'utilisateur : (1) on commence par l'**étape 1** du § 5 ;
+**Statut : proposition validée en partie le 2026-12-10. L'ÉTAPE 1 (lot A) est RÉALISÉE sur la branche `lot-a-appareil` (voir [docs/15](../docs/15-appareil-utilisateur-systeme.md) et docs/06 § 19). L'ÉTAPE 2 (lot B) est RÉALISÉE sur la branche `lot-b-appareil-modele` (docs/15 § 9, docs/06 § 22, § 9 ci-dessous) ; L’ÉTAPE 3 (lot C) est RÉALISÉE sur la branche `lot-c-interaction-appareil` (docs/15 § 10, docs/06 § 23, § 10 ci-dessous) ; l’étape 4 n’est pas faite.** Décisions de l'utilisateur : (1) on commence par l'**étape 1** du § 5 ;
 (2) **on ne distingue pas les casques** entre eux (pas de casque autonome / relié à un PC, pas de modèle Quest / Pico : un seul `xr-headset`) ; (3) l'appareil est **à la fois un attribut et un rôle**, introduits **par étapes**
 (attribut lisible par les expressions d'abord, `Role.deviceKinds` ensuite). But : pouvoir **discriminer les interactions et les comportements** selon le système que l'utilisateur tient en main
 (navigateur sur ordinateur, smartphone, casque XR, autre à ajouter), et **comparer** ces conditions dans l'analyse.
@@ -71,8 +71,8 @@ L'existant (`desktop` / `xr`) est un mélange des deux. Le stéréotype porte la
 |---|---|---|---|
 | **1. Vocabulaire, détection, enregistrement** — **FAIT (lot A, 2026-12-10)** | `deviceKind` + capacités, `hello` enrichi, normalisation serveur, `device` / `mode` dans `join`, colonnes et regroupements par appareil dans l'analyse et le monitoring | **S** | non (le champ `device` existant reste lisible) |
 | **2. Dans le modèle** — **FAIT (lot B, 2026-12-15)** | `devices[]` dans le M1, `Role.deviceKinds`, `actor.device` et `event.device` dans `expr.js`, validation, stéréotype `«systemUser»` et import XMI | **M** | seulement avec un domaine qui les déclare (voir § 9 pour l'écart sur `actor.device`) |
-| **3. Interaction par appareil** | `interaction.byDevice`, éditabilité des propriétés par capacité (remplace la règle codée en dur), adaptation du client (info-bulle, pupitre, déplacements) | **M** | seulement avec un domaine qui les déclare |
-| **4. Procédures, agents, banc d'essai** | étapes soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » dans le banc d'essai du lot 3 | **S à M** | non |
+| **3. Interaction par appareil** — **FAIT (lot C, 2026-12-15)** | `interaction.byDevice`, éditabilité des propriétés par capacité (remplace la règle codée en dur), adaptation du client (info-bulle, pupitre, déplacements) | **M** | seulement avec un domaine qui les déclare |
+| **4. Procédures, agents, banc d'essai** (reste à faire) | étapes soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » dans le banc d'essai du lot 3 | **S à M** | non |
 
 Les étapes 1 et 2 sont le socle. Total : **M à L**. Comme pour les phases précédentes, **sans domaine déclarant des appareils, le comportement actuel reste identique** (garde-fou : suites d'équivalence).
 
@@ -122,3 +122,13 @@ Les étapes 1 et 2 sont le socle. Total : **M à L**. Comme pour les phases pré
 **Reste à faire (étapes 3 et 4)** : `interaction.byDevice`, éditabilité des propriétés par capacité (remplace la règle codée en dur de `tooltip.js`), adaptation du client ; étapes de procédure soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » dans le banc d'essai.
 
 **Dette de vérification** : aucun casque ni téléphone réels (clients simulés qui *déclarent* une classe) ; aucun vrai modeleur UML pour `«systemUser»` ; interface du joueur avec un rôle non tenu non regardée (message de refus et ligne de journal de `main.js` vérifiés par `node --check` seulement).
+
+## 10. État après le lot C (étape 3)
+
+**Fait** (détail : [docs/15 § 10](../docs/15-appareil-utilisateur-systeme.md), docs/06 § 23) : `interaction.byDevice` dans le M1 (neuf réglages bornés : `tooltipScale`, `hoverFeedback`, `morph`, `pointing`, `panelScale`, `panelHeight`, `help`, `lookSpeed`, `speedScale` ; clés = classes du vocabulaire ou `devices[]`, héritage `extends` et capacités), `Property.editableOn` (capacités exigées, **remplace la règle codée en dur de `tooltip.js`** ; vide = règle d'avant), refus serveur `forbidden` / `cause: 'capability'`, réglages servis dans `welcome` / `domainChanged` / `perm`, client adapté (info-bulle, pupitre, pointage au réticule, vitesses, `morph`, saisie de texte), **aide selon la classe ET le mode** (clavier / souris, toucher, manettes VR, AR), banc d'essai (statique et dynamique), XMI (`editableOn`, `interactionByDevice`), exemple `labo-interaction`, tests `interaction-device.test.mjs` (138) et `interaction-device-e2e.test.mjs` (60).
+
+**Décisions prises en route (à valider)** : `byDevice` au niveau du domaine ; `editableOn` = capacités toutes exigées, **vide = règle d'avant** (donc une chaîne reste en lecture seule tant que le domaine ne dit pas `["text-input"]`) ; `pointing: 'ray'` = centre de l'écran en 2D ; pas de joystick tactile ; XMI : un JSON dans une étiquette du modèle.
+
+**Reste à faire (étape 4)** : étapes de procédure soumises à l'appareil, `AgentClass.simulates`, « jouer en tant que casque XR » dans le banc d'essai ; représentation par appareil (niveaux de qualité).
+
+**Dette de vérification** : aucun casque, téléphone ni tablette réels ; l'émulation « tablette » du navigateur intégré n'est pas détectée comme tablette ; VR / AR jamais vus (aide en toast, `panelHeight`, `speedScale`) ; retour de survol supprimé et `pointing: 'ray'` + clic sur un objet jamais vus ; interface du joueur avec un rôle non tenu : **regardée au lot C** (ligne de journal « Rôle non tenu… » du `perm` et refus de rôle) seulement par le protocole et le code ; défaut préexistant : `writableBy` ignore les rôles assignés par la scène (docs/15 § 10.9).

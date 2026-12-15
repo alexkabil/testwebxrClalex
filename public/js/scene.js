@@ -113,6 +113,7 @@ export class SceneObjects {
     this._occ = null;         // cache de occluders() ; null = à reconstruire
     this.colorOf = () => '#ffffff';                    // résolu par main.js (userId -> couleur)
     this.meId = null;                                  // mon identifiant (pour mon propre survol)
+    this.morphOn = true;                               // lot C : `interaction.byDevice.morph` — faux : sur CET appareil, un objet tenu ne change ni de forme ni de taille (l'attribut de l'objet reste exigé en plus)
     this.hoverBy = new Map();                          // userId -> Set d'objets pointés (MOI et les autres joueurs)
     this.shapeOf = shapeForUser;                       // userId -> forme prise par l'objet qu'il tient
     this.opts = { colorMix: 'additive', conflictColor: '#ffffff' };   // réglages de la scène (voir applyOptions)
@@ -377,7 +378,7 @@ export class SceneObjects {
   applyShape(it) {
     if (it.def?.kind !== 'primitive' || !it.body) return;
     let shape = it.def.shape;
-    if (it.def.morph !== false && it.sel) {            // attribut de l'objet (case à cocher de l'administrateur)
+    if (this.morphOn && it.def.morph !== false && it.sel) {            // attribut de l'objet (case à cocher de l'administrateur) ET réglage de l'appareil (lot C)
       shape = this.shapeOf(it.sel);
       if (shape === it.def.shape) shape = SHAPE_BY_RANK[(SHAPE_BY_RANK.indexOf(shape) + 1) % SHAPE_BY_RANK.length];   // sinon rien ne changerait
     }
@@ -440,7 +441,7 @@ export class SceneObjects {
       this._e.set(deg(def.r[0]), deg(def.r[1]), deg(def.r[2]));
       it.root.quaternion.setFromEuler(this._e);
       if (anim?.spinAngle) it.root.quaternion.multiply(this._q.setFromAxisAngle(AXES[anim.spinAxis], anim.spinAngle));
-      it.k += (((def.morph !== false && it.sel) ? 1.25 : 1) - it.k) * (1 - Math.exp(-10 * dt));   // grossit en douceur quand il est tenu
+      it.k += (((this.morphOn && def.morph !== false && it.sel) ? 1.25 : 1) - it.k) * (1 - Math.exp(-10 * dt));   // grossit en douceur quand il est tenu
       it.root.scale.setScalar(def.s * (anim?.scale ?? 1) * it.k);
       if (it.action) it.mixer.setTime(T);              // clip du modèle : position DÉDUITE de l'horloge, donc synchronisée
       if (it.sel && it.halo?.visible) it.haloMat.opacity = 0.85 + Math.sin(T * 5) * 0.1;

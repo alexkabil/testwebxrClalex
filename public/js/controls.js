@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { floor } from './scene.js';
 import { log } from './logger.js';
+import { withInteractionDefaults } from './metamodel.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const EYE = 1.6;
@@ -21,6 +22,9 @@ const DEADZONE = 0.16;
 const ARC_POINTS = 32;
 const ARC_SPEED = 8;
 const MAX_TELEPORT = 16;
+
+const NONE = new Set();                 // ensemble vide partagé (lot C : survol supprimé sur cet appareil)
+const CENTER = new THREE.Vector2(0, 0); // centre de l'écran (lot C : pointage au réticule)
 
 const stick = (gp) => (gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : [gp.axes[0] || 0, gp.axes[1] || 0]);
 
@@ -49,6 +53,7 @@ export class Controls {
     this.fade = null;               // fondu à la téléportation (confort)
     this.sfx = null;                // retours sonores (confort)
     this.spawnSeed = 1;
+    this.cfg = withInteractionDefaults(null);   // lot C : réglages d'interaction de CET appareil (interaction.byDevice) ; les valeurs par défaut sont le comportement d'avant
     this.speed = DEFAULT_SPEED;
     try { const v = parseFloat(localStorage.getItem(SPEED_KEY)); if (Number.isFinite(v)) this.speed = THREE.MathUtils.clamp(v, MIN_SPEED, MAX_SPEED); } catch { /* stockage indisponible */ }
     this.onControllerConnected = null;
@@ -69,6 +74,18 @@ export class Controls {
     this.buildDesktop();
     this.tmp = { v1: new THREE.Vector3(), v2: new THREE.Vector3(), v3: new THREE.Vector3(), q: new THREE.Quaternion(), m: new THREE.Matrix4() };
   }
+
+  /**
+   * Lot C : applique les réglages d'interaction servis par le serveur (`interaction.byDevice` du domaine, résolus pour mon appareil) : `hoverFeedback`, `pointing`, `lookSpeed`, `speedScale`.
+   * Ce qui arrive du réseau est relu et BORNÉ (liste blanche, metamodel.sanitizeInteraction) ; absent = les valeurs d'avant. Ne donne aucun droit.
+   */
+  setInteraction(raw) {
+    this.cfg = withInteractionDefaults(raw);
+    this.onReticle?.(this.cfg.pointing === 'ray');
+  }
+
+  /** Vitesse de déplacement effective : le choix du joueur × le multiplicateur de l'appareil (1 par défaut). */
+  get moveSpeed() { return this.speed * this.cfg.speedScale; }
 
   /** Règle la vitesse de marche (m/s) : bornée, arrondie au dixième, mémorisée. Purement locale. */
   setSpeed(v) {
@@ -190,8 +207,8 @@ export class Controls {
       if (!d.down) return;
       if (!d.dragging && Math.hypot(e.clientX - d.down.sx, e.clientY - d.down.sy) > 6) d.dragging = true;
       if (d.dragging) {
-        d.yaw -= (e.clientX - d.down.x) * 0.0042;
-        d.pitch = THREE.MathUtils.clamp(d.pitch - (e.clientY - d.down.y) * 0.0042, -1.45, 1.45);
+        d.yaw -= (e.clientX - d.down.x) * 0.0042 * this.cfg.lookSpeed;
+        d.pitch = THREE.MathUtils.clamp(d.pitch - (e.clientY - d.down.y) * 0.0042 * this.cfg.lookSpeed, -1.45, 1.45);
         d.down.x = e.clientX; d.down.y = e.clientY;
       }
     });
@@ -204,7 +221,7 @@ export class Controls {
       const r = c.getBoundingClientRect();
       d.ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       this.rig.updateMatrixWorld(true);
-      this.pickDesktop(d.ndc); // visée exacte au moment du clic (indépendante de la frame)
+      this.pickDesktop(this.cfg.pointing === 'ray' ? CENTER : d.ndc); // visée exacte au moment du clic (indépendante de la frame) ; lot C : au réticule (centre) si le domaine le demande
       this.desktopClick();
     });
   }
@@ -339,7 +356,7 @@ export class Controls {
 
   /** Envoie au serveur les objets que je pointe (seulement quand ça change) : les autres me voient les survoler. */
   reportHover() {
-    const ids = [...this.hoverIds].sort().slice(0, 3);
+    const ids = this.cfg.hoverFeedback ? [...this.hoverIds].sort().slice(0, 3) : [];
     const key = ids.join('|');
     if (key === this.lastHoverSent) return;
     this.lastHoverSent = key;
@@ -362,8 +379,11 @@ export class Controls {
     this.hoverUsers.clear();
     if (this.renderer.xr.isPresenting) this.updateXR(dt);
     else this.updateDesktop(dt);
-    this.objects.setLocalHover(this.hoverIds);
-    this.ui?.setHover(this.hoverUis, this.me.color);
+    // lot C : `hoverFeedback: false` — pas de halo local, ni de survol du pupitre, ni de survol diffusé aux autres joueurs (au toucher, le « survol » reste collé au dernier doigt posé).
+    // L'objet pointé (info-bulle) et la sélection restent inchangés : ce n'est que le RETOUR de survol.
+    const feel = this.cfg.hoverFeedback;
+    this.objects.setLocalHover(feel ? this.hoverIds : NONE);
+    this.ui?.setHover(feel ? this.hoverUis : NONE, this.me.color);
     this.pointedId = [...this.hoverIds][0] ?? null;
     this.pointedUser = [...this.hoverUsers][0] ?? null;
     this.reportHover();
@@ -432,7 +452,7 @@ export class Controls {
       if (v1.lengthSq() > 1e-4) {
         v1.normalize();
         v2.crossVectors(v1, UP);
-        const f = -my * k * this.speed * dt, s = mx * k * this.speed * dt;
+        const f = -my * k * this.moveSpeed * dt, s = mx * k * this.moveSpeed * dt;
         this.rig.position.x += v1.x * f + v2.x * s;
         this.rig.position.z += v1.z * f + v2.z * s;
         this.clampToFloor();
@@ -473,7 +493,7 @@ export class Controls {
           const cui = o?.canvasUi ?? null;
           const uid = o?.uid ?? null;
           const id = hit && !ui && !cui && !uid ? o.id : null;
-          if ((id && id !== st.hover) || (ui && ui !== st.hoverUi)) this.pulse(st, 0.15, 12);
+          if (this.cfg.hoverFeedback && ((id && id !== st.hover) || (ui && ui !== st.hoverUi))) this.pulse(st, 0.15, 12);
           if (cui) {                                              // bouton de l'info-bulle : même mécanique que le menu (st.menuBtn)
             const btn = cui.buttonAt(hit.uv);
             const key = btn ? `${btn.x},${btn.y}` : null;
@@ -533,8 +553,8 @@ export class Controls {
       v1.set(-Math.sin(d.yaw), 0, -Math.cos(d.yaw));
       v2.set(Math.cos(d.yaw), 0, -Math.sin(d.yaw));
       const l = Math.hypot(fwd, side);
-      this.rig.position.addScaledVector(v1, (fwd / l) * this.speed * 1.4 * run * dt);
-      this.rig.position.addScaledVector(v2, (side / l) * this.speed * 1.4 * run * dt);
+      this.rig.position.addScaledVector(v1, (fwd / l) * this.moveSpeed * 1.4 * run * dt);
+      this.rig.position.addScaledVector(v2, (side / l) * this.moveSpeed * 1.4 * run * dt);
     }
     this.camera.position.set(0, EYE, 0);
     this.camera.rotation.set(d.pitch, 0, 0);
@@ -542,12 +562,12 @@ export class Controls {
     this.rig.updateMatrixWorld(true);
 
     this.arc.visible = false;
-    this.pickDesktop(d.ndc && !d.down?.btn ? d.ndc : null);
+    this.pickDesktop(this.cfg.pointing === 'ray' ? CENTER : (d.ndc && !d.down?.btn ? d.ndc : null));   // lot C : `pointing: 'ray'` = visée au centre de l'écran
     if (d.hoverId) this.hoverIds.add(d.hoverId);
     if (d.hoverUi) this.hoverUis.add(d.hoverUi);
     if (d.hoverUser) this.hoverUsers.add(d.hoverUser);
     if (this.tooltip) this.tooltip.setHover(d.hoverBtn);
-    this.canvas.style.cursor = d.hoverId || d.hoverUi || d.hoverBtn ? 'pointer' : d.floor ? 'crosshair' : 'default';
+    this.canvas.style.cursor = this.cfg.pointing === 'ray' ? 'default' : !this.cfg.hoverFeedback ? 'default' : d.hoverId || d.hoverUi || d.hoverBtn ? 'pointer' : d.floor ? 'crosshair' : 'default';
   }
 
   /** Vise sous le curseur (objet prioritaire, sinon sol). Appelé à chaque frame et au moment du clic. */

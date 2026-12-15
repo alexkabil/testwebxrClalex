@@ -43,11 +43,11 @@ export const TAGS = {
   roleclass: ['actorKind', 'description', 'deviceKinds'],
   systemuser: ['deviceKind', 'capabilities', 'tags', 'description'],
   agentclass: ['perceptionRadius', 'perceptionFov', 'behavior', 'languages', 'description', 'mode', 'locomotion', 'speed'],
-  xrproperty: ['label', 'unit', 'type', 'min', 'max', 'writableBy', 'observable', 'display', 'legacyPath', 'valueLabels'],
+  xrproperty: ['label', 'unit', 'type', 'min', 'max', 'writableBy', 'editableOn', 'observable', 'display', 'legacyPath', 'valueLabels'],
   topologicalproperty: ['axis'],
   composition: [], physicallylinked: [],
   xrmachine: ['status', 'description'],
-  xrdomain: ['domainId', 'displayName', 'description'],
+  xrdomain: ['domainId', 'displayName', 'description', 'interactionByDevice'],
 };
 
 /* ====================================================================== outils */
@@ -628,6 +628,13 @@ function convertInner(input, opts, report) {
         const rid = sanitizeId(r);
         if (rid && roleIds.has(rid)) { if (!p.writableBy.includes(rid)) p.writableBy.push(rid); } else report.warn('writableBy', `${pwhere} : rôle « ${String(r).slice(0, 30)} » inconnu (aucune classe «roleClass» de ce nom) : retiré de writableBy`, pwhere, lineOf(a));
       }
+      // lot C : `editableOn` = capacités d'appareil EXIGÉES pour modifier la propriété (liste séparée par des virgules ; une capacité inconnue est signalée et retirée)
+      const eo = splitList(tagOf(pa, 'editableOn'));
+      if (eo !== undefined) {
+        const okCaps = [];
+        for (const cap of eo) { if (!DEVICE_CAPS.includes(cap)) report.warn('editable-capability', `${pwhere} : editableOn « ${String(cap).slice(0, 30)} » inconnue (${DEVICE_CAPS.join(', ')}) : retirée`, pwhere, lineOf(a)); else if (!okCaps.includes(cap)) okCaps.push(cap); }
+        if (okCaps.length) p.editableOn = okCaps;
+      }
       if (enumVals) {
         const labels = { ...enumLabels };
         const jl = tagOf(pa, 'valueLabels');
@@ -779,6 +786,16 @@ function convertInner(input, opts, report) {
     else if (dev.kind && dev.extends && k !== dev.kind) { /* incompatible : validateDomain le dira, la réparation retirera la valeur fautive */ }
   }
   if (deviceDefs.length) domain.devices = deviceDefs.map(({ dev }) => dev);
+  // lot C : interaction par classe d'appareil (`interaction.byDevice`) : UN JSON dans la valeur étiquetée « interactionByDevice » du modèle (comme valueLabels), borné ; validateDomain
+  // contrôle les clés et les valeurs, et la réparation retire ce qui est invalide (jamais un réglage inconnu ou hors bornes dans le domaine produit)
+  const ibd = tagOf(domApp, 'interactionByDevice');
+  if (ibd !== undefined) {
+    try {
+      const o = JSON.parse(String(ibd).slice(0, 8000));
+      if (isObj(o)) domain.interaction = { byDevice: o };
+      else report.warn('interaction', 'étiquette interactionByDevice : un objet JSON { classe d’appareil : réglages } est attendu : ignorée', 'modèle');
+    } catch { report.warn('interaction', 'étiquette interactionByDevice : JSON invalide : ignorée', 'modèle'); }
+  }
 
   /* ---------- 11. validation : le domaine produit est TOUJOURS valide ---------- */
   const result = repairAndValidate(domain, report);
@@ -967,6 +984,7 @@ export function domainToXmi(domainInput) {
       const tags = { label: p.label, unit: p.unit, type: p.type === 'ref' ? 'ref' : undefined, display: p.display, legacyPath: p.legacyPath };
       if (p.range) { tags.min = p.range[0]; tags.max = p.range[1]; }
       tags.writableBy = p.writableBy.join(',');
+      if (p.editableOn?.length) tags.editableOn = p.editableOn.join(',');
       tags.observable = p.observable ? 'true' : 'false';
       if (p.valueLabels) tags.valueLabels = JSON.stringify(p.valueLabels);
       app('xrProperty', 'Property', pid, tags);
@@ -1029,7 +1047,7 @@ export function domainToXmi(domainInput) {
     app('xrMachine', 'StateMachine', `sm_${m.id}`, { status: m.status });
   }
   w(1, '</uml:Model>');
-  app('xrDomain', 'Model', 'model', { domainId: d.id, displayName: d.name, description: d.description });
+  app('xrDomain', 'Model', 'model', { domainId: d.id, displayName: d.name, description: d.description, interactionByDevice: d.interaction?.byDevice && Object.keys(d.interaction.byDevice).length ? JSON.stringify(d.interaction.byDevice) : undefined });
   out.push(...stereos);
   w(0, '</xmi:XMI>');
   return `${out.join('\n')}\n`;

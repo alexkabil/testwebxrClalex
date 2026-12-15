@@ -1,0 +1,64 @@
+{
+  "format": "xr-vem-scene",
+  "version": 1,
+  "domain": "labo-interaction",
+  "name": "Paillasse (interaction par appareil)",
+  "instances": [
+    {
+      "id": "obj-0",
+      "class": "Lentille",
+      "label": "Lentille A",
+      "p": [
+        -1,
+        1.2,
+        -2
+      ],
+      "values": {
+        "regle": false,
+        "temperature": 21,
+        "note": "À régler avant midi"
+      }
+    },
+    {
+      "id": "obj-1",
+      "class": "Lentille",
+      "label": "Lentille B",
+      "p": [
+        0,
+        1.2,
+        -2
+      ],
+      "values": {
+        "temperature": 24.5
+      }
+    },
+    {
+      "id": "obj-2",
+      "class": "Miroir",
+      "label": "Miroir",
+      "p": [
+        1,
+        1.2,
+        -2
+      ]
+    }
+  ],
+  "assignments": [
+    {
+      "role": "Participant",
+      "who": "any-player"
+    },
+    {
+      "role": "Operateur",
+      "who": "any-player"
+    },
+    {
+      "role": "Admin",
+      "who": "admin"
+    },
+    {
+      "role": "Moniteur",
+      "who": "monitor"
+    }
+  ]
+}

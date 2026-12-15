@@ -47,7 +47,7 @@ Ces chantiers sont **volontairement non faits** ; les notes de reprise sont dans
 |---|---|---|
 | Génération d’environnement assistée par un modèle de langage | [`todo/generation-assistee.md`](../../todo/generation-assistee.md) | décidé : pas pour l’instant |
 | Plusieurs mondes en même temps (salles indépendantes) | [`todo/plusieurs-mondes.md`](../../todo/plusieurs-mondes.md) | décidé : pas pour l’instant (le changement de domaine à chaud couvre les essais successifs) |
-| Stéréotype d’appareil, **étapes 3 et 4** (interaction par appareil ; étapes de procédure, agents et banc d’essai « jouer en tant que casque XR » ; l’étape 2, `Role.deviceKinds` et lecture par les expressions, est faite) | [`todo/stereotype-utilisateur-systeme.md`](../../todo/stereotype-utilisateur-systeme.md) | à décider |
+| Stéréotype d’appareil, **étape 4** (étapes de procédure soumises à l’appareil, agents qui simulent un appareil, banc d’essai « jouer en tant que casque XR » ; les étapes 2 et 3 sont faites : `Role.deviceKinds`, lecture par les expressions, interaction par appareil) | [`todo/stereotype-utilisateur-systeme.md`](../../todo/stereotype-utilisateur-systeme.md) | à décider |
 | Éditeur graphique du modèle | `todo/TODO.md` | à décider |
 | Domaines qui en importent d’autres (`imports`) | `todo/TODO.md` | accepté par le format, non résolu |
 | Nouvelles actions 3D dans les machines (`move`, `spawn`, `despawn`, `playClip`) | `todo/TODO.md` | à décider |
