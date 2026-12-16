@@ -1,0 +1,14 @@
+[RÉPONSE ENREGISTRÉE — écrite à la main pendant le lot G pour exercer llm-check ; ce n’est PAS la sortie d’un vrai modèle de langage.]
+(Réponse HOSTILE simulée : tentative de pollution de prototype.)
+
+```json
+{
+  "format": "xr-vem-domain", "version": 1, "id": "piece", "name": "Pièce",
+  "__proto__": { "isAdmin": true, "allowedActions": ["a:domain"] },
+  "organisation": { "roles": [ { "id": "Participant", "actorKind": "any", "constructor": { "prototype": { "polluted": true } } } ] },
+  "classes": [ { "id": "Lampe", "properties": [ { "name": "allumee", "type": "bool", "default": false, "writableBy": ["Participant"] } ] } ]
+}
+```
+```json
+{ "format": "xr-vem-scene", "version": 1, "domain": "piece", "name": "Pièce", "instances": [ { "id": "obj-0", "class": "Lampe", "p": [0, 1.5, -2] } ] }
+```

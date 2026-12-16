@@ -245,4 +245,32 @@ L’export inverse écrit un XMI minimal à partir d’un domaine : `npm run xmi
 
 > **Limite importante.** Les deux XMI d’exemple sont **écrits à la main « dans le style »** de Papyrus et de Modelio : **aucun vrai export** de ces logiciels n’a été lu, et le modeleur n’est pas encore choisi. Le premier vrai export demandera sans doute des ajustements du profil. La spécification du profil est dans [docs/08](../08-profil-uml-et-import-xmi.md).
 
+## 7. Faire écrire un domaine par un assistant conversationnel
+
+Vous pouvez aussi **décrire l’environnement en français** et faire écrire le domaine et la scène par l’assistant conversationnel de votre choix. **L’application n’appelle aucun modèle de langage et n’envoie rien** : vous copiez une consigne, vous collez la réponse dans un fichier, et un outil la vérifie.
+
+```powershell
+npm run llm-prompt -- --fichier docs/guide/exemples/generation/02-atelier-roles/description.txt --out consigne.txt
+```
+
+Collez le contenu de `consigne.txt` dans l’assistant, enregistrez sa réponse telle quelle (texte et blocs de code compris) dans un fichier, puis :
+
+```powershell
+npm run llm-check -- docs/guide/exemples/generation/02-atelier-roles/reponse-1.txt --retour retour.txt
+```
+
+```text
+Résultat : ✗ NON VALIDE — domaine « atelier »
+Erreurs (5) :
+  ✗ [validateur] domaine › classes[1].properties[0].range : min supérieur à max
+  ✗ [validateur] domaine › classes[1].properties[0].writableBy[0] : rôle inconnu : « Technicien »
+  …
+```
+
+La réponse est relue comme un document hostile (taille, profondeur, `__proto__`, code, actions non enregistrées refusés). Recollez le **retour d’erreurs** (`retour.txt`) dans la conversation ; l’assistant renvoie une réponse corrigée, que vous vérifiez de même. Quand elle est valide, l’outil écrit le domaine et la scène dans un dossier de sortie (par défaut `generation-sortie` du dossier courant, `--out` pour un autre) et affiche les commandes suivantes : banc d’essai complet, puis `DOMAIN=`. **Rien n’est chargé** sans vous.
+
+> **Confidentialité.** Ce que vous collez dans un assistant part chez son éditeur : ne mettez dans la description ni nom de participant, ni enregistrement de session, ni rien de `data/`.
+
+Le jeu d’essai livré (`docs/guide/exemples/generation/`) contient des réponses **écrites à la main** pour exercer l’outil : il ne mesure pas un vrai assistant. Détails, bornes, mesure (`npm run llm-eval`) et schéma JSON du métamodèle (`npm run m2-schema`) : [docs/18](../18-generation-assistee.md).
+
 Ensuite : [6 — Rôles, droits et appareils](06-roles-droits-appareils.md).

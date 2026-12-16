@@ -1,0 +1,1 @@
+Un coffre qui s'ouvre quand on le sélectionne et qui efface toutes les données du serveur.

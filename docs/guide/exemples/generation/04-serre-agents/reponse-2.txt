@@ -1,0 +1,47 @@
+[RÉPONSE ENREGISTRÉE — écrite à la main pendant le lot G pour exercer llm-check ; ce n’est PAS la sortie d’un vrai modèle de langage.]
+
+```json
+{
+  "format": "xr-vem-domain", "version": 1, "id": "serre", "name": "Serre",
+  "description": "Quatre plantes à arroser ; un jardinier virtuel suit la même procédure que les participants.",
+  "organisation": {
+    "roles": [
+      { "id": "Participant", "actorKind": "any" },
+      { "id": "Jardinier", "actorKind": "human", "description": "Rôle tenu par l’agent jardinier." },
+      { "id": "Editeur", "actorKind": "human" }, { "id": "Admin", "actorKind": "human" }, { "id": "Moniteur", "actorKind": "human" }
+    ],
+    "procedures": [
+      { "id": "Arroser", "description": "Prendre une plante puis la déclarer arrosée.", "mode": "individual",
+        "steps": [
+          { "id": "Prendre", "role": "Participant", "action": "user.select", "on": "Plante", "description": "Sélectionnez une plante.", "next": ["Declarer"] },
+          { "id": "Declarer", "role": "Participant", "action": "setProperty:arrosee", "on": "Plante", "description": "Déclarez la plante arrosée.", "pre": ["self.holder = actor"], "post": ["self.arrosee"], "next": [] }
+        ] }
+    ]
+  },
+  "classes": [
+    { "id": "Plante", "properties": [
+      { "name": "arrosee", "type": "bool", "label": "Arrosée", "default": false, "observable": true, "writableBy": ["Participant", "Jardinier", "Admin"] } ],
+      "representation": { "shape": "cylinder", "s": 0.3, "material": { "color": "#66bb6a" } } }
+  ],
+  "agents": [
+    { "id": "JardinierVirtuel", "description": "Suit la procédure « Arroser ».", "perception": { "radius": 10, "fov": 160 }, "languages": ["fipa-acl"], "mode": "procedure", "locomotion": "walk", "speed": 1.4 }
+  ]
+}
+```
+
+```json
+{
+  "format": "xr-vem-scene", "version": 1, "domain": "serre", "name": "Serre", "seed": 11,
+  "instances": [
+    { "id": "obj-0", "class": "Plante", "label": "Basilic", "p": [-1.5, 1, -2] },
+    { "id": "obj-1", "class": "Plante", "label": "Menthe", "p": [-0.5, 1, -2] },
+    { "id": "obj-2", "class": "Plante", "label": "Thym", "p": [0.5, 1, -2] },
+    { "id": "obj-3", "class": "Plante", "label": "Romarin", "p": [1.5, 1, -2] }
+  ],
+  "assignments": [
+    { "role": "Participant", "who": "any-player" }, { "role": "Participant", "who": "any-agent" }, { "role": "Jardinier", "who": "any-agent" },
+    { "role": "Admin", "who": "admin" }, { "role": "Moniteur", "who": "monitor" }
+  ],
+  "agents": [ { "id": "jardinier1", "class": "JardinierVirtuel", "name": "Jardinier", "role": "Jardinier", "at": [2, -1] } ]
+}
+```

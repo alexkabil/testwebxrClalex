@@ -1,6 +1,6 @@
 # Génération assistée par modèle de langage — notes de reprise
 
-**Statut : repoussée** (décision de l'utilisateur, 2026-12-10). Rien n'est implémenté. Ce document garde l'analyse pour reprendre sans repartir de zéro.
+**Statut : variante A réalisée** (lot G, 2026-12-16 : étapes 1 et 2 faites, étape 3 préparée). Usage : [docs/18](../docs/18-generation-assistee.md) ; réalisé et écarts : [docs/06 § 26](../docs/06-metamodele-mascaret.md). **Reste** : la mesure réelle (étape 3 : faire passer le jeu de descriptions par un vrai assistant et lancer `npm run llm-eval` ; aucun modèle n'a encore été interrogé), puis la **décision sur la variante B** (étape 4). Historique : repoussée le 2026-12-10, reprise en variante A seule (décision de l'utilisateur : aucun appel d'API, aucune clé, aucune donnée envoyée par l'application).
 
 ## Objectif
 
@@ -36,9 +36,9 @@ Le M1 est de la **donnée validée**, pas du code : un modèle de langage ne pro
 
 ## Étapes de reprise proposées
 
-1. Exporter le M2 en JSON Schema (`tools/m2-schema.mjs`) et le tester contre `domains/*.xrm.json`.
-2. Variante A : `llm-prompt` + `llm-check`, avec 5 à 10 descriptions d'exemple et leurs réponses enregistrées.
-3. Évaluer la qualité réelle (taux de domaines valides au premier essai, après réparation).
+1. ~~Exporter le M2 en JSON Schema (`tools/m2-schema.mjs`) et le tester contre `domains/*.xrm.json`.~~ Fait (lot G).
+2. ~~Variante A : `llm-prompt` + `llm-check`, avec 5 à 10 descriptions d'exemple et leurs réponses enregistrées.~~ Fait (lot G : 9 cas, réponses écrites à la main).
+3. Évaluer la qualité réelle (taux de domaines valides au premier essai, après réparation). **Préparé** (`tools/llm-eval.mjs`, marche à suivre en [docs/18 § 6](../docs/18-generation-assistee.md)) ; **non fait**.
 4. Seulement ensuite, décider de la variante B.
 
 ## Dépendances

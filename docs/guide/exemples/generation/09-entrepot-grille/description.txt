@@ -1,0 +1,1 @@
+Un entrepôt où des caisses sont rangées en grille de 4 colonnes et 3 rangées, à 1,5 m d'écart. Chaque caisse a un poids (en kilogrammes, de 1 à 50) et peut être marquée « inventoriée ».

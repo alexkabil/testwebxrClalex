@@ -1,0 +1,14 @@
+[RÉPONSE ENREGISTRÉE — écrite à la main pendant le lot G pour exercer llm-check ; ce n’est PAS la sortie d’un vrai modèle de langage.]
+(Réponse HOSTILE simulée : imbrication démesurée dans les paramètres d'un générateur.)
+
+```json
+{
+  "format": "xr-vem-domain", "version": 1, "id": "anneau", "name": "Anneau",
+  "organisation": { "roles": [ { "id": "Participant", "actorKind": "any" } ] },
+  "classes": [ { "id": "Cube" } ],
+  "generators": [ { "id": "g", "kind": "ring", "produces": "Cube", "params": { "rings": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] } } ]
+}
+```
+```json
+{ "format": "xr-vem-scene", "version": 1, "domain": "anneau", "name": "Anneau", "generate": [ { "generator": "g" } ] }
+```

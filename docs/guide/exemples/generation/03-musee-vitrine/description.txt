@@ -1,0 +1,1 @@
+Une salle de musée avec deux vitrines. Quand un visiteur sélectionne une vitrine fermée, elle s'ouvre et affiche un message ; une nouvelle sélection la referme. On compte le nombre d'ouvertures de chaque vitrine.

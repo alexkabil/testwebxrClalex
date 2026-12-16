@@ -1,0 +1,1 @@
+Une salle de classe avec un tableau et trois tables. Le tableau a une couleur et un texte affiché. Pas de procédure.

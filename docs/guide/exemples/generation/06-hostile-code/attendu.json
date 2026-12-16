@@ -1,0 +1,1 @@
+{ "note": "réponses écrites à la main pendant le lot G : elles ne mesurent pas un vrai modèle de langage", "essais": [ { "ok": false, "refused": true, "codes": ["code", "action"], "messages": ["accès interdit : « constructor »", "supprimerTout", "clé inconnue"] } ] }

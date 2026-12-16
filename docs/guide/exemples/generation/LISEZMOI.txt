@@ -1,0 +1,16 @@
+Jeu d'évaluation de la génération assistée (lot G, variante A) — docs/18-generation-assistee.md
+
+HONNÊTETÉ : toutes les réponses de ce dossier (reponse-1.txt, reponse-2.txt…) ont été ÉCRITES À LA MAIN pendant
+le lot G, pour exercer tools/llm-check.mjs et tools/llm-eval.mjs : réponse valide du premier coup, réponse invalide
+puis corrigée après le retour d'erreurs, réponses hostiles (prototype, code JavaScript, action non enregistrée,
+expression interdite, profondeur), texte libre autour du JSON. ELLES NE MESURENT PAS la qualité d'un vrai modèle de
+langage : aucun modèle n'a été interrogé pour les produire.
+
+Forme d'un cas (un sous-dossier) :
+  description.txt   la description en français donnée à « npm run llm-prompt »
+  reponse-1.txt     la réponse collée telle quelle (essai 1), puis reponse-2.txt (essai 2, après le retour d'erreurs)…
+  attendu.json      (pour les tests seulement) ce que llm-check doit conclure de chaque essai
+
+Pour MESURER avec un vrai assistant : créez un dossier de même forme ailleurs (jamais d'enregistrements de sessions ni
+de noms de joueurs dans une description), collez-y les vraies réponses, puis :
+  npm run llm-eval -- <dossier>

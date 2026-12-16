@@ -1,0 +1,38 @@
+[RÉPONSE ENREGISTRÉE — écrite à la main pendant le lot G pour exercer llm-check ; ce n’est PAS la sortie d’un vrai modèle de langage.]
+
+```json
+{
+  "format": "xr-vem-domain", "version": 1, "id": "musee", "name": "Salle de musée",
+  "description": "Deux vitrines qui s’ouvrent et se referment à la sélection ; le nombre d’ouvertures est compté.",
+  "organisation": { "roles": [
+    { "id": "Participant", "actorKind": "any" }, { "id": "Editeur", "actorKind": "human" },
+    { "id": "Admin", "actorKind": "human" }, { "id": "Moniteur", "actorKind": "human" } ] },
+  "machines": [
+    { "id": "VitrineMachine", "initial": "Fermee", "status": "active",
+      "description": "Ouvre ou referme la vitrine à chaque sélection.",
+      "states": [
+        { "name": "Fermee", "onEnter": [ { "kind": "setPresentation", "emphasis": null } ] },
+        { "name": "Ouverte", "onEnter": [ { "kind": "notify", "to": "event.user", "text": "La vitrine est ouverte." }, { "kind": "playClip", "clip": "ouverture" } ] }
+      ],
+      "transitions": [
+        { "from": "Fermee", "to": "Ouvert", "on": "user.select", "guard": "self.ouvertures >= 0 && event.user != null", "effect": [] },
+        { "from": "Ouverte", "to": "Fermee", "on": "user.select", "effect": [] }
+      ] }
+  ],
+  "classes": [
+    { "id": "Vitrine", "machine": "VitrineMachine", "properties": [
+      { "name": "ouvertures", "type": "int", "label": "Ouvertures", "range": [0, 1000], "default": 0, "observable": true, "writableBy": ["Admin"] } ],
+      "representation": { "shape": "box", "s": 0.6, "material": { "color": "#b3e5fc", "opacity": 0.5 } } }
+  ]
+}
+```
+```json
+{
+  "format": "xr-vem-scene", "version": 1, "domain": "musee", "name": "Salle 1",
+  "instances": [
+    { "id": "obj-0", "class": "Vitrine", "label": "Vitrine des minéraux", "p": [-1, 1, -3] },
+    { "id": "obj-1", "class": "Vitrine", "label": "Vitrine des fossiles", "p": [1, 1, -3] }
+  ],
+  "assignments": [ { "role": "Participant", "who": "any-player" }, { "role": "Admin", "who": "admin" }, { "role": "Moniteur", "who": "monitor" } ]
+}
+```

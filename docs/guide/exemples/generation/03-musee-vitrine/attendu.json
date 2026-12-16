@@ -1,0 +1,1 @@
+{ "note": "réponses écrites à la main pendant le lot G : elles ne mesurent pas un vrai modèle de langage", "essais": [ { "ok": false, "codes": ["validateur"], "messages": ["état inconnu", "opérateur « && » inconnu", "pas encore exécutable"] }, { "ok": true } ] }

@@ -107,7 +107,7 @@ const index = read(path.join(ROOT, 'docs', 'README.md'));
 const allDocs = readdirSync(path.join(ROOT, 'docs')).filter((f) => f.endsWith('.md') && f !== 'README.md');
 const notIndexed = [...allDocs.map((f) => f), ...chapters.map((f) => `guide/${f}`)].filter((f) => !index.includes(`(${f})`));
 check(allDocs.length >= 18 && notIndexed.length === 0, `docs/README.md liste les ${allDocs.length} documents de docs/ et les ${chapters.length} chapitres`, notIndexed.join(', '));
-check(allDocs.filter((f) => /^\d\d-/.test(f)).map((f) => f.slice(0, 2)).join() === Array.from({ length: 18 }, (_, i) => String(i).padStart(2, '0')).join(), 'les documents 00 à 17 sont tous présents');
+check(allDocs.filter((f) => /^\d\d-/.test(f)).map((f) => f.slice(0, 2)).join() === Array.from({ length: 19 }, (_, i) => String(i).padStart(2, '0')).join(), 'les documents 00 à 18 sont tous présents');
 const rootReadme = read(path.join(ROOT, 'README.md'));
 check(rootReadme.split('\n').slice(0, 14).join('\n').includes('docs/00-guide-utilisateur.md'), 'le README racine renvoie vers le guide dans ses premières lignes');
 

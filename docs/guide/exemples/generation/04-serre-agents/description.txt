@@ -1,0 +1,1 @@
+Une serre avec quatre plantes en pots. Chaque plante peut être déclarée « arrosée ». Une procédure « Arroser » : prendre une plante, puis la déclarer arrosée. Un agent jardinier virtuel suit cette procédure aux côtés des participants humains, avec le rôle Jardinier (que seuls les agents tiennent).

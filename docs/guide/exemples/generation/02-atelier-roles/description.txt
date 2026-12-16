@@ -1,0 +1,1 @@
+Un atelier avec deux établis et une perceuse. La perceuse a une vitesse (tours par minute, de 100 à 3000) et un état « en marche ». Seul un rôle Technicien peut régler la vitesse ; les autres participants peuvent seulement regarder et pointer.

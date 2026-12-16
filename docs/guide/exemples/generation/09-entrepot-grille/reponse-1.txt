@@ -1,0 +1,32 @@
+[RÉPONSE ENREGISTRÉE — écrite à la main pendant le lot G pour exercer llm-check ; ce n’est PAS la sortie d’un vrai modèle de langage.]
+
+Le domaine déclare un générateur « grille » (déterministe, graine 3) ; la scène l’exécute.
+
+```json
+{
+  "format": "xr-vem-domain", "version": 1, "id": "entrepot", "name": "Entrepôt",
+  "description": "Douze caisses rangées en grille par un générateur déterministe.",
+  "organisation": { "roles": [
+    { "id": "Participant", "actorKind": "any" }, { "id": "Editeur", "actorKind": "human" },
+    { "id": "Admin", "actorKind": "human" }, { "id": "Moniteur", "actorKind": "human" } ] },
+  "classes": [
+    { "id": "Caisse", "properties": [
+      { "name": "poids", "type": "float", "label": "Poids", "unit": "kg", "range": [1, 50], "default": 10, "writableBy": ["Admin"] },
+      { "name": "inventoriee", "type": "bool", "label": "Inventoriée", "default": false, "writableBy": ["Participant", "Admin"] } ],
+      "representation": { "shape": "box", "s": 0.35, "material": { "color": "#d7ccc8" } } }
+  ],
+  "generators": [
+    { "id": "grille", "kind": "grid", "produces": "Caisse", "seed": 3, "description": "4 × 3 caisses, 1,5 m d’écart.",
+      "params": { "cols": 4, "rows": 3, "spacing": 1.5, "y": 0.4, "center": [0, -3] } }
+  ]
+}
+```
+
+```json
+{
+  "format": "xr-vem-scene", "version": 1, "domain": "entrepot", "name": "Entrepôt",
+  "generate": [ { "generator": "grille", "seed": 3 } ],
+  "instances": [],
+  "assignments": [ { "role": "Participant", "who": "any-player" }, { "role": "Admin", "who": "admin" }, { "role": "Moniteur", "who": "monitor" } ]
+}
+```

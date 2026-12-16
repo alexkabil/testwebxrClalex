@@ -1,0 +1,1 @@
+Un laboratoire d'optique : trois lentilles et un prisme posés sur une paillasse, et un tiroir qu'on peut ouvrir. Chaque lentille a une focale (en millimètres, entre 10 et 500) et peut être déclarée « alignée ». Une procédure « Aligner » : le participant prend une lentille puis la déclare alignée.

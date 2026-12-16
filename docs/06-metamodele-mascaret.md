@@ -1176,3 +1176,30 @@ Détail : [15 § 12.9](15-appareil-utilisateur-systeme.md). En bref : bloc `repr
 ### 25.3 Non vérifié
 
 Aucun casque, téléphone ni tablette réels ; vu à la main dans le navigateur intégré : ordinateur et émulation mobile (plafond de rapport de pixels, matériaux, journal, info-bulle d'édition) ; **non vu** : `animations` à l'œil (1 image par seconde dans le navigateur intégré), `xrScale` et VR, tablette. Le gain réel des niveaux de qualité n'a pas été mesuré. Voir [15 § 12.10](15-appareil-utilisateur-systeme.md).
+
+## 26. Lot G : réalisé et écarts (génération assistée par modèle de langage, variante A)
+
+**Variante A seule (décision de l’utilisateur) : un outillage hors application qui prépare la consigne à coller dans l’assistant de son choix, vérifie la réponse collée comme un document hostile et renvoie un retour d’erreurs à recoller. L’application n’appelle aucun modèle, ne demande aucune clé et n’envoie rien.** Usage pas à pas : [18](18-generation-assistee.md) ; fiche : [`todo/generation-assistee.md`](../todo/generation-assistee.md).
+
+### 26.1 Ce qui a été fait
+
+| Élément | Où | Contenu |
+|---|---|---|
+| M2 exporté | `public/js/metamodel.js` | `M2_KEYS` (clés permises des 26 concepts, mêmes listes que les avertissements « clé inconnue » du validateur), `M2_STRICT_ONLY`, `M2_BOUNDS`, `ARG_NAME`, `CARDINALITY` : constantes qui remplacent les listes et bornes écrites en ligne (refactorisation sans changement de comportement : `metamodel.test.mjs` et `equivalence.test.mjs` inchangés et verts) |
+| Schéma JSON | `tools/m2-schema.mjs`, `tools/json-schema-lite.mjs` | domaine et scène en JSON Schema draft 2020-12, **construits** depuis ces constantes (un concept dont les clés diffèrent de `M2_KEYS` fait échouer la construction) ; validateur maison du sous-ensemble employé ; `npm run m2-schema` |
+| Consigne | `tools/llm-prompt.mjs` | rôle, format, 12 règles (fonctions de `expr.js`, actions de `server/actions.js`, vocabulaires et bornes du M2), résumé tiré du schéma (ou schéma complet avec `--schema`), 3 exemples relus des domaines versionnés, description bornée ; taille affichée et bornée (60 000) ; `npm run llm-prompt` |
+| Vérification | `tools/llm-lib.mjs`, `tools/llm-check.mjs` | lecture et extraction bornées (`LLM_LIMITS`), refus de `__proto__` / `constructor` / `prototype`, repérage de code (JavaScript, GLSL), actions opaques enregistrées, `validateDomain` + `validateScene` + schéma, banc d’essai statique ; rapport, retour d’erreurs (chemin, cause, consigne de correction), écriture seulement si valide, dans un dossier de sortie (`generation-sortie/` par défaut, ignoré par Git, jamais d’écrasement sans `--force`), rien n’est chargé ; `npm run llm-check` |
+| Mesure | `tools/llm-eval.mjs` | taux valides au premier essai et après réparation sur un dossier de cas ; signale les réponses écrites à la main ; `npm run llm-eval` |
+| Jeu d’essai | `docs/guide/exemples/generation/` | 9 descriptions et 14 réponses **écrites à la main** (valide d’emblée, corrigée après 1 ou 2 retours, hostiles, texte libre) avec `attendu.json` |
+| Tests | `m2-schema.test.mjs` (**160**), `llm.test.mjs` (**117**), `llm-e2e.test.mjs` (**21**), garde `no-network.mjs` | voir `npm test` (42 suites) ; chacune échoue sans le code du lot ; aucun appel réseau (garde chargée dans le test **et** dans chaque outil lancé) |
+
+### 26.2 Écarts avec la fiche
+
+- **Schéma plus strict que le validateur** : clé inconnue refusée (le validateur l’ignore avec un avertissement, ou en silence pour `M2_STRICT_ONLY`), `shader.code` et préréglage `custom` exclus, bornes de matériaux et de réglages (que `shared.js` ramènerait en silence) refusées. Ce qui reste au seul validateur : expressions, références croisées, règles entre champs (liste testée dans `test/m2-schema.test.mjs` § 5, détail en [18 § 2](18-generation-assistee.md)).
+- **Actions opaques** contrôlées dans **toutes** les machines de la réponse (le chargeur ne les vérifie que dans les machines actives) ; une couche du banc statique en échec rend la réponse non valide, un avertissement du banc reste un avertissement.
+- **Équivalence** : une seule attente modifiée, `test/guide.test.mjs` attend les documents 00 à **18** (au lieu de 17) pour le nouveau document 18.
+- Étape 3 de la fiche (mesure réelle) **préparée** seulement : `llm-eval` et la marche à suivre ([18 § 6](18-generation-assistee.md)) ; variante B non commencée (décision à venir).
+
+### 26.3 Non vérifié
+
+**Aucun vrai modèle de langage n’a été interrogé** : les taux de `llm-eval` sur le jeu d’essai (22 % puis 67 %) ne disent rien d’un assistant réel ; la consigne n’a été essayée par aucun. Le domaine produit par l’exemple rejoué a été chargé par le serveur (`DOMAIN=`, données temporaires) et passé au banc complet, mais pas regardé dans un navigateur ni un casque. Le garde-fou « écriture hors du dossier de sortie » est redondant avec le contrôle des identifiants (aucune mutation ne l’atteint).

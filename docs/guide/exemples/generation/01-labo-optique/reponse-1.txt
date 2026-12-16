@@ -1,0 +1,56 @@
+[RÉPONSE ENREGISTRÉE — écrite à la main pendant le lot G pour exercer llm-check ; ce n’est PAS la sortie d’un vrai modèle de langage.]
+
+Voici le domaine et la scène demandés.
+
+```json
+{
+  "format": "xr-vem-domain", "version": 1, "id": "labo-optique", "name": "Laboratoire d’optique",
+  "description": "Trois lentilles, un prisme et un tiroir sur une paillasse ; une procédure d’alignement en deux étapes.",
+  "organisation": {
+    "roles": [
+      { "id": "Participant", "actorKind": "any" },
+      { "id": "Editeur", "actorKind": "human" },
+      { "id": "Admin", "actorKind": "human" },
+      { "id": "Moniteur", "actorKind": "human" }
+    ],
+    "procedures": [
+      { "id": "Aligner", "description": "Prendre une lentille puis la déclarer alignée.", "mode": "individual",
+        "steps": [
+          { "id": "Prendre", "role": "Participant", "action": "user.select", "on": "Lentille", "description": "Sélectionnez une lentille.", "next": ["Declarer"] },
+          { "id": "Declarer", "role": "Participant", "action": "setProperty:alignee", "on": "Lentille", "description": "Déclarez la lentille alignée.", "pre": ["self.holder = actor"], "next": [] }
+        ] }
+    ]
+  },
+  "classes": [
+    { "id": "Optique", "abstract": true, "properties": [
+      { "name": "alignee", "type": "bool", "label": "Alignée", "default": false, "writableBy": ["Participant", "Admin"] } ] },
+    { "id": "Lentille", "extends": "Optique", "properties": [
+      { "name": "focale", "type": "int", "label": "Focale", "unit": "mm", "range": [10, 500], "default": 50, "writableBy": ["Admin"] } ],
+      "representation": { "shape": "sphere", "s": 0.25, "material": { "color": "#9fd8ff", "opacity": 0.6 } } },
+    { "id": "Prisme", "extends": "Optique", "representation": { "shape": "cone", "s": 0.25, "material": { "color": "#e0f7fa", "opacity": 0.7 } } },
+    { "id": "Tiroir", "properties": [
+      { "name": "ouvert", "type": "bool", "label": "Ouvert", "default": false, "writableBy": ["Participant", "Admin"] } ],
+      "representation": { "shape": "box", "s": 0.4, "material": { "color": "#8d6e63" } } }
+  ]
+}
+```
+
+```json
+{
+  "format": "xr-vem-scene", "version": 1, "domain": "labo-optique", "name": "Paillasse d’optique",
+  "instances": [
+    { "id": "obj-0", "class": "Lentille", "label": "Lentille 50 mm", "p": [-1.2, 1.2, -2], "values": { "focale": 50 } },
+    { "id": "obj-1", "class": "Lentille", "label": "Lentille 100 mm", "p": [-0.4, 1.2, -2], "values": { "focale": 100 } },
+    { "id": "obj-2", "class": "Lentille", "label": "Lentille 200 mm", "p": [0.4, 1.2, -2], "values": { "focale": 200 } },
+    { "id": "obj-3", "class": "Prisme", "label": "Prisme", "p": [1.2, 1.2, -2] },
+    { "id": "obj-4", "class": "Tiroir", "label": "Tiroir", "p": [0, 0.6, -2.4] }
+  ],
+  "assignments": [
+    { "role": "Participant", "who": "any-player" },
+    { "role": "Admin", "who": "admin" },
+    { "role": "Moniteur", "who": "monitor" }
+  ]
+}
+```
+
+Le participant prend une lentille (étape « Prendre ») puis règle « Alignée » (étape « Declarer »).
