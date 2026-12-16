@@ -52,7 +52,7 @@ Ces chantiers sont **volontairement non faits** ; les notes de reprise sont dans
 | Éditeur graphique du modèle | `todo/TODO.md` | à décider |
 | Domaines qui en importent d’autres (`imports`) | `todo/TODO.md` | accepté par le format, non résolu |
 | Nouvelles actions 3D dans les machines (`move`, `spawn`, `despawn`, `playClip`) | `todo/TODO.md` | à décider |
-| Contraintes de classe imposées par le moteur | `todo/TODO.md` | analysées et évaluées par le banc d’essai, jamais imposées |
+| Contraintes de classe imposées par le moteur | `todo/TODO.md` | **réalisé** (lot M1) : une classe à `enforceConstraints: true` fait refuser tout changement qui violerait ses contraintes ([chapitre 5](05-environnements-domaines.md), « Imposer une contrainte ») ; sans cette clé, elles restent observées (banc d’essai) |
 | Droits `allowedActions` qui dépendent de l’appareil | `todo/TODO.md` | **décidé : non** (l’appareil ne fait que restreindre qui tient un rôle, `Role.deviceKinds`) |
 | Procédures qui **refusent** les actions hors procédure | `todo/TODO.md` | à décider (aujourd’hui : observation seule) |
 | `fromTemplate` (générateurs) | `todo/TODO.md` | non réalisé, faible priorité |

@@ -10,6 +10,7 @@ import {
 } from '../public/js/metamodel.js';
 import { LEGACY_CLASS, defaultObject, sanitizeObject } from '../public/js/shared.js';
 import { validateGeneratorDecl, expandScene, expandedScene, describeGenerators } from './generators.js';
+import { compileEnforced } from './constraints.js';
 
 /** Erreur de modèle : arrêt franc, jamais un état à moitié chargé. `errors` = [{ file, path, msg }]. */
 export class DomainError extends Error {
@@ -33,7 +34,11 @@ export class Domain {
     this.classes = new Map();
     for (const k of model?.classes ?? []) this.classes.set(k.id, resolveClass(model, k.id));
     this.legacy = legacyClass();
+    this.enforced = compileEnforced(model);   // lot M1 : contraintes IMPOSÉES (classe → liste) ; vide sans `enforceConstraints` (rien ne change)
   }
+
+  /** Lot M1 : au moins une contrainte imposée ? (Sinon aucun contrôle n'a lieu : comportement d'avant.) */
+  get enforcing() { return this.enforced.size > 0; }
 
   static legacy() { return new Domain(); }
 

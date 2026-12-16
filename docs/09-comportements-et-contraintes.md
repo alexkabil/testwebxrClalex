@@ -1,6 +1,6 @@
 # 09 — Comportements (machines à états) et contraintes (expressions)
 
-> **Statut : phase 2, réalisée.** Ce document décrit ce que le code fait *aujourd'hui* ; la conception d'ensemble est dans [06](06-metamodele-mascaret.md) (§ 3.2, § 3.4, § 5 et § 13 pour les
+> **Statut : phase 2, réalisée ; lot M1 (contraintes de classe imposées, § 9), réalisé.** Ce document décrit ce que le code fait *aujourd'hui* ; la conception d'ensemble est dans [06](06-metamodele-mascaret.md) (§ 3.2, § 3.4, § 5 et § 13 pour les
 > écarts), la façon d'écrire un domaine dans [07](07-guide-modelisation-de-domaine.md). Fichiers : `public/js/expr.js` (langage d'expressions), `server/behavior.js` (BehaviorEngine),
 > `server/actions.js` (actions opaques), `public/js/metamodel.js` (validation), `server/index.js` (traduction vers le protocole).
 
@@ -206,6 +206,7 @@ const r = engine.dispatch({ kind: 'user.select', entity: 'obj-3', actor: { kind:
 
 Raisons de refus : celles des machines (`already-selected`, `busy`, `not-owner`, `not-selected`…), `unknown-object`, `not-selectable` (le **profil d'interaction** de l'entité précède les machines),
 `not-allowed`, et les erreurs du moteur : `invalid-event`, `invalid-actor`, `reentrant`, `cascade-limit`, `event-limit`, `budget`, `action-limit`, `action-failed`, `internal-error`.
+**Lot M1** : une transition dont l'effet violerait une contrainte de classe **imposée** est annulée comme une action en échec — `action-failed` avec `cause: 'constraint'`, `constraint` et `entity` (§ 9).
 
 **Bornes** (`BEHAVIOR_LIMITS`, réglables par `limits` dans le constructeur) : cascade de **8** niveaux, **64** événements, **20 000** nœuds d'expression (2 000 par expression), **400** actions, 12 demandes par action opaque,
 charge d'événement de 2 000 caractères. **Tout ou rien** : tout changement est journalisé ; un refus (`refuse`), une action en échec (valeur hors intervalle, propriété inconnue, action opaque qui lève) ou une borne
@@ -339,3 +340,92 @@ La phase 3 (faite) ajoute aux machines les **procédures** (étapes, rôles, pr�
 | `test/expr.test.mjs` | analyseur, évaluateur, erreurs avec position, fonctions, budget, **expressions hostiles** (imbrication, longueur, accès au prototype, accesseurs piégés, NaN / Infinity, 9 000 entrées aléatoires), modèles de texte, arguments d'actions, validation des expressions dans `validateDomain` |
 | `test/behavior.test.mjs` | moteur sur un `World` réel : chargement (actions refusées), sélection, tiroir, gardes, cascades bornées, annulation, actions opaques, agents, crochets du monde |
 | `test/equivalence.test.mjs` | **le critère décisif** : un scénario de 36 actions rejoué contre trois serveurs (sans `DOMAIN`, avec la machine active, avec la machine `declared`) ; messages de chaque joueur, de l'administrateur et enregistrement **identiques** |
+| `test/constraints.test.mjs`, `test/constraints-e2e.test.mjs` | **lot M1** : contraintes imposées (§ 9) — validation, héritage, refus atomique (joueur, agent, administration, transition, ajout, génération), état initial refusé, banc d'essai, XMI |
+
+---
+
+## 9. Contraintes de classe IMPOSÉES (lot M1)
+
+> **Statut : lot M1, réalisé.** Code : `server/constraints.js` (compilation et contrôle), `server/world.js` (réglage, administration, ajout, état initial), `server/behavior.js`
+> (transitions), `server/index.js` et `server/admin.js` (refus, journal, enregistrement), `server/domaincheck.js` + `server/bench.js` (banc d'essai). Réalisé et écarts : [06](06-metamodele-mascaret.md) § 27.
+
+Jusqu'au lot M1, les `constraints` d'une classe étaient **analysées** (validation) et **évaluées par le banc d'essai** sur chaque instance, mais **jamais imposées** : un joueur pouvait régler une
+valeur qui les rendait fausses. Elles le restent par défaut (**contraintes observées**). Une classe peut désormais demander qu'elles soient **imposées** :
+
+```json
+{ "id": "Lentille", "extends": "Entite",
+  "constraints": ["self.regle implies self.temperature <= 25"], "enforceConstraints": true }
+```
+
+### 9.1 Pourquoi une clé de classe
+
+Trois formes étaient possibles ; la plus simple qui reste cohérente a été retenue :
+
+| Forme | Retenue ? | Raison |
+|---|---|---|
+| `enforce: true` **par contrainte** | non | une contrainte est aujourd'hui un **texte** ; elle deviendrait « texte ou objet », ce qui change le format, l'import et l'export XMI (corps d'un `ownedRule`), le schéma JSON et la génération assistée |
+| réglage **de domaine** (tout imposer) | non | trop grossier : un même domaine ne pourrait plus avoir des contraintes observées (mesurées par le banc) **et** des contraintes imposées |
+| **`enforceConstraints: true` sur la classe** | **oui** | les contraintes restent des textes (rien ne change pour elles), une seule clé booléenne s'ajoute au M2, et c'est l'échelle à laquelle un modélisateur raisonne : « les instances de cette classe respectent toujours leurs invariants » |
+
+**Héritage** : une contrainte est imposée si et seulement si **la classe qui la déclare** a `enforceConstraints: true`. Elle vaut alors pour les instances de cette classe **et de ses filles**
+(une fille ne peut pas « désimposer » l'invariant de sa mère) ; une fille qui impose ses propres contraintes n'impose pas pour autant celles, héritées, de sa mère. Identifiant d'une contrainte :
+`<classe déclarante>.constraints[<rang>]` (ex. `Lentille.constraints[0]`). Validation : la clé doit être un booléen (sinon erreur avec le chemin) ; `false` ou absente, elle n'est pas gardée (domaine
+identique à avant) ; `true` sur une classe sans contrainte donne un avertissement (rien à imposer).
+
+### 9.2 Ce qui est contrôlé, et quand
+
+Le contrôle porte sur l'**état APRÈS le changement**, avant qu'il soit validé : rien n'est appliqué, diffusé ni enregistré comme changement si une contrainte imposée devient fausse.
+
+| Changement | Où | Refus |
+|---|---|---|
+| réglage d'un **joueur** ou d'un **agent** (`setParam` : un agent passe par le même message) | `World.setParam` | `deny { reason: 'invalid', action: 'setParam', cause: 'constraint', property, constraint, message }` ; journal (`interaction`, avertissement) ; enregistrement `deny` avec `cause`, `constraint`, `property` |
+| **transition** de machine à états (effet, entrée, sortie, cascade) | `BehaviorEngine.dispatch` | le dispatch est **annulé comme une action en échec** : `{ ok:false, reason: 'action-failed', cause: 'constraint', constraint, entity, detail }` ; pour une requête (`select`, `deselect`), le joueur reçoit `deny` avec `cause`, `constraint`, `message` ; diagnostic du moteur (journal, catégorie `constraint`) |
+| **administration** (`a:set`) | `World.updateObject` | tout le patch est annulé (position, nom compris) : `admin:error` « modification refusée (invalid — contrainte imposée …) » ; enregistrement `deny` (`uid: admin`, `action: a:set`) |
+| **ajout** (`a:add`, pupitre 3D d'un éditeur) | `World.addObject` | l'objet n'est pas créé, l'identifiant n'est pas consommé ; `admin:error` ou `deny` (`action: addObject`) |
+| **génération** (`a:generate`, aperçu ou application) | `admin.js` → `World.violationsIfAdded` | l'état FINAL (objets gardés + produits) est contrôlé sur un monde à part, **avant tout changement** : `admin:generate { op: 'error', errors: [{ path, msg, constraint }] }` |
+| **état initial** (scène M0 + objets générés au chargement) | constructeur de `World` | **DomainError** : le domaine n'est pas chargé (voir § 9.3) |
+
+Quelles contraintes : celles de l'objet **changé** (toutes ses contraintes imposées) et, pour les autres objets, seulement les contraintes qui lisent **`world`** (`count(world.objects) <= 10`) — le
+changement d'un objet peut violer la contrainte d'un autre. Pour une transition, les objets changés sont ceux dont une propriété (y compris `holder`) ou l'état a changé pendant le dispatch.
+
+**Évaluation** : le langage d'`expr.js` (sans `eval`), contexte `{ self, world, holder }` comme une garde (`actor` et `event` valent `null` : une contrainte est un invariant de l'instance), **2 000
+nœuds** par contrainte et **100 000** par contrôle (`CONSTRAINT_LIMITS`). Une contrainte est satisfaite **si et seulement si elle vaut exactement `true`** : `false`, `null` ou une erreur d'évaluation
+(type, budget) sont une **violation** — refus prudent, le message dit « vaudrait false » ou « non évaluable (…) ».
+
+**Sans `enforceConstraints`** nulle part : aucun contrôle n'a lieu (pas une évaluation de plus), les messages, refus et enregistrements sont ceux d'avant (équivalence).
+
+### 9.3 État initial qui viole déjà une contrainte imposée
+
+Décision : **refus au chargement**, comme un modèle invalide, avec le chemin et la contrainte :
+
+```text
+Erreur de modèle :
+  …\labo-contraintes.xrs.json — instances[1] : contrainte imposée Lentille.constraints[0] « self.regle implies self.temperature <= 25 » vaudrait false pour Lentille B (obj-1)
+
+Serveur non démarré : l’état initial viole une contrainte imposée (enforceConstraints) : corrigez la scène ou la contrainte (option DOMAIN=…).
+```
+
+Le chemin est `instances[i]` (instance explicite) ou `generate (objet généré obj-N)` (objet produit par un générateur de la scène). Le même refus vaut pour : le **rechargement à chaud** (refus
+`invalid-domain`, rien n'est changé : [14](14-rechargement-et-bibliotheque-de-domaines.md)), y compris quand on **garde les objets** (chemin `objects[obj-N]`, fichier « monde conservé ») ; la **validation** d'un domaine
+de la bibliothèque ; un **`world.json` relu au démarrage** qui violerait une contrainte désormais imposée (chemin `objects[obj-N]`, conseil : `DOMAIN_RESET=1` repart de l'état initial après avoir
+sauvegardé l'ancien `world.json`). Le banc d'essai signale la même chose sans planter (§ 9.4). `npm run derive -- --verify` ne construit pas de `World` : il ne le voit pas (écart, [06](06-metamodele-mascaret.md) § 27).
+
+### 9.4 Banc d'essai
+
+- **Statique** (couche « instanciation ») : une contrainte **imposée** fausse ou non évaluable sur la scène est une **erreur `constraint-enforced`** (« le serveur refusera de charger cette
+  scène ») ; une contrainte **observée** garde ses messages d'avant (`constraint-violated`, `constraint-unevaluable`). Les données de la couche comptent les contraintes imposées. Dans ce cas, la
+  part dynamique n'est pas jouée (le serveur éphémère ne démarrerait pas).
+- **Simulation des machines** : une transition annulée par une contrainte imposée est une **information** (`sim-constraint-refusal`), pas une erreur : c'est le comportement voulu du domaine.
+- **Dynamique** (serveur éphémère) : pour un objet de chaque classe à contrainte imposée, un joueur simulé le prend puis règle ses propriétés avec des valeurs candidates ; un monde **local** prévoit
+  quelles valeurs violeraient une contrainte imposée. Le serveur doit refuser (`deny`, cause `constraint`) **exactement** celles-là (`enforced-not-refused` / `enforced-wrongly-refused` sinon).
+
+Détails : [17](17-banc-d-essai-metaadmin.md) § 3.2 et § 4.
+
+### 9.5 Limites
+
+- Le contrôle est **après coup sur l'objet changé** : une contrainte qui lit `world` est réévaluée sur tous les objets de sa classe à chaque changement (coût borné par le budget, non mesuré au-delà
+  de quelques dizaines d'objets).
+- Le **déplacement** d'un objet par un joueur (glisser) n'existe pas dans le protocole ; par l'administration (`a:set { p }`), il est contrôlé comme le reste du patch.
+- **Annuler / rétablir une génération** remet des objets qui existaient : ce n'est pas recontrôlé.
+- Un **agent** ne prévoit pas les contraintes imposées : il essaie, est refusé comme un joueur, puis met l'objet de côté comme pour tout refus.
+- Le client du joueur affiche le message du refus (journal, et bulle en casque) ; l'info-bulle ne prévient pas **avant** l'envoi.

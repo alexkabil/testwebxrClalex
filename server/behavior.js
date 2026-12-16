@@ -24,6 +24,7 @@ import { deviceOf, hasDevice } from '../public/js/system.js';
 import { LEGACY_CLASS } from '../public/js/shared.js';
 import { DomainError } from './domain.js';
 import { getAction, hasAction } from './actions.js';
+import { checkConstraints } from './constraints.js';
 
 export const BEHAVIOR_LIMITS = {
   cascadeDepth: 8,       // un événement provoqué par un événement provoqué… : 8 niveaux au plus
@@ -172,8 +173,8 @@ export class BehaviorEngine {
   /** Abonnement aux diagnostics (garde en erreur…) : `cb({ts, where, msg})`. */
   onDiagnostic(cb) { this.diagListeners.push(cb); }
 
-  diag(where, msg) {
-    const d = { ts: this.now(), where, msg };
+  diag(where, msg, extra = null) {
+    const d = { ts: this.now(), where, msg, ...(extra ?? {}) };   // lot M1 : extra = { cause: 'constraint', constraint } pour une annulation par contrainte imposée
     this.diagnostics.push(d);
     if (this.diagnostics.length > this.limits.diagnostics) this.diagnostics.shift();
     for (const cb of this.diagListeners) { try { cb(d); } catch { /* un abonné défaillant ne casse pas le moteur */ } }
@@ -352,12 +353,13 @@ export class BehaviorEngine {
         if (e === first && REQUEST_EVENTS.includes(e.kind)) answered = fired;
       }
       if (REQUEST_EVENTS.includes(ev.kind) && !answered) throw new Abort('not-allowed', 'aucune transition ne traite cet événement dans l’état courant');
+      this.enforceConstraints(run);
     } catch (err) {
       this.rollback(run);
       if (err instanceof Abort) {
         if (err.refusal) return { ok: false, reason: err.refusal.reason, owner: err.refusal.owner ?? null };
-        this.diag(`dispatch ${ev.kind}`, `${err.reason} : ${err.detail ?? ''}`);
-        return { ok: false, reason: err.reason, detail: err.detail };
+        this.diag(`dispatch ${ev.kind}`, `${err.reason} : ${err.detail ?? ''}`, err.extra ? { cause: err.extra.cause, constraint: err.extra.constraint } : null);
+        return { ok: false, reason: err.reason, detail: err.detail, ...(err.extra ?? {}) };
       }
       this.diag(`dispatch ${ev.kind}`, `erreur interne : ${err?.stack ?? err}`);
       return { ok: false, reason: 'internal-error', detail: String(err?.message ?? err) };
@@ -367,6 +369,22 @@ export class BehaviorEngine {
     const result = { ok: true, changes: run.changes, events: run.events, steps: run.steps };
     for (const cb of this.listeners) { try { cb(run.changes, ev); } catch (e) { this.diag('listener', String(e?.stack ?? e)); } }
     return result;
+  }
+
+  /**
+   * Lot M1 : contraintes IMPOSÉES, contrôlées sur l'état du monde APRÈS le dispatch (avant de le valider). Les entités dont une propriété ou un état a
+   * changé sont contrôlées (toutes leurs contraintes imposées), les autres seulement pour les contraintes qui lisent `world`. Une violation ANNULE le
+   * dispatch comme une action en échec (`action-failed`), avec la cause : { cause: 'constraint', constraint, entity }. Sans contrainte imposée : rien.
+   */
+  enforceConstraints(run) {
+    if (!this.domain.enforcing) return;
+    const focus = new Set(run.changes.filter((c) => (c.type === 'property' || c.type === 'state') && this.world.objects.has(c.entity)).map((c) => c.entity));
+    if (!focus.size) return;
+    const v = checkConstraints({ enforced: this.domain.enforced, objects: this.world.objects.values(), focus, views: this })[0];
+    if (!v) return;
+    const err = new Abort('action-failed', v.message);
+    err.extra = { cause: 'constraint', constraint: v.constraint, entity: v.entity };
+    throw err;
   }
 
   /** Événement normalisé pour la file. */

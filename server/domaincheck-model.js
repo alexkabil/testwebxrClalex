@@ -135,7 +135,7 @@ function simulateBehaviors(ctx, L, h) {
 
     // (a) machine de classe : sur au plus SIM.instances instances (sélectionnables d’abord)
     if (usedBy.length) {
-      const probe = World.candidate(domain);
+      const probe = World.candidate(domain, { checkConstraints: false });   // lot M1 : une scène qui viole une contrainte imposée est signalée par la couche « instanciation »
       const pick = [...probe.objects.values()].filter((o) => usedBy.some((k) => (domain.classOf(o.classId).chain ?? []).includes(k.id) || k.id === o.classId)).sort((a, b) => (b.selectable !== false) - (a.selectable !== false)).slice(0, SIM.instances);
       for (const o of pick) { rec.targets.push(o.id); playClass(domain, m, o.id, sentNames, rec, L, seen); }
       if (!pick.length) L.info('sim-no-instance', `machine ${m.id}`, 'aucune instance de ses classes dans la scène : la machine n’est pas simulée sur un objet (elle n’est jamais exécutée telle quelle)');
@@ -154,7 +154,7 @@ function simulateBehaviors(ctx, L, h) {
 /** Un moteur neuf sur un monde candidat neuf, horloge factice. */
 function freshEngine(domain) {
   const clock = { t: 1_000_000 };
-  const world = World.candidate(domain);
+  const world = World.candidate(domain, { checkConstraints: false });
   const engine = new BehaviorEngine({ world, domain, now: () => clock.t });
   return { clock, world, engine };
 }
@@ -167,6 +167,11 @@ function note(rec, L, seen, scenario, res, { expect = null, machine, entity = nu
   }
   const key = `${scenario}|${res.reason}`;
   rec.refusals[res.reason] = (rec.refusals[res.reason] ?? 0) + 1;
+  if (res.cause === 'constraint') {
+    // lot M1 : annulation par une contrainte IMPOSÉE : c'est le comportement voulu du domaine (pas une erreur de la machine) ; signalé une fois par scénario
+    if (!seen.has(key)) { seen.add(key); L.info('sim-constraint-refusal', `machine ${machine}${entity ? ` sur ${entity}` : ''} — ${scenario}`, `annulé par la contrainte imposée ${res.constraint} : ${res.detail ?? ''}`.slice(0, 300)); }
+    return res;
+  }
   if (HARD_REASONS.has(res.reason)) {
     rec.errors++;
     if (!seen.has(key)) { seen.add(key); L.error(`sim-${res.reason}`, `machine ${machine}${entity ? ` sur ${entity}` : ''} — ${scenario}`, `${res.reason}${res.detail ? ` : ${res.detail}` : ''}`, hardAdvice(res.reason)); }
@@ -247,7 +252,7 @@ function playClass(domain, m, entityId, sentNames, rec, L, seen) {
     const s = engine.stateOf(entityId)?.state;
     if (s) rec.visited.add(s);
   }
-  for (const d of engine.diagnostics) { const k = `diag|${d.msg}`; if (!seen.has(k)) { seen.add(k); L.warn('sim-diagnostic', `machine ${m.id} sur ${entityId} — ${d.where}`, d.msg, 'une garde ou un argument échoue à l’évaluation : corrigez l’expression'); } }
+  for (const d of engine.diagnostics) { if (d.cause === 'constraint') continue; const k = `diag|${d.msg}`; if (!seen.has(k)) { seen.add(k); L.warn('sim-diagnostic', `machine ${m.id} sur ${entityId} — ${d.where}`, d.msg, 'une garde ou un argument échoue à l’évaluation : corrigez l’expression'); } }
 }
 
 function playAgent(domain, m, rec, L, seen) {
@@ -267,7 +272,7 @@ function playAgent(domain, m, rec, L, seen) {
     const s = engine.stateOf('ag-bench')?.state; if (s) rec.visited.add(s);
   }
   if (engine.usesTime) for (const dt of [1000, 5000, 30000]) { clock.t += dt; note(rec, L, seen, `minuterie : +${dt / 1000} s`, engine.tick(), { ...base, expect: null }); }
-  for (const d of engine.diagnostics) { const k = `diag|${d.msg}`; if (!seen.has(k)) { seen.add(k); L.warn('sim-diagnostic', `machine ${m.id} (agent) — ${d.where}`, d.msg, 'corrigez l’expression'); } }
+  for (const d of engine.diagnostics) { if (d.cause === 'constraint') continue; const k = `diag|${d.msg}`; if (!seen.has(k)) { seen.add(k); L.warn('sim-diagnostic', `machine ${m.id} (agent) — ${d.where}`, d.msg, 'corrigez l’expression'); } }
 }
 
 /* ================================================================================================ PROCÉDURES */

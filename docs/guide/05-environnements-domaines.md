@@ -21,7 +21,7 @@ Ils sont dans le dossier `domains/` :
 | `domains/monde-agents` | 9 classes · 24 objets · 1 procédure · **3 agents** · 1 générateur | comparer humains et agents ([chapitre 7b](07b-humains-et-agents.md)) |
 | `domains/anneaux-genere` | 5 classes · 24 objets · 1 procédure · 1 générateur | environnement **généré** à partir d’une graine ([chapitre 7c](07c-environnement-reproductible.md)) |
 
-Et, pour ce guide, dans `docs/guide/exemples/` : `labo` (domaine minimal écrit à la main, section 4), `labo-visite` (le même, avec des droits trop restreints : [chapitre 7d](07d-tester-un-domaine.md)).
+Et, pour ce guide, dans `docs/guide/exemples/` : `labo` (domaine minimal écrit à la main, section 4), `labo-visite` (le même, avec des droits trop restreints : [chapitre 7d](07d-tester-un-domaine.md)), `labo-contraintes` (le même, avec une contrainte **imposée** : section 4, « Imposer une contrainte »).
 
 ## 2. Démarrer sur un domaine
 
@@ -178,6 +178,40 @@ Serveur non démarré : corrigez le modèle (option DOMAIN=…\casse.xrm.json).
 ```
 
 Un fichier introuvable donne « modèle (M1) introuvable ». Toutes les erreurs sont listées, pas seulement la première ; les clés inconnues ne sont que des avertissements. Voir aussi le [dépannage](09-depannage.md).
+
+### Imposer une contrainte (le serveur refuse ce qui la violerait)
+
+Les `constraints` d’une classe sont des expressions vraies pour chaque instance (« une lentille réglée ne dépasse pas 25 °C »). Par défaut elles sont seulement **observées** : le banc d’essai les vérifie sur la scène, mais un joueur peut régler une valeur qui les rend fausses. Avec `enforceConstraints: true`, la classe demande au serveur de les **imposer** : tout changement qui en rendrait une fausse est **refusé**, rien n’est appliqué (détail : [docs/09](../09-comportements-et-contraintes.md) § 9). Exemple livré `docs/guide/exemples/labo-contraintes.xrm.json` (le laboratoire ci-dessus ; la lentille a en plus une machine « Chauffe » : la main qui la prend la réchauffe de 3 °C) :
+
+```json
+{ "id": "Lentille", "extends": "Entite", "machine": "Chauffe",
+  "constraints": ["self.regle implies self.temperature <= 25"], "enforceConstraints": true }
+```
+
+Exemple rejoué (serveur démarré sur ce domaine, données temporaires ; un joueur simulé « Alice » ; la scène `docs/guide/exemples/labo-contraintes.xrs.json` a une *Lentille B* réglée à 23 °C) :
+
+1. Alice vise *Lentille B* et la sélectionne : la prendre la porterait à 26 °C → **refusé**, la lentille reste libre et à 23 °C.
+2. Elle prend *Lentille A* (21 → 24 °C), coche *Réglée* : accepté. Elle règle *Température* à 30 : **refusé**, la valeur reste 24.
+
+```text
+[warn] [constraint] dispatch user.select : action-failed : contrainte imposée Lentille.constraints[0] « self.regle implies self.temperature <= 25 » vaudrait false pour Lentille B (obj-1)
+[warn] [interaction] <Alice> Sélection de Lentille B refusée (action-failed — contrainte imposée Lentille.constraints[0] « self.regle implies self.temperature <= 25 » vaudrait false pour Lentille B (obj-1))
+[info] [interaction] <Alice> Alice sélectionne Lentille A
+[info] [interaction] <Alice> Alice règle Lentille A : regle = true
+[warn] [interaction] <Alice> Réglage d'objet refusé (invalid — contrainte imposée Lentille.constraints[0] « self.regle implies self.temperature <= 25 » vaudrait false pour Lentille A (obj-0))
+```
+
+Le joueur voit le même message dans son journal (et en bulle dans le casque) ; le refus est **enregistré** (`deny` avec `cause: "constraint"` et l’identifiant de la contrainte). L’administration (`a:set`), un agent, l’ajout d’un objet et la génération sont refusés de la même façon. Le *Miroir* garde une contrainte **observée** (`self.temperature <= 30`, sans `enforceConstraints`) : 35 °C y est accepté.
+
+Une **scène** qui viole déjà une contrainte imposée n’est **pas chargée** (même exemple, *Lentille B* mise à 27 °C dans la scène) :
+
+```text
+Erreur de modèle :
+  …\labo-contraintes.xrs.json — instances[1] : contrainte imposée Lentille.constraints[0] « self.regle implies self.temperature <= 25 » vaudrait false pour Lentille B (obj-1)
+Serveur non démarré : l’état initial viole une contrainte imposée (enforceConstraints) : corrigez la scène ou la contrainte (option DOMAIN=…\labo-contraintes.xrm.json).
+```
+
+Le banc d’essai ([chapitre 7d](07d-tester-un-domaine.md)) le dit avant : `npm run bench -- docs/guide/exemples/labo-contraintes.xrm.json` donne « ✔ OK » et, dans *Instanciation*, « 6 réglages joué(s) sur 1 objet : 4 refusé(s) pour contrainte imposée, exactement ceux que le modèle prévoit » ; une scène fautive y est une erreur « contrainte IMPOSÉE … le serveur refusera de charger cette scène ».
 
 ### Aller plus loin dans l’écriture
 

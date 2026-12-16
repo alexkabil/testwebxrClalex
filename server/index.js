@@ -55,7 +55,17 @@ Serveur non démarré : corrigez le modèle (option DOMAIN=${process.env.DOMAIN}
   }
 }
 
-const world = new World({ domain });
+/** Lot M1 : un état initial (scène M0) ou un world.json relu qui viole une contrainte IMPOSÉE arrête le serveur avant toute écoute, avec le chemin et la contrainte. */
+function constraintStop(err, hint) {
+  if (!(err instanceof DomainError)) throw err;
+  console.error(`
+${err.message}
+
+Serveur non démarré : ${hint}`);
+  process.exit(1);
+}
+let world;
+try { world = new World({ domain }); } catch (err) { constraintStop(err, `l’état initial viole une contrainte imposée (enforceConstraints) : corrigez la scène ou la contrainte (option DOMAIN=${process.env.DOMAIN}).`); }
 /** Billets de session de test (lot 3) : en mémoire, à usage unique, à durée courte (server/testsession.js). */
 const tickets = createTicketStore();
 const store = new Store(DATA_DIR);
@@ -65,7 +75,10 @@ const savedWorld = store.loadWorld();
 let resetBackup = null;
 if (savedWorld && domain.active && process.env.DOMAIN_RESET === '1') {
   resetBackup = writeBackup({ dataDir: DATA_DIR, worldJson: savedWorld, meta: { op: 'startup-reset', state: 'scene', from: { id: savedWorld.domain ?? null }, to: { id: domain.id }, objects: savedWorld.objects?.length ?? 0 } }).id;
-} else if (savedWorld) world.loadJSON(savedWorld);   // la scène éditée survit au redémarrage
+} else if (savedWorld) {
+  world.loadJSON(savedWorld);   // la scène éditée survit au redémarrage
+  if (domain.enforcing) { try { world.assertConstraints('saved'); } catch (err) { constraintStop(err, `la scène sauvegardée (${path.join(DATA_DIR, 'world.json')}) viole une contrainte imposée du domaine : repartez de l’état initial avec DOMAIN_RESET=1 (l’ancien world.json est d’abord sauvegardé dans backups/), ou corrigez la contrainte.`); } }
+}
 
 // Les moteurs du domaine courant : comportements (phase 2), activités (phase 3), agents (phase 4). Sans domaine, ou sans machine / procédure / agent,
 // ils restent null et le serveur applique les règles d'avant. Ils sont CONSTRUITS par createEngines et mis en service par installEngines : le même
@@ -151,13 +164,13 @@ function onBehaviorChanges(changes) {
 /** Branche le moteur de comportements sur le serveur (diffusion des changements, diagnostics). Appelé par createEngines dès que le moteur existe. */
 function wireBehavior(engine) {
   engine.onChange(onBehaviorChanges);
-  engine.onDiagnostic((d) => slog('warn', 'behavior', `${d.where} : ${d.msg}`));
+  engine.onDiagnostic((d) => slog('warn', d.cause === 'constraint' ? 'constraint' : 'behavior', `${d.where} : ${d.msg}`));   // lot M1 : une annulation par contrainte imposée a sa catégorie
 }
 
 /** Requête du protocole (select / deselect) → événement du modèle → résultat de même forme que World.select : { ok, prev? } | { ok:false, reason, owner? }. */
 function modelRequest(kind, user, id) {
   const res = asRequest(() => behavior.dispatch({ kind, entity: id, actor: world.actorOf(user.id) }));
-  if (!res.ok) return { ok: false, reason: res.reason, ...(res.owner ? { owner: res.owner } : {}) };
+  if (!res.ok) return { ok: false, reason: res.reason, ...(res.owner ? { owner: res.owner } : {}), ...(res.cause === 'constraint' ? { cause: res.cause, constraint: res.constraint, detail: res.detail } : {}) };
   const h = res.changes.find((c) => c.type === 'property' && c.property === 'holder' && c.entity === id);
   return { ok: true, prev: h?.from ?? null };
 }
@@ -215,6 +228,7 @@ const makeEngines = (d) => createEngines({ world, domain: d, listActors: present
 /** Met en service des moteurs construits par makeEngines : les variables du serveur, le crochet du monde, la sortie du moteur d'activités. */
 function installEngines(e) {
   domain = e.domain; behavior = e.behavior; views = e.views; activity = e.activity; agents = e.agents;
+  world.views = e.views;   // lot M1 : contrôle des contraintes imposées avec les vues du moteur en service
   world.hooks.objectChanged = behavior ? (o, before) => asRequest(() => behavior.onObjectUpdated(o, before)) : null;
   if (activity) activity.onEmit(onActivityEmit);
 }
@@ -485,10 +499,10 @@ function handleClientMessage(conn, msg) {
         slog('info', 'interaction', `${user.name} ${prevName ? `prend ${o.label} à ${prevName}` : `sélectionne ${o.label}`}`, user, { pub: true });
         if (activity) track(() => activity.notify({ kind: 'user.select', entity: msg.id, actor: world.actorOf(user.id) }));
       } else {
-        send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null });
-        rec.record({ e: 'deny', uid: user.id, obj: msg.id, reason: r.reason, action: 'select' });
+        send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null, ...(r.cause === 'constraint' ? { cause: 'constraint', constraint: r.constraint, message: r.detail } : {}) });
+        rec.record({ e: 'deny', uid: user.id, obj: msg.id, reason: r.reason, action: 'select', ...(r.cause === 'constraint' ? { cause: 'constraint', constraint: r.constraint } : {}) });
         const owner = r.owner && world.users.get(r.owner)?.name;
-        slog('warn', 'interaction', `Sélection de ${o?.label ?? msg.id} refusée (${r.reason}${owner ? ` : ${owner}` : ''})`, user, { to: user });
+        slog('warn', 'interaction', `Sélection de ${o?.label ?? msg.id} refusée (${r.reason}${owner ? ` : ${owner}` : ''}${r.cause === 'constraint' ? ` — ${r.detail}` : ''})`, user, { to: user });
       }
       break;
     }
@@ -501,9 +515,9 @@ function handleClientMessage(conn, msg) {
         slog('info', 'interaction', `${user.name} désélectionne ${o.label}`, user, { pub: true });
         if (activity) track(() => activity.notify({ kind: 'user.deselect', entity: msg.id, actor: world.actorOf(user.id) }));
       } else {
-        send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null });
-        rec.record({ e: 'deny', uid: user.id, obj: msg.id, reason: r.reason, action: 'deselect' });
-        slog('warn', 'interaction', `Désélection de ${o?.label ?? msg.id} refusée (${r.reason})`, user, { to: user });
+        send(conn, { t: 'deny', id: msg.id, reason: r.reason, owner: r.owner ?? null, ...(r.cause === 'constraint' ? { cause: 'constraint', constraint: r.constraint, message: r.detail } : {}) });
+        rec.record({ e: 'deny', uid: user.id, obj: msg.id, reason: r.reason, action: 'deselect', ...(r.cause === 'constraint' ? { cause: 'constraint', constraint: r.constraint } : {}) });
+        slog('warn', 'interaction', `Désélection de ${o?.label ?? msg.id} refusée (${r.reason}${r.cause === 'constraint' ? ` — ${r.detail}` : ''})`, user, { to: user });
       }
       break;
     }
@@ -546,6 +560,12 @@ function handleClientMessage(conn, msg) {
         if (Math.hypot(p[0], p[2]) > lim || p[1] < 0.2 || p[1] > 6) return deny('out-of-bounds');
         const at = p.map((x) => Math.round(x * 100) / 100);
         const r = world.addObject(world.domain.active ? { classId: msg.classId, p: at } : { kind: 'primitive', shape: msg.shape, p: at, s: 0.3, category: 'static' });
+        if (!r.ok && r.cause === 'constraint') {   // lot M1 : l'objet neuf violerait une contrainte imposée de sa classe
+          send(conn, { t: 'deny', id: null, reason: r.reason, owner: null, action: 'addObject', cause: 'constraint', constraint: r.constraint, message: r.detail });
+          rec.record({ e: 'deny', uid: user.id, obj: null, reason: r.reason, action: 'addObject', cause: 'constraint', constraint: r.constraint });
+          slog('warn', 'interaction', `Ajout d'objet refusé (${r.reason} — ${r.detail})`, user, { to: user });
+          return;
+        }
         if (!r.ok) return deny(r.reason);
         toPlayers({ t: 'objAdd', obj: r.obj });
         rec.record({ e: 'scene', op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p, ...(r.obj.classId ? { classId: r.obj.classId } : {}), by: user.id });
@@ -583,10 +603,13 @@ function handleClientMessage(conn, msg) {
       } else {
         // lot C : refus dû à la CAPACITÉ de l'appareil (Property.editableOn) : « forbidden » + cause lisible, comme le refus dû au rôle par appareil (lot B)
         const byCap = r.cause === 'capability';
+        const byRule = r.cause === 'constraint';   // lot M1 : la valeur violerait une contrainte IMPOSÉE de la classe (domaine à enforceConstraints seulement)
         const dv = deviceOf(user);   // explication seulement (jamais une décision) : l'appareil déclaré, par la seule fonction qui le lit
-        send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: null, ...(byCap ? { action: 'setParam', cause: 'capability', property: r.property, needs: r.needs } : {}) });
+        send(conn, { t: 'deny', id: msg.id ?? null, reason: r.reason, owner: null, ...(byCap ? { action: 'setParam', cause: 'capability', property: r.property, needs: r.needs } : {}),
+          ...(byRule ? { action: 'setParam', cause: 'constraint', property: r.property, constraint: r.constraint, message: r.detail } : {}) });
         slog('warn', 'interaction', `Réglage d'objet refusé (${r.reason}${r.detail ? ` — ${r.detail}` : ''}${byCap ? ` ; appareil : ${dv ? deviceName(dv.kind) : 'non déclaré'}, capacités déclarées : ${dv?.caps?.join(', ') || '(aucune)'}` : ''})`, user, { to: user });
         if (byCap) rec.record({ e: 'deny', uid: user.id, obj: clean(msg.id, 40), reason: 'forbidden', action: 'setParam', cause: 'capability', property: r.property });
+        if (byRule) rec.record({ e: 'deny', uid: user.id, obj: clean(msg.id, 40), reason: r.reason, action: 'setParam', cause: 'constraint', property: r.property, constraint: r.constraint });
       }
       break;
     }

@@ -67,7 +67,7 @@ des espaces ni des `_`** (`entityClass`, `EntityClass` et `entity_class` sont le
 | `«agentClass»` | `Class` | `AgentClass` (`agents[]`) | n'est **pas** en plus une classe d'entité ; étiquettes dont (lot D) `simulates` : la classe d'appareil que l'agent simule (inconnue : avertissement, ignorée ; aller-retour identique). Les **exigences d'appareil des procédures** (`deviceKinds`, `requiresCaps`) n'ont pas de profil : les procédures ne passent pas par l'XMI |
 | `«systemUser»` (lot B) | `Class` **ou** `Actor` | `DeviceClass` (`devices[]`) | un appareil de l'utilisateur-système : `deviceKind` + `capabilities` ; `generalization` vers un autre `«systemUser»` = `extends` ; n'est **pas** une classe d'entité (§ 2.2) |
 | `«xrDomain»` | `Model` | `id`, `name`, `description` du domaine | facultatif |
-| *(contraintes OCL / VRX-OCL)* | `Constraint` (`ownedRule`) | `constraints[]` d'une classe, `goals[]` d'un agent | **texte** ; analysé par `validateDomain` depuis la phase 2 (erreur de syntaxe = domaine refusé ; les contraintes ne sont pas encore évaluées) |
+| *(contraintes OCL / VRX-OCL)* | `Constraint` (`ownedRule`) | `constraints[]` d'une classe, `goals[]` d'un agent | **texte** ; analysé par `validateDomain` depuis la phase 2 (erreur de syntaxe = domaine refusé) ; imposé par le serveur si la classe porte l’étiquette `enforceConstraints` (lot M1) |
 | *(diagramme d'activité à couloirs)* | `Activity` | `Procedure` | **non converti** (phase 3), signalé |
 
 ### 2.2 Valeurs étiquetées par stéréotype
@@ -86,6 +86,7 @@ Booléens : `true/false`, `1/0`, `yes/no`, `oui/non`. Une étiquette inconnue es
 | `shape`, `scale`, `category`, `color`, `model` | `representation` simple (forme parmi celles de `shared.js`, échelle, `static`/`animated`, couleur du matériau, identifiant de modèle `m-xxxxxxxx`) |
 | `representation` | `representation` complète, en **JSON** (matériau, animations…) : `{"shape":"box","s":0.4,"material":{"color":"#c8a070"}}` ; les étiquettes simples ci-dessus la complètent |
 | `stereotypes` | liste exacte de `stereotypes[]` (sinon `["entityClass"]`) |
+| `enforceConstraints` | **lot M1** : `true` → `enforceConstraints: true` (les contraintes `ownedRule` de la classe sont **imposées** par le serveur, [09](09-comportements-et-contraintes.md) § 9) ; absente ou `false` : observées ; autre valeur : avertissement `enforce-constraints`. L’export l’écrit (aller-retour testé) |
 
 **`«xrProperty»`** (sur `Property`) : `label` (40), `unit` (16), `type` (force `bool`/`int`/`float`/`string`/`enum`/`color`/`ref` ; `ref` donne une référence d'entité), `min` et `max`
 (ensemble : `range`, pour `int` et `float`), `writableBy` (rôles séparés par des virgules ; **absente** = droits par défaut, **vide** = lecture seule), `observable`, `display` (`stars`),
@@ -173,7 +174,7 @@ La convention `event.name = '…'` pour les signaux est une **décision de la ph
 | générateurs (`generators[]`), `imports` | n'existent pas en UML | non produits |
 | garde ou contrainte de plus de 300 caractères | une expression **tronquée serait fausse** | transition / contrainte ignorée, avertissement |
 
-Les gardes, contraintes, buts et conditions sont des **textes** ; depuis la phase 2 ils sont **analysés** par `validateDomain` (le langage est celui de [09](09-comportements-et-contraintes.md), qui accepte `->` et `<>` d'OCL) : un XMI dont une garde est invalide donne un domaine refusé, avec le chemin et la position. Les gardes des machines `active` sont évaluées par le serveur ; contraintes et buts ne le sont pas encore.
+Les gardes, contraintes, buts et conditions sont des **textes** ; depuis la phase 2 ils sont **analysés** par `validateDomain` (le langage est celui de [09](09-comportements-et-contraintes.md), qui accepte `->` et `<>` d'OCL) : un XMI dont une garde est invalide donne un domaine refusé, avec le chemin et la position. Les gardes des machines `active` sont évaluées par le serveur ; les contraintes le sont quand la classe porte `enforceConstraints` (lot M1) ; les buts, par le moteur d’agents.
 
 ## 5. Le rapport de conversion
 

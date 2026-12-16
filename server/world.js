@@ -2,7 +2,9 @@
 import { SHAPES, defaultObject, defaultMaterial, defaultAnim, sanitizeObject, sanitizeExp, defaultSettings, sanitizeSettings, LEGACY_CLASS, CLASS_ID } from '../public/js/shared.js';
 import { checkValue, coerceValue, getPropValue, setPropValue, actorRef, rolesForSession, ROLE, inactiveRolesOf } from '../public/js/metamodel.js';
 import { deviceOf, hasDevice } from '../public/js/system.js';
-import { Domain } from './domain.js';
+import { Domain, DomainError } from './domain.js';
+import { BehaviorEngine } from './behavior.js';
+import { checkConstraints } from './constraints.js';
 
 import { createHash } from 'node:crypto';
 
@@ -100,7 +102,7 @@ export const HTTP_MONITOR_ACTOR = Object.freeze({ ...actorRef('human', 'monitor'
 
 export class World {
   /** @param {{domain?: Domain}} [opts] `domain` : le modèle chargé (M1 + M0) ; absent = comportement d'avant, classe implicite « Legacy » */
-  constructor({ domain = Domain.legacy() } = {}) {
+  constructor({ domain = Domain.legacy(), checkConstraints: enforce = true } = {}) {
     this.domain = domain;
     this.users = new Map(); // id -> user
     this.nextId = 1;
@@ -111,8 +113,58 @@ export class World {
     /** Crochets du moteur de comportements (phase 2). `objectChanged(o, before)` : l'objet vient d'être modifié ; retourne l'acteur qui l'a perdu
      *  (null : personne), ou `undefined` si l'objet n'est pas piloté par une machine (le monde applique alors sa règle d'avant). */
     this.hooks = { objectChanged: null };
+    /** Lot M1 : les vues du monde du moteur de comportements en service (index.js les branche) ; à défaut, le monde construit les siennes (constraintViews). */
+    this.views = null;
     this.resetObjects();
     if (domain.scene) this.settings = sanitizeSettings(domain.scene.settings, defaultSettings());   // réglages initiaux : ceux de la scène M0
+    // lot M1 : l'état initial (scène M0 + objets générés) doit respecter les contraintes IMPOSÉES, sinon le domaine n'est pas chargé (DomainError : chemin + contrainte)
+    if (enforce && domain.scene && domain.enforcing) this.assertConstraints('scene');
+  }
+
+  /* ------------------------------------------------- contraintes imposées (lot M1) */
+  /** Les vues lisibles par les expressions : celles du moteur en service si elles portent sur CE monde et CE domaine, sinon un moteur de vues privé. */
+  constraintViews() {
+    if (this.views && this.views.world === this && this.views.domain === this.domain) return this.views;
+    if (this.ownViews?.domain !== this.domain) {
+      // machines compilées si possible (`self.state` = état initial, comme au démarrage) ; une machine invalide est signalée ailleurs : vues sans machine
+      try { this.ownViews = new BehaviorEngine({ world: this, domain: this.domain }); }
+      catch { this.ownViews = new BehaviorEngine({ world: this, domain: Object.create(this.domain, { model: { value: { ...this.domain.model, machines: [] } } }) }); this.ownViews.domain = this.domain; }
+    }
+    return this.ownViews;
+  }
+
+  /**
+   * Violations des contraintes imposées dans l'état ACTUEL du monde. `focus` : identifiants des objets changés (null = tous) ; `all` : toutes (bornées).
+   * Rien à contrôler (aucune contrainte imposée) : liste vide, sans aucun calcul.
+   */
+  constraintViolations({ focus = null, all = false } = {}) {
+    if (!this.domain.enforcing) return [];
+    return checkConstraints({ enforced: this.domain.enforced, objects: this.objects.values(), focus, views: this.constraintViews(), all });
+  }
+
+  /** Premier refus pour l'objet changé `id` : { ok:false, reason:'invalid', cause:'constraint', constraint, detail } ou null. */
+  constraintRefusal(id) {
+    const v = this.constraintViolations({ focus: new Set([id]) })[0];
+    return v ? { ok: false, reason: 'invalid', cause: 'constraint', constraint: v.constraint, entity: v.entity, detail: v.message } : null;
+  }
+
+  /**
+   * Lève une DomainError si l'état du monde viole une contrainte imposée. `where` : 'scene' (état initial du domaine : chemin `instances[i]` ou `generate`
+   * dans la scène M0), 'kept' (monde conservé par un changement de domaine) ou 'saved' (world.json relu au démarrage) : chemin `objects[obj-N]`.
+   */
+  assertConstraints(where) {
+    const bad = this.constraintViolations({ all: true });
+    if (!bad.length) return;
+    const scene = this.domain.scene;
+    const file = where === 'scene' ? this.domain.source?.scene ?? 'M0' : where === 'saved' ? 'world.json' : 'monde conservé';
+    throw new DomainError(bad.map((v) => {
+      let path = `objects[${v.entity}]`;
+      if (where === 'scene') {
+        const i = scene?.instances?.findIndex((x) => x.id === v.entity) ?? -1;
+        path = i >= 0 ? `instances[${i}]` : `generate (objet généré ${v.entity})`;
+      }
+      return { file, path, msg: v.message, constraint: v.constraint };
+    }));
   }
 
   /* ------------------------------------------------------------- objets */
@@ -136,9 +188,12 @@ export class World {
    * (classe inconnue → Legacy, valeurs invalides ramenées). Si quelque chose doit échouer, c'est ICI, avant que le vrai monde ne soit touché.
    * @param {Domain} domain  @param {{keepFrom?: World}} [opts]
    */
-  static candidate(domain, { keepFrom = null } = {}) {
-    const w = new World({ domain });
-    if (keepFrom) w.loadJSON(JSON.parse(JSON.stringify(keepFrom.toJSON())));
+  static candidate(domain, { keepFrom = null, checkConstraints = true } = {}) {
+    const w = new World({ domain, checkConstraints });
+    if (keepFrom) {
+      w.loadJSON(JSON.parse(JSON.stringify(keepFrom.toJSON())));
+      if (checkConstraints && domain.enforcing) w.assertConstraints('kept');   // lot M1 : les objets CONSERVÉS doivent aussi respecter les contraintes imposées du nouveau domaine
+    }
     return w;
   }
 
@@ -206,7 +261,7 @@ export class World {
    * valeurs), puis `partial` les complète ; sans `classId` : objet de classe Legacy, comme avant.
    * @returns {{ok:boolean, reason?:string, obj?:object}} `partial` est assaini champ par champ.
    */
-  addObject(partial) {
+  addObject(partial, { checkConstraints: enforce = true } = {}) {
     if (this.objects.size >= MAX_OBJECTS) return { ok: false, reason: 'too-many' };
     const want = isObj(partial) && typeof partial.classId === 'string' && partial.classId !== LEGACY_CLASS ? partial.classId : null;
     if (want) {
@@ -220,7 +275,26 @@ export class World {
     if (o.kind === 'model' && !o.model) return { ok: false, reason: 'invalid-model' };
     if (o.kind === 'model' && o.material.type === 'standard' && !(partial?.material?.type)) o.material.type = 'original';
     this.objects.set(o.id, o);
+    // lot M1 : un objet neuf qui violerait une contrainte imposée n'est pas ajouté (rien n'est diffusé ; l'identifiant n'a servi à personne : il est rendu)
+    if (enforce && this.domain.enforcing) {
+      const no = this.constraintRefusal(o.id);
+      if (no) { this.objects.delete(o.id); if (this.nextObj === n + 1) this.nextObj = n; return no; }
+    }
     return { ok: true, obj: this.publicObject(o) };
+  }
+
+  /**
+   * Lot M1 : les violations de contraintes imposées qu'il y AURAIT si l'on gardait `keep` (objets du monde) et ajoutait `partials` (comme addObject) :
+   * calculé sur un monde à part, ce monde-ci n'est pas touché (génération d'objets : refus atomique avant tout changement). Bornées.
+   */
+  violationsIfAdded(keep, partials) {
+    if (!this.domain.enforcing) return [];
+    const tmp = new World({ domain: this.domain, checkConstraints: false });
+    tmp.settings = { ...this.settings };
+    tmp.objects = new Map(keep.map((o) => [o.id, JSON.parse(JSON.stringify(o))]));
+    tmp.nextObj = this.nextObj;
+    for (const p of partials) if (!tmp.addObject(p, { checkConstraints: false }).ok) break;
+    return tmp.constraintViolations({ all: true });
   }
 
   /**
@@ -270,9 +344,15 @@ export class World {
     const clean = sanitizeObject(rest, o);
     if (clean.kind === 'model' && !clean.model) return { ok: false, reason: 'invalid-model' };
     const before = { selectable: o.selectable };
+    const snapshot = this.domain.enforcing ? JSON.parse(JSON.stringify(o)) : null;   // lot M1 : de quoi revenir EXACTEMENT à l'état d'avant (même objet)
     Object.assign(o, clean, { id: o.id });
     if (changeClass) { if (newClass === LEGACY_CLASS) delete o.classId; else o.classId = newClass; }
     this.reconcile(o);
+    if (snapshot) {
+      // lot M1 : contrôle sur l'état APRÈS changement ; violation → l'objet est remis tel qu'il était (rien n'est diffusé ni libéré)
+      const no = this.constraintRefusal(o.id);
+      if (no) { for (const k of Object.keys(o)) delete o[k]; Object.assign(o, snapshot); return no; }
+    }
     // un objet qui devient non sélectionnable est libéré (le joueur qui le tenait le perd) : par la machine de l'objet si elle en a une
     // (événement property.changed), sinon par la règle d'avant
     let released;
@@ -547,7 +627,13 @@ export class World {
     // Réglage ACCEPTÉ (propriétaire, droit, valeur valide) mais identique à la valeur actuelle : refusé comme modification (`ok:false`, rien n’est écrit
     // ni diffusé) ; l’objet et la valeur sont rendus pour que le moteur d’activités sache que l’acteur A bien agi (étape `Evaluer` d’un objet déjà « trouvé »)
     if (sameJson(next, getPropValue(o, prop))) return { ok: false, reason: 'unchanged', obj: this.publicObject(o), key, value: next };
+    const prev = getPropValue(o, prop);
     setPropValue(o, prop, next);
+    if (this.domain.enforcing) {
+      // lot M1 : contrainte IMPOSÉE contrôlée sur l'état APRÈS réglage ; violation → la valeur d'avant est remise, rien n'est diffusé ni enregistré comme réglage
+      const no = this.constraintRefusal(o.id);
+      if (no) { setPropValue(o, prop, prev); return { ...no, property: prop.name }; }
+    }
     return { ok: true, obj: this.publicObject(o), key, value: next };
   }
 

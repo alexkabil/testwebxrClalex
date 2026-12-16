@@ -90,7 +90,7 @@ export const INSTANCE_ID = /^obj-\d{1,9}$/;
  */
 export const M2_KEYS = Object.freeze({
   domain: Object.freeze(['format', 'version', 'id', 'name', 'description', 'imports', 'classes', 'machines', 'organisation', 'agents', 'generators', 'devices', 'interaction', 'representation']),
-  class: Object.freeze(['id', 'name', 'extends', 'abstract', 'stereotypes', 'properties', 'relations', 'representation', 'interaction', 'machine', 'constraints', 'description']),
+  class: Object.freeze(['id', 'name', 'extends', 'abstract', 'stereotypes', 'properties', 'relations', 'representation', 'interaction', 'machine', 'constraints', 'enforceConstraints', 'description']),
   property: Object.freeze(['name', 'type', 'default', 'range', 'values', 'valueLabels', 'unit', 'label', 'display', 'observable', 'writableBy', 'editableOn', 'topological', 'legacyPath']),
   topological: Object.freeze(['axis']),
   relation: Object.freeze(['kind', 'target', 'cardinality', 'role']),
@@ -1200,6 +1200,11 @@ export function validateDomain(input) {
       if (k.machine && !machineIds.has(k.machine)) r.err(`${p}.machine`, `machine inconnue : « ${k.machine} »`);
     }
     k.constraints = readExprList(c.constraints, `${p}.constraints`, r, { scope: 'class', classId: k.id });
+    // lot M1 : contraintes IMPOSÉES par le moteur (opt-in, par classe : server/constraints.js). Absente ou fausse, la clé n’est pas gardée : domaine identique à avant
+    if (c.enforceConstraints !== undefined && readBool(c.enforceConstraints, `${p}.enforceConstraints`, r, false)) {
+      k.enforceConstraints = true;
+      if (!k.constraints.length) r.warn(`${p}.enforceConstraints`, 'la classe ne déclare aucune contrainte : rien à imposer (une contrainte héritée n’est imposée que si la classe qui la DÉCLARE le demande)');
+    }
     return k;
   }).filter(Boolean);
   noDuplicates(d.classes, 'id', 'classes', r);

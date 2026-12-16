@@ -39,7 +39,7 @@ const normKey = (s) => String(s).toLowerCase().replace(/[\s_\-]/g, '');
 
 /** Propriétés étiquetées connues, par stéréotype (les autres sont signalées « étiquette inconnue »). */
 export const TAGS = {
-  entityclass: ['displayName', 'description', 'machine', 'selectable', 'blocksRay', 'hoverable', 'morph', 'representation', 'shape', 'scale', 'category', 'color', 'model', 'stereotypes'],
+  entityclass: ['displayName', 'description', 'machine', 'selectable', 'blocksRay', 'hoverable', 'morph', 'representation', 'shape', 'scale', 'category', 'color', 'model', 'stereotypes', 'enforceConstraints'],
   roleclass: ['actorKind', 'description', 'deviceKinds'],
   systemuser: ['deviceKind', 'capabilities', 'tags', 'description'],
   agentclass: ['perceptionRadius', 'perceptionFov', 'behavior', 'languages', 'description', 'mode', 'locomotion', 'speed', 'simulates'],
@@ -686,6 +686,10 @@ function convertInner(input, opts, report) {
       if (!txt) continue;
       if (k.constraints.length < M_LIMITS.constraints) { k.constraints.push(txt); report.convert('constraint', `${cid}`, rule.attrs.get('name') ?? null); }
     }
+    // lot M1 : étiquette enforceConstraints de «entityClass» → contraintes IMPOSÉES par le moteur (absente ou fausse : observées, comme avant)
+    const enf = parseBool(tagOf(app, 'enforceConstraints'));
+    if (enf === true) k.enforceConstraints = true;
+    else if (enf === undefined && tagOf(app, 'enforceConstraints') !== undefined) report.warn('enforce-constraints', `${where} : étiquette enforceConstraints : vrai ou faux attendu (contraintes observées seulement)`, where, lineOf(c));
     for (const op of kids(c, 'ownedOperation')) report.ignore('Operation', 'opération de classe d’entité : non supportée (les actions sont des machines à états)', `${name}.${op.attrs.get('name') ?? '?'}`, lineOf(op));
     for (const n of ['nestedClassifier', 'interfaceRealization', 'ownedConnector', 'ownedPort']) for (const x of kids(c, n)) report.ignore(n, 'élément de classe non supporté', `${name}`, lineOf(x));
     classOut.set(cid, k);
@@ -1016,6 +1020,7 @@ export function domainToXmi(domainInput) {
     const tags = { displayName: k.name !== k.id ? k.name : undefined, machine: k.machine, stereotypes: k.stereotypes.join(',') };
     for (const key of ['selectable', 'blocksRay', 'hoverable', 'morph']) if (k.interaction && k.interaction[key] !== undefined) tags[key] = String(k.interaction[key]);
     if (k.representation && Object.keys(k.representation).length) tags.representation = JSON.stringify(k.representation);
+    if (k.enforceConstraints === true) tags.enforceConstraints = 'true';   // lot M1
     app('entityClass', 'Class', `c_${k.id}`, tags);
     k.relations.forEach((rel, i) => {
       w(2, `<packagedElement xmi:type="uml:Association" xmi:id="${relId(k, i)}" memberEnd="${relId(k, i)}_end ${relId(k, i)}_src">`);

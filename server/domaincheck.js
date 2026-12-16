@@ -184,7 +184,7 @@ function layerInstanciation(ctx) {
     }
     return { layer: L, domain: null, world: null };
   }
-  const world = World.candidate(domain);
+  const world = World.candidate(domain, { checkConstraints: false });   // lot M1 : les contraintes imposées violées sont RAPPORTÉES ci-dessous (le serveur, lui, refuserait de charger)
   const objs = [...world.objects.values()];
   const byClass = {};
   for (const o of objs) byClass[o.classId ?? LEGACY_CLASS] = (byClass[o.classId ?? LEGACY_CLASS] ?? 0) + 1;
@@ -215,31 +215,38 @@ function layerInstanciation(ctx) {
   const out = objs.filter((o) => o.selectable !== false && Math.hypot(o.p[0], o.p[2]) > R);
   if (out.length) L.warn('outside-zone', 'scène instances', `${plural(out.length, 'objet sélectionnable')} hors de la zone navigable (rayon ${R} m) : ${out.slice(0, 5).map((o) => `${o.id} (${Math.round(Math.hypot(o.p[0], o.p[2]) * 10) / 10} m)`).join(', ')}${out.length > 5 ? '…' : ''}`, 'rapprochez-les du centre ou agrandissez la zone (settings.floorRadius) : sinon on ne peut pas les atteindre en marchant');
 
-  // contraintes de classe : évaluées sur chaque instance (le moteur ne les évalue pas : docs/17 § 4)
+  // contraintes de classe : évaluées sur chaque instance (docs/17 § 4). Lot M1 : une contrainte IMPOSÉE (classe déclarante à enforceConstraints) violée
+  // ou non évaluable est une ERREUR « constraint-enforced » (le serveur refuserait de charger la scène) ; une contrainte OBSERVÉE garde ses messages d'avant.
   const engine = viewEngine(world, domain);
   const worldView = engine.worldView();
+  const imposed = new Set([...domain.enforced.values()].flat().map((c) => c.id));
   const groups = new Map();
-  let evaluated = 0, violated = 0, unevaluable = 0;
+  let evaluated = 0, violated = 0, unevaluable = 0, enforcedViolated = 0;
   for (const o of objs) {
     const cls = domain.classOf(o.classId);
+    // la contrainte n°ci de la classe résolue : son identifiant est celui de la classe qui la DÉCLARE (même ordre que resolveClass : de la racine vers la classe)
+    const owners = (cls.chain ?? []).flatMap((id) => (domain.model?.classes.find((k) => k.id === id)?.constraints ?? []).map((_, j) => `${id}.constraints[${j}]`));
     (cls.constraints ?? []).forEach((src, ci) => {
       const r = evalExpr(src, { self: engine.viewOf(o), actor: null, event: null, world: worldView, holder: null }, { maxSteps: 2000 });
       evaluated++;
+      const cid = owners[ci] ?? null, enf = cid !== null && imposed.has(cid);
       const key = `${cls.id}|${ci}|${r.ok ? (r.value === true ? 'ok' : 'ko') : `err:${r.error.code}`}`;
       if (r.ok && r.value === true) return;
-      if (!groups.has(key)) groups.set(key, { cls: cls.id, ci, src, ok: r.ok, value: r.ok ? r.value : null, error: r.ok ? null : formatError(r.error), ids: [] });
+      if (!groups.has(key)) groups.set(key, { cls: cls.id, ci, cid, enf, src, ok: r.ok, value: r.ok ? r.value : null, error: r.ok ? null : formatError(r.error), ids: [] });
       groups.get(key).ids.push(o.id);
       if (r.ok) violated++; else unevaluable++;
+      if (enf) enforcedViolated++;
     });
   }
   for (const g of groups.values()) {
     const ids = `${g.ids.slice(0, 5).join(', ')}${g.ids.length > 5 ? `… (${g.ids.length})` : ''}`;
     const where = `classe ${g.cls} constraints[${g.ci}]`;
-    if (g.ok) L.error('constraint-violated', where, `contrainte « ${g.src} » fausse pour ${plural(g.ids.length, 'instance')} : ${ids}`, 'corrigez la scène ou la contrainte ; le moteur ne l’impose pas (il ne fait que la déclarer)');
+    if (g.enf) L.error('constraint-enforced', `${where} (imposée : ${g.cid})`, `contrainte IMPOSÉE « ${g.src} » ${g.ok ? 'fausse' : `non évaluable (${g.error})`} pour ${plural(g.ids.length, 'instance')} : ${ids} — le serveur refusera de charger cette scène`, 'corrigez la scène (valeurs des instances, générateurs) ou la contrainte');
+    else if (g.ok) L.error('constraint-violated', where, `contrainte « ${g.src} » fausse pour ${plural(g.ids.length, 'instance')} : ${ids}`, 'corrigez la scène ou la contrainte ; le moteur ne l’impose pas (il ne fait que la déclarer)');
     else L.warn('constraint-unevaluable', where, `contrainte « ${g.src} » non évaluable (${g.error}) pour ${plural(g.ids.length, 'instance')} : ${ids}`, 'vérifiez les propriétés citées par l’expression');
   }
-  L.data.constraints = { evaluated, violated, unevaluable };
-  L.summary = `${plural(objs.length, 'objet')} construits (${Object.entries(byClass).map(([k, n]) => `${k} ${n}`).join(', ') || 'aucun'}) ; ${plural(evaluated, 'contrainte')} évaluée(s), ${violated} violée(s)`;
+  L.data.constraints = { evaluated, violated, unevaluable, ...(imposed.size ? { enforced: imposed.size, enforcedViolated } : {}) };
+  L.summary = `${plural(objs.length, 'objet')} construits (${Object.entries(byClass).map(([k, n]) => `${k} ${n}`).join(', ') || 'aucun'}) ; ${plural(evaluated, 'contrainte')} évaluée(s), ${violated} violée(s)${imposed.size ? ` (${plural(imposed.size, 'contrainte imposée', 'contraintes imposées')} : ${enforcedViolated} violation(s))` : ''}`;
   return { layer: L, domain, world };
 }
 

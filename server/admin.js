@@ -139,7 +139,8 @@ export function createAdmin(ctx) {
       case 'a:add': {
         if (msg.obj?.kind === 'model' && !store.models.has(msg.obj.model)) return err(conn, 'ajout refusé : modèle inconnu');
         const r = world.addObject(msg.obj);
-        if (!r.ok) return err(conn, `ajout refusé (${r.reason}${msg.obj?.classId ? ` : classe « ${String(msg.obj.classId).slice(0, 40)} »` : ''})`);
+        if (!r.ok && r.cause === 'constraint') onDeny({ uid: ADMIN_ACTOR.id, obj: null, reason: r.reason, action: 'a:add', cause: 'constraint', constraint: r.constraint });   // lot M1
+        if (!r.ok) return err(conn, `ajout refusé (${r.reason}${msg.obj?.classId ? ` : classe « ${String(msg.obj.classId).slice(0, 40)} »` : ''}${r.cause === 'constraint' ? ` — ${r.detail}` : ''})`);
         toPlayers({ t: 'objAdd', obj: r.obj });
         onScene({ op: 'add', id: r.obj.id, label: r.obj.label, p: r.obj.p, ...(r.obj.classId ? { classId: r.obj.classId } : {}) });
         slog('info', 'admin', `Ajout de ${r.obj.label} (${r.obj.classId ? `classe ${r.obj.classId}, ` : ''}${r.obj.kind === 'model' ? `modèle ${r.obj.model}` : r.obj.shape})`);
@@ -156,6 +157,7 @@ export function createAdmin(ctx) {
         const code = patch.material?.shader?.code;
         const glsl = code === undefined ? { ok: true } : validateGlsl(code);
         const r = world.updateObject(msg.id, patch, ADMIN_ACTOR);
+        if (!r.ok && r.cause === 'constraint') onDeny({ uid: ADMIN_ACTOR.id, obj: msg.id, reason: r.reason, action: 'a:set', cause: 'constraint', constraint: r.constraint });   // lot M1 : contrainte imposée
         if (!r.ok) {
           // refus : l'administrateur voit sa valeur locale revenir à celle du serveur (sinon l'inspecteur mentirait jusqu'au prochain écho)
           send(conn, { t: 'objUpdate', obj: world.publicObject(world.objects.get(msg.id)) });
@@ -342,6 +344,12 @@ export function createAdmin(ctx) {
       startId: world.nextObj, takenIds: new Set(world.objects.keys()), path: `generators[${dom.model.generators.indexOf(decl)}]`, where: `générateur « ${decl.id} »`,
     });
     if (!r.ok) return fail(op, r.errors);
+    // lot M1 : les objets produits (avec ceux qu'on garde) doivent respecter les contraintes IMPOSÉES ; sinon refus AVANT tout changement (aperçu compris)
+    const broken = world.violationsIfAdded(keep, r.instances.map((inst) => instanceToObject(dom.model, inst)));
+    if (broken.length) {
+      onDeny({ uid: ADMIN_ACTOR.id, obj: null, reason: 'invalid', action: 'a:generate', cause: 'constraint', constraint: broken[0].constraint });
+      return fail(op, broken.slice(0, 5).map((v) => ({ path: `generators[${dom.model.generators.indexOf(decl)}]`, msg: v.message, constraint: v.constraint })));
+    }
 
     if (op === 'preview') {
       reply({
@@ -354,7 +362,7 @@ export function createAdmin(ctx) {
     for (const o of removed) removeOne(o.id);
     const added = [];
     for (const inst of r.instances) {
-      const a = world.addObject(instanceToObject(dom.model, inst));
+      const a = world.addObject(instanceToObject(dom.model, inst), { checkConstraints: false });   // lot M1 : l’état FINAL a été contrôlé ci-dessus (un état intermédiaire peut ne pas l’être)
       if (!a.ok) { err(conn, `génération interrompue après ${added.length} objet(s) (${a.reason})`); break; }
       added.push(stripSel(world.objects.get(a.obj.id)));
       addOne(a.obj);

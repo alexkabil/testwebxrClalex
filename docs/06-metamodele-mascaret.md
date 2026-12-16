@@ -1203,3 +1203,35 @@ Aucun casque, téléphone ni tablette réels ; vu à la main dans le navigateur 
 ### 26.3 Non vérifié
 
 **Aucun vrai modèle de langage n’a été interrogé** : les taux de `llm-eval` sur le jeu d’essai (22 % puis 67 %) ne disent rien d’un assistant réel ; la consigne n’a été essayée par aucun. Le domaine produit par l’exemple rejoué a été chargé par le serveur (`DOMAIN=`, données temporaires) et passé au banc complet, mais pas regardé dans un navigateur ni un casque. Le garde-fou « écriture hors du dossier de sortie » est redondant avec le contrôle des identifiants (aucune mutation ne l’atteint).
+
+## 27. Lot M1 : réalisé et écarts (contraintes de classe imposées par le moteur)
+
+**Les `constraints` d'une classe, jusqu'ici analysées et évaluées par le banc d'essai seulement, peuvent être IMPOSÉES par le serveur : opt-in par la classe (`enforceConstraints: true`). Sans cette clé, rien ne change.** Description complète : [09](09-comportements-et-contraintes.md) § 9 ; guide : [chapitre 5](guide/05-environnements-domaines.md) (« Imposer une contrainte »).
+
+### 27.1 Ce qui a été fait
+
+| Élément | Où | Contenu |
+|---|---|---|
+| M2 | `public/js/metamodel.js`, `tools/m2-schema.mjs` | clé de classe `enforceConstraints` (booléen ; gardée seulement si vraie ; avertissement sans contrainte) ; ajoutée à `M2_KEYS.class` et au schéma JSON |
+| Compilation et contrôle | `server/constraints.js` (nouveau), `server/domain.js` | `compileEnforced` (classe → contraintes imposées ; une contrainte est imposée par la classe qui la **déclare**, pour elle et ses filles ; identifiant `Classe.constraints[j]` ; drapeau « lit `world` ») ; `checkConstraints` (évaluation `expr.js`, 2 000 nœuds par contrainte, 100 000 par contrôle ; satisfaite seulement si `true`) ; `Domain.enforced`, `Domain.enforcing` |
+| Monde | `server/world.js` | contrôle sur l'état APRÈS changement, retour exact à l'état d'avant en cas de violation : `setParam` (joueur, agent), `updateObject` (`a:set`, tout le patch), `addObject` (identifiant rendu) ; `violationsIfAdded` (génération, sur un monde à part) ; `assertConstraints` : état initial (constructeur), monde conservé (`candidate` avec `keepFrom`), `world.json` relu (index.js) → `DomainError` (chemin + contrainte) ; option `checkConstraints: false` pour le banc ; vues : celles du moteur en service (`world.views`), sinon un moteur privé |
+| Machines | `server/behavior.js` | à la fin d'un dispatch, contrôle des entités dont une propriété ou l'état a changé (et des contraintes qui lisent `world`) ; violation → annulation comme une action en échec (`action-failed` + `cause`, `constraint`, `entity`) ; diagnostic avec `cause` |
+| Serveur, administration, client | `server/index.js`, `server/admin.js`, `public/js/main.js` | `deny` avec `cause: 'constraint'`, `constraint`, `message` (et `action`, `property` pour un réglage) ; journal (`interaction`, `constraint`, `admin`) ; enregistrement `deny` (joueur, agent, administration, génération) ; génération refusée avant tout changement (aperçu compris) ; démarrage arrêté (code 1) si l'état initial ou `world.json` viole, avec le conseil `DOMAIN_RESET=1` ; le client affiche le message (journal, bulle en casque) |
+| Banc d'essai | `server/domaincheck.js`, `server/domaincheck-model.js`, `server/bench.js` | statique : `constraint-enforced` (erreur, « le serveur refusera de charger ») distinct de `constraint-violated` ; simulation : annulation par contrainte = info `sim-constraint-refusal` ; dynamique : réglages violants prévus par un monde local et rejoués sur le serveur éphémère (`enforced-checked`, `enforced-not-refused`, `enforced-wrongly-refused`) ; part dynamique non jouée si l'état initial viole |
+| XMI | `tools/xmi-lib.mjs` | étiquette `enforceConstraints` de «entityClass» (import, avertissement si illisible, export) ; aller-retour testé |
+| Exemple | `docs/guide/exemples/labo-contraintes.xrm.json` / `.xrs.json` | le laboratoire du guide : contrainte imposée sur `Lentille` (« réglée ⇒ ≤ 25 °C ») avec une machine qui réchauffe la lentille prise, contrainte observée sur `Miroir` ; passe le banc (« ✔ OK », 4 refus prévus et obtenus sur 6 réglages) |
+| Tests | `test/constraints.test.mjs` (**49**), `test/constraints-e2e.test.mjs` (**31**, relancé 3 fois) | `npm test` passe à 44 suites ; script `npm run test:constraints` ; chaque nouveau test échoue sans le code du lot (vérifié sur une copie de l'arbre d'avant le lot, avec les seuls nouveaux tests et l'exemple : unitaire 14 échecs puis arrêt sur exception, e2e 23 échecs sur 31 ; ce qui passe encore, ce sont les cas d'équivalence et d'acceptation) |
+
+### 27.2 Décisions et écarts
+
+- **Forme de l'opt-in** : une clé **de classe** plutôt qu'un drapeau par contrainte (qui aurait changé le format texte des contraintes, l'XMI et le schéma) ou un réglage de domaine (trop grossier) — raisons détaillées en [09](09-comportements-et-contraintes.md) § 9.1.
+- **Refus prudent** : une contrainte imposée **non évaluable** (erreur de type, budget) compte comme violée — le banc d'essai, lui, n'en fait qu'un avertissement pour une contrainte observée.
+- **État initial** : refus au chargement (comme un modèle invalide), y compris un `world.json` sauvegardé qui violerait une contrainte devenue imposée (le serveur s'arrête et conseille `DOMAIN_RESET=1`). Le contrôle est fait par `World` (constructeur, `candidate`), pas par `loadDomainDocs` : `npm run derive -- --verify` ne le voit pas.
+- **Raisons de refus** : un réglage refusé garde la raison `invalid` (la valeur ne convient pas) ; une transition, `action-failed` ; la cause est dans le champ `cause`. Champs ajoutés **seulement** quand un domaine impose une contrainte (règle « on n'ajoute que si un domaine le déclare »).
+- **Génération** : l'état final est contrôlé sur un monde à part, puis les objets sont ajoutés **sans** recontrôle un à un (un état intermédiaire peut violer une contrainte qui lit `world`) ; **annuler / rétablir** une génération n'est pas recontrôlé.
+- **Agents** : ils ne prévoient pas les contraintes imposées (ils essaient, sont refusés comme un joueur, et écartent l'objet comme pour tout refus).
+- **Équivalence** : aucune attente de test existante modifiée ; sans `enforceConstraints`, aucun contrôle n'a lieu (`Domain.enforcing` faux).
+
+### 27.3 Non vérifié
+
+L'affichage du refus côté joueur (journal, bulle en casque) et le message dans l'interface d'administration n'ont été vus **ni dans un navigateur ni dans un casque** (vérifiés par les messages du protocole seulement). Coût du contrôle sous charge non mesuré (en particulier une contrainte qui lit `world` sur beaucoup d'objets). Étiquette XMI jamais lue depuis un vrai modeleur UML.

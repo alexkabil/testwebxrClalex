@@ -23,9 +23,10 @@ import { checkStatic, buildReport, LAYER_IDS, DYNAMIC_LAYERS, Layer } from './do
 import { sceneFileFor } from './domain.js';
 import { boundedReader } from './domainlib.js';
 import { candidateValues } from './agents.js';
+import { World } from './world.js';
 import { hash32 } from '../public/js/prng.js';
 import { declarationFields, recordedDevice, capsFor, simulatedDevice, simulatedLocomotion, kindLabel } from '../public/js/system.js';
-import { getPropValue, ROLE, actionsOf, interactionFor, hasDeviceInteraction, representationFor, hasDeviceRepresentation, missingCaps, stepNeeds, deviceFitness } from '../public/js/metamodel.js';
+import { getPropValue, setPropValue, ROLE, actionsOf, interactionFor, hasDeviceInteraction, representationFor, hasDeviceRepresentation, missingCaps, stepNeeds, deviceFitness } from '../public/js/metamodel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_ENTRY = path.join(ROOT, 'server', 'index.js');
@@ -331,6 +332,87 @@ async function dynBehaviors({ port, L, ctx, helpers, admin }) {
   L.data.dynamic = { server: rows, note: `protocole réel joué sur ${plural(rows.length, 'objet')} (une classe à machine chacun)` };
 }
 
+/**
+ * Lot M1 : contraintes IMPOSÉES (enforceConstraints), côté serveur. Pour un objet de chaque classe à contrainte imposée : un joueur le prend puis règle chaque
+ * propriété qu'il peut écrire avec des valeurs candidates ; un monde LOCAL (copie de l'objet tel que le serveur l'a diffusé) dit si la valeur violerait
+ * une contrainte imposée. Le serveur doit refuser (deny, cause « constraint ») EXACTEMENT ces réglages-là, et accepter les autres.
+ */
+/** Au plus n valeurs RÉPARTIES sur la liste (les bornes comprises), pour atteindre les deux bouts d’un intervalle. */
+const spread = (list, n) => (list.length <= n ? list : Array.from({ length: n }, (_, i) => list[Math.round((i * (list.length - 1)) / (n - 1))]));
+async function dynConstraints({ port, L, ctx, admin, helpers }) {
+  const dom = ctx.domain;
+  if (!dom?.enforcing) return;
+  const s0 = await stateOf(port);
+  const picks = new Map();
+  for (const o of s0.objects) if (o.classId && o.selectable !== false && dom.enforced.has(o.classId) && !picks.has(o.classId)) picks.set(o.classId, o.id);
+  if (!picks.size) { L.info('enforced-no-object', 'contraintes imposées', 'aucune instance sélectionnable d’une classe à contrainte imposée : le refus n’est pas joué sur le serveur'); return; }
+  const local = World.candidate(dom, { checkConstraints: false });   // le monde initial, sans contrôle : on y reporte chaque réglage pour prévoir la réponse du serveur
+  const c = new SimClient(port, { name: 'BancContraintes' });
+  await c.ready;
+  const rows = [];
+  try {
+    for (const [cid, oid] of [...picks].slice(0, 6)) {
+      const where = `contraintes imposées — classe ${cid}, objet ${oid}`;
+      let i = c.mark(); c.send({ t: 'select', id: oid }); await c.barrier();
+      const deny = c.since(i).find((m) => m.t === 'deny');
+      if (deny) { L.info('enforced-select-denied', where, `objet non pris (${deny.reason}${deny.cause ? ` / ${deny.cause}` : ''}) : réglages non joués`); continue; }
+      const heldRoles = c.welcome.effectiveRoles ?? c.welcome.roles ?? [];
+      const cls = c.welcome.domain?.classes?.[cid];
+      const props = (cls?.properties ?? []).filter((q) => q.writableBy?.some((r) => heldRoles.includes(r)) && !q.editableOn?.length).slice(0, 6)
+        .map((p) => dom.classOf(cid).properties.find((q) => q.name === p.name)).filter(Boolean);
+      const tried = [];
+      // le monde local suit l'objet tel que le serveur l'a diffusé ; prédiction : la valeur violerait-elle une contrainte imposée ?
+      const follow = () => {
+        const server = (c.since(0, 'objUpdate').filter((m) => m.obj.id === oid).at(-1)?.obj) ?? c.welcome.objects.find((o) => o.id === oid);
+        const lo = local.objects.get(oid);
+        if (!lo || !server) return null;
+        if (server.values) lo.values = JSON.parse(JSON.stringify(server.values));
+        if (server.exp) lo.exp = JSON.parse(JSON.stringify(server.exp));
+        return lo;
+      };
+      const predict = (lo, prop, v) => {
+        const before = getPropValue(lo, prop);
+        setPropValue(lo, prop, v);
+        const x = local.constraintViolations({ focus: new Set([oid]) })[0] ?? null;
+        setPropValue(lo, prop, before);
+        return x;
+      };
+      const attempt = async (prop, v, expect) => {
+        const i2 = c.mark(); c.send({ t: 'setParam', id: oid, key: prop.name, value: v }); await c.barrier();
+        const got = c.since(i2);
+        const refused = got.find((m) => m.t === 'deny' && m.cause === 'constraint');
+        const other = got.find((m) => m.t === 'deny' && m.cause !== 'constraint');
+        tried.push({ property: prop.name, value: v, expectDenied: !!expect, denied: !!refused, constraint: refused?.constraint ?? null });
+        if (expect && !refused) L.error('enforced-not-refused', `${where} propriété ${prop.name}`, `la valeur ${J(v)} viole ${expect.constraint} mais le serveur l’a ${other ? `refusée pour une autre raison (${other.reason})` : 'ACCEPTÉE'}`, 'le serveur doit refuser tout réglage qui viole une contrainte imposée (cause « constraint »)');
+        else if (!expect && refused) L.error('enforced-wrongly-refused', `${where} propriété ${prop.name}`, `la valeur ${J(v)} ne viole aucune contrainte imposée selon le modèle, mais le serveur l’a refusée (${refused.constraint})`, 'le serveur et le modèle doivent évaluer les contraintes de la même façon');
+      };
+      // à chaque tour : (1) toutes les valeurs candidates qui VIOLERAIENT dans l'état courant (refus attendu : l'état ne change pas), puis (2) UN réglage
+      // permis (propriété suivante) pour changer d'état — ainsi une contrainte qui lie deux propriétés (réglée ⇒ température ≤ 25) est atteinte. Borné.
+      let budget = 40;
+      for (let round = 0; round <= props.length && budget > 0; round++) {
+        for (const prop of props) for (const v of spread(candidateValues(prop), 6)) {
+          const lo = follow(); if (!lo || budget <= 0) break;
+          if (JSON.stringify(getPropValue(lo, prop)) === JSON.stringify(v)) continue;
+          const x = predict(lo, prop, v);
+          if (x && !tried.some((t) => t.property === prop.name && J(t.value) === J(v) && t.expectDenied && t.round === round)) { budget--; await attempt(prop, v, x); tried.at(-1).round = round; }
+        }
+        const prop = props[round];
+        if (!prop) break;
+        const lo = follow(); if (!lo) break;
+        const v = spread(candidateValues(prop), 6).find((x) => JSON.stringify(getPropValue(lo, prop)) !== JSON.stringify(x) && !predict(lo, prop, x));
+        if (v !== undefined && budget-- > 0) await attempt(prop, v, null);
+      }
+      i = c.mark(); c.send({ t: 'deselect', id: oid }); await c.barrier();
+      rows.push({ class: cid, object: oid, tried });
+    }
+  } finally { await c.close(); }
+  admin.send({ t: 'a:reset' });
+  await helpers.sleep(150);
+  const n = rows.reduce((a, r) => a + r.tried.length, 0), refused = rows.reduce((a, r) => a + r.tried.filter((t) => t.denied).length, 0);
+  L.info('enforced-checked', 'contraintes imposées', `${plural(n, 'réglage')} joué(s) sur ${plural(rows.length, 'objet')} : ${refused} refusé(s) pour contrainte imposée, exactement ceux que le modèle prévoit${rows.some((r) => r.tried.some((t) => t.expectDenied)) ? '' : ' (aucune valeur candidate ne violait de contrainte : refus non observé)'}`);
+  L.data.dynamic = { ...(L.data.dynamic ?? {}), enforced: rows };
+}
+
 /** Appareils : des clients qui déclarent chacun une classe d’appareil et un mode ; la même batterie d’actions ; AUCUNE différence ne doit apparaître. */
 const DEVICE_COMBOS = [['computer', 'desktop'], ['smartphone', 'desktop'], ['tablet', 'desktop'], ['xr-headset', 'vr'], ['xr-headset', 'ar'], ['other', 'desktop']];
 async function dynDevices({ port, L, helpers, admin, ctx }) {
@@ -490,10 +572,13 @@ export async function runBench(docs, { layers = LAYER_IDS, onProgress = () => {}
   const notes = [];
   let sandboxInfo = null;
   const needDyn = dynamic && ctx.domain && wanted.some((id) => DYNAMIC_LAYERS.includes(id) || id === 'comportements');
+  // lot M1 : un état initial qui viole une contrainte IMPOSÉE empêche le serveur de démarrer : la part dynamique n’est pas jouée (l’erreur est dans « instanciation »)
+  const enforcedBroken = !!byId.get('instanciation')?.findings.some((f) => f.code === 'constraint-enforced');
+  if (needDyn && enforcedBroken) for (const id of ['comportements', ...DYNAMIC_LAYERS]) if (wanted.includes(id) && !byId.get(id).skipped) byId.get(id).info('dynamic-skipped', 'serveur éphémère', 'part dynamique non jouée : l’état initial viole une contrainte imposée (le serveur refuserait de démarrer)');
   if (dynamic && !ctx.domain && wanted.some((id) => DYNAMIC_LAYERS.includes(id))) {
     for (const id of DYNAMIC_LAYERS) if (wanted.includes(id) && !byId.get(id).skipped) byId.get(id).info('dynamic-skipped', 'serveur éphémère', 'part dynamique non jouée : le domaine ne s’instancie pas');
   }
-  if (needDyn) {
+  if (needDyn && !enforcedBroken) {
     const ctl = new AbortController();
     const onAbort = () => ctl.abort(signal.reason ?? 'cancel');
     if (signal) { if (signal.aborted) ctl.abort(signal.reason ?? 'cancel'); else signal.addEventListener('abort', onAbort, { once: true }); }
@@ -518,6 +603,7 @@ export async function runBench(docs, { layers = LAYER_IDS, onProgress = () => {}
         try { await fn({ ...base, L }); } catch (e) { if (e instanceof BenchAbort) throw e; L.error('dynamic-crashed', 'serveur éphémère', `la part dynamique a échoué : ${e.message}`, 'voir le journal du serveur éphémère'); }
       };
       await run('comportements', 'comportements : protocole réel sur le serveur éphémère', dynBehaviors);
+      if (ctx.domain?.enforcing) await run('instanciation-dyn', 'contraintes imposées : réglages refusés par le serveur éphémère', dynConstraints, 'instanciation');
       if (wantsProc && injected) await run('procedures', 'procédures : exécution par des participants simulés', dynProcedures);
       await run('agents', 'agents : observation de chaque classe', dynAgents);
       await run('appareils', 'appareils : même batterie d’actions pour chaque classe d’appareil et mode', dynDevices);

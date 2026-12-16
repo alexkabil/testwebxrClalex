@@ -426,9 +426,12 @@ net
     const device = m.cause === 'device' && Array.isArray(m.roles) ? m.roles.map((r) => `${r.role} : réservé à ${(r.deviceKinds ?? []).map((k) => KIND_LABEL[k] ?? k).join(', ')}`).join(' ; ') : '';
     // lot C : refus dû à la CAPACITÉ de l'appareil (Property.editableOn) : on dit laquelle manque
     const cap = m.cause === 'capability' && Array.isArray(m.needs) ? `« ${String(m.property ?? '').slice(0, 40)} » exige ${m.needs.slice(0, 8).map((c) => String(c).slice(0, 30)).join(' + ')}, que cet appareil n’a pas` : '';
+    // lot M1 : refus dû à une contrainte IMPOSÉE du domaine : le message du serveur dit laquelle (texte borné, affiché tel quel, jamais interprété)
+    const rule = m.cause === 'constraint' && typeof m.message === 'string' ? m.message.slice(0, 300) : '';
+    if (rule) log('warn', 'interaction', `Refusé : ${rule}`, { send: false });
     if (device) log('warn', 'interaction', `Action « ${m.action} » refusée : ${device}`, { send: false });
     if (cap) log('warn', 'interaction', `Réglage refusé : ${cap}`, { send: false });
-    if (renderer.xr.isPresenting) hud.toast('warn', `${REASONS[m.reason] || m.reason}${owner ? ` (${owner})` : ''}${device ? ` — ${device}` : ''}${cap ? ` — ${cap}` : ''}`);
+    if (renderer.xr.isPresenting) hud.toast('warn', `${REASONS[m.reason] || m.reason}${owner ? ` (${owner})` : ''}${device ? ` — ${device}` : ''}${cap ? ` — ${cap}` : ''}${rule ? ` — ${rule}` : ''}`);
   })
   .on('event', (m) => {
     const e = m.e;

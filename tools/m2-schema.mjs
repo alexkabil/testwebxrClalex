@@ -166,7 +166,9 @@ export function buildDomainSchema() {
         id: id(), name: text(M2_BOUNDS.name), extends: idOrNull(ref('classe')), abstract: { type: 'boolean' }, stereotypes: idList(M_LIMITS.stereotypes),
         properties: listOf(M_LIMITS.properties, 'property'), relations: listOf(M_LIMITS.relations, 'relation'),
         representation: { $ref: '#/$defs/representation' }, interaction: { $ref: '#/$defs/interaction' }, machine: idOrNull(ref('machine')),
-        constraints: exprList('invariants (self = l’instance)'), description: text(M_LIMITS.text),
+        constraints: exprList('invariants (self = l’instance)'),
+        enforceConstraints: { type: 'boolean', description: 'lot M1 : le moteur IMPOSE les contraintes déclarées par cette classe (refus de tout changement qui en violerait une) ; absent = observées seulement' },
+        description: text(M_LIMITS.text),
       }, { required: ['id'] }),
       property: object('property', {
         name: id(), type: enumOf(PROPERTY_TYPES),

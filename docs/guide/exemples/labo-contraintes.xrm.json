@@ -1,0 +1,46 @@
+{
+  "format": "xr-vem-domain", "version": 1, "id": "labo-contraintes", "name": "Laboratoire (contraintes imposées)",
+  "description": "Le laboratoire du guide avec une contrainte IMPOSÉE (lot M1) : une lentille réglée ne dépasse jamais 25 °C. La main qui la prend la réchauffe de 3 °C (machine Chauffe). Le miroir garde une contrainte seulement observée.",
+  "organisation": {
+    "roles": [
+      { "id": "Participant", "actorKind": "any" },
+      { "id": "Editeur", "actorKind": "human" },
+      { "id": "Admin", "actorKind": "human" },
+      { "id": "Moniteur", "actorKind": "human" }
+    ],
+    "procedures": []
+  },
+  "classes": [
+    { "id": "Entite", "abstract": true, "properties": [
+        { "name": "regle", "type": "bool", "label": "Réglée", "default": false, "writableBy": ["Participant", "Admin"] },
+        { "name": "temperature", "type": "float", "label": "Température", "unit": "°C", "range": [-10, 40], "default": 20, "writableBy": ["Participant", "Admin"] } ] },
+    { "id": "Lentille", "extends": "Entite", "machine": "Chauffe",
+      "representation": { "shape": "sphere", "s": 0.3, "material": { "color": "#9fd8ff", "opacity": 0.6 } },
+      "constraints": ["self.regle implies self.temperature <= 25"], "enforceConstraints": true,
+      "description": "Une lentille réglée reste à 25 °C au plus : le serveur refuse tout changement qui l’en ferait sortir." },
+    { "id": "Miroir", "extends": "Entite",
+      "representation": { "shape": "box", "s": 0.4, "material": { "color": "#cfd8dc" } },
+      "constraints": ["self.temperature <= 30"],
+      "description": "Contrainte observée seulement : le banc d’essai la vérifie sur la scène, le serveur ne l’impose pas." }
+  ],
+  "machines": [
+    { "id": "Chauffe", "initial": "Libre", "status": "active",
+      "description": "Sélection exclusive ; la main réchauffe la lentille de 3 °C quand on la prend, elle refroidit d’autant quand on la pose.",
+      "states": [ { "name": "Libre" }, { "name": "Tenu" } ],
+      "transitions": [
+        { "from": "Libre", "to": "Tenu", "on": "user.select", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": "event.user" },
+            { "kind": "setProperty", "target": "self.temperature", "value": "{{self.temperature + 3}}" } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.select", "guard": "self.holder = event.user", "effect": [ { "kind": "refuse", "reason": "already-selected" } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.select", "effect": [ { "kind": "refuse", "reason": "busy", "owner": "self.holder" } ] },
+        { "from": "Tenu", "to": "Libre", "on": "user.deselect", "guard": "self.holder = event.user", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": null },
+            { "kind": "setProperty", "target": "self.temperature", "value": "{{self.temperature - 3}}" } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-owner", "owner": "self.holder" } ] },
+        { "from": "Libre", "to": "Libre", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-selected" } ] },
+        { "from": "Tenu", "to": "Libre", "on": "user.leave", "guard": "self.holder = event.user", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": null },
+            { "kind": "setProperty", "target": "self.temperature", "value": "{{self.temperature - 3}}" } ] }
+      ] }
+  ]
+}
