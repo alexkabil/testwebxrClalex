@@ -47,7 +47,7 @@ export const TAGS = {
   topologicalproperty: ['axis'],
   composition: [], physicallylinked: [],
   xrmachine: ['status', 'description'],
-  xrdomain: ['domainId', 'displayName', 'description', 'interactionByDevice'],
+  xrdomain: ['domainId', 'displayName', 'description', 'interactionByDevice', 'representationByDevice'],
 };
 
 /* ====================================================================== outils */
@@ -798,6 +798,15 @@ function convertInner(input, opts, report) {
       else report.warn('interaction', 'étiquette interactionByDevice : un objet JSON { classe d’appareil : réglages } est attendu : ignorée', 'modèle');
     } catch { report.warn('interaction', 'étiquette interactionByDevice : JSON invalide : ignorée', 'modèle'); }
   }
+  // lot E : représentation (qualité du rendu) par classe d'appareil : même traitement, étiquette « representationByDevice » (un JSON borné, validé et réparé de la même façon)
+  const rbd = tagOf(domApp, 'representationByDevice');
+  if (rbd !== undefined) {
+    try {
+      const o = JSON.parse(String(rbd).slice(0, 8000));
+      if (isObj(o)) domain.representation = { byDevice: o };
+      else report.warn('representation', 'étiquette representationByDevice : un objet JSON { classe d’appareil : réglages } est attendu : ignorée', 'modèle');
+    } catch { report.warn('representation', 'étiquette representationByDevice : JSON invalide : ignorée', 'modèle'); }
+  }
 
   /* ---------- 11. validation : le domaine produit est TOUJOURS valide ---------- */
   const result = repairAndValidate(domain, report);
@@ -1049,7 +1058,7 @@ export function domainToXmi(domainInput) {
     app('xrMachine', 'StateMachine', `sm_${m.id}`, { status: m.status });
   }
   w(1, '</uml:Model>');
-  app('xrDomain', 'Model', 'model', { domainId: d.id, displayName: d.name, description: d.description, interactionByDevice: d.interaction?.byDevice && Object.keys(d.interaction.byDevice).length ? JSON.stringify(d.interaction.byDevice) : undefined });
+  app('xrDomain', 'Model', 'model', { domainId: d.id, displayName: d.name, description: d.description, interactionByDevice: d.interaction?.byDevice && Object.keys(d.interaction.byDevice).length ? JSON.stringify(d.interaction.byDevice) : undefined, representationByDevice: d.representation?.byDevice && Object.keys(d.representation.byDevice).length ? JSON.stringify(d.representation.byDevice) : undefined });
   out.push(...stereos);
   w(0, '</xmi:XMI>');
   return `${out.join('\n')}\n`;

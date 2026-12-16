@@ -247,7 +247,7 @@ export class World {
       }
     }
     for (const [prop, v] of writes) {
-      if (!this.domain.mayWrite(actor, prop)) return { ok: false, reason: 'forbidden', detail: `${prop.name} : réservée aux rôles ${prop.writableBy.join(', ') || '(aucun)'}` };
+      if (!this.mayWrite(actor, prop)) return { ok: false, reason: 'forbidden', detail: `${prop.name} : réservée aux rôles ${prop.writableBy.join(', ') || '(aucun)'}` };
       if (cls.lenient) continue;
       const c = checkValue(prop, v);
       if (!c.ok) return { ok: false, reason: 'invalid', detail: `${prop.name} : ${c.error}` };
@@ -493,6 +493,15 @@ export class World {
     return { ...actor, roles };
   }
 
+  /**
+   * Lot E : les rôles EFFECTIFS de l'acteur, pour `Property.writableBy` : EXACTEMENT ceux de `allowedActions` — rôles de session + affectations de la scène (`withAssignments`),
+   * puis le filtre du genre (humain / agent) et de l'appareil (`Role.deviceKinds`, lot B) de `Domain.rolesOf`. Sans domaine : les rôles de la référence, tels quels.
+   */
+  effectiveRolesOf(actor) { return this.domain.rolesOf(this.withAssignments(actor)); }
+
+  /** Lot E : `Property.writableBy`, appliqué aux rôles effectifs (voir effectiveRolesOf) : la même résolution que `mayDo`. La règle du propriétaire et `editableOn` restent des contrôles à part. */
+  mayWrite(actor, prop) { return this.domain.mayWrite(this.withAssignments(actor), prop); }
+
   /** `Role.allowedActions` (lot 2) : l'acteur — joueur, agent ou interface — peut-il faire cette action ? Rôles de session + affectations de la scène ; voir Domain.mayDo. */
   mayDo(actor, action) { return !this.domain.active || this.domain.mayDo(this.withAssignments(actor), action); }
 
@@ -523,7 +532,7 @@ export class World {
     const cls = this.classOf(o);
     const prop = cls.properties.find((p) => p.name === key);
     if (!prop) return { ok: false, reason: 'invalid' };
-    if (!this.domain.mayWrite(actor, prop)) return { ok: false, reason: 'forbidden', detail: `${prop.name} : réservée aux rôles ${prop.writableBy.join(', ') || '(aucun)'}` };
+    if (!this.mayWrite(actor, prop)) return { ok: false, reason: 'forbidden', detail: `${prop.name} : réservée aux rôles ${prop.writableBy.join(', ') || '(aucun)'}` };
     // lot C : `Property.editableOn` — exige des capacités de l'appareil DÉCLARÉ. Vérifié APRÈS le droit de rôle : la cause « capability » n'est donnée que si le rôle l'aurait permis.
     // Une restriction, jamais un droit : sans appareil déclaré (client ancien) ou sans la capacité, refus ; un agent ou une interface n'ont pas d'appareil (comme avant).
     const ed = this.domain.mayEditOn(actor, prop);

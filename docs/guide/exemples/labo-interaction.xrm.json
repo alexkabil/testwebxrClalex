@@ -3,7 +3,7 @@
   "version": 1,
   "id": "labo-interaction",
   "name": "Laboratoire (interaction par appareil)",
-  "description": "Variante de « labo-appareils » (lot C) : l’interaction s’ADAPTE à l’appareil DÉCLARÉ. Sur smartphone : info-bulle (1,4 fois) et pupitre (1,4 fois) plus grands, pas de retour de survol ni de « morph », regard plus rapide. Dans un casque : info-bulle un peu plus grande, pupitre plus bas, marche ralentie. La « Note » d’une lentille n’est modifiable que depuis un appareil qui a un clavier (text-input). Rien de tout cela ne donne un droit : l’appareil est déclaré par le client.",
+  "description": "Variante de « labo-appareils » : l’interaction (lot C) et le RENDU (lot E) s’ADAPTENT à l’appareil DÉCLARÉ. Smartphone : info-bulle et pupitre plus grands, pas de survol ni de « morph », matériaux sans reflets, résolution plafonnée, pas de clips. Tablette : matériaux sans reflets. Casque : pupitre plus bas, marche ralentie, résolution VR à 80 %. La « Note » n’est modifiable que depuis un appareil qui a un clavier (text-input). Rien ne donne un droit : l’appareil est déclaré par le client.",
   "organisation": {
     "roles": [
       {
@@ -113,7 +113,6 @@
           "label": "Note",
           "default": "",
           "writableBy": [
-            "Participant",
             "Operateur",
             "Admin"
           ],
@@ -130,8 +129,12 @@
         "shape": "sphere",
         "s": 0.3,
         "material": {
+          "type": "physical",
           "color": "#9fd8ff",
-          "opacity": 0.6
+          "opacity": 0.6,
+          "metalness": 0.1,
+          "roughness": 0.08,
+          "clearcoat": 1
         }
       }
     },
@@ -141,8 +144,15 @@
       "representation": {
         "shape": "box",
         "s": 0.4,
+        "category": "animated",
         "material": {
-          "color": "#cfd8dc"
+          "color": "#cfd8dc",
+          "metalness": 0.9,
+          "roughness": 0.15
+        },
+        "anim": {
+          "spin": { "on": true, "speed": 25 },
+          "bob": { "on": true, "amp": 0.08, "freq": 0.3 }
         }
       }
     }
@@ -219,6 +229,25 @@
       },
       "casque-mains": {
         "tooltipScale": 1.5
+      }
+    }
+  },
+  "representation": {
+    "byDevice": {
+      "smartphone": {
+        "maxPixelRatio": 1,
+        "materials": "light",
+        "animations": "reduced"
+      },
+      "tablet": {
+        "maxPixelRatio": 1.5,
+        "materials": "light"
+      },
+      "xr-headset": {
+        "xrScale": 0.8
+      },
+      "casque-mains": {
+        "animations": "reduced"
       }
     }
   }

@@ -9,7 +9,7 @@ Cette carte sert à **éviter de relire tout le dépôt** (≈ 1,1 Mo de code, 6
 | Besoin | Commande |
 |---|---|
 | Lancer (HTTPS `8443`, HTTP/monitoring `8080`) | `npm start` (`DOMAIN=<fichier>.xrm.json` pour charger un domaine) |
-| Tous les tests (35 suites, plusieurs minutes) | `npm test` — sort en 0 si tout est vert |
+| Tous les tests (39 suites, plusieurs minutes) | `npm test` — sort en 0 si tout est vert |
 | Une suite | `node test/<nom>.test.mjs` ; scripts `test:*` dans `package.json` |
 | Matrice des droits, banc d'essai, génération, import XMI, dérivation | `npm run roles`, `npm run bench`, `npm run generate`, `npm run xmi`, `npm run derive` |
 | Documentation HTML (hors Git, dans `docs-html/`) | `npm run docs` |

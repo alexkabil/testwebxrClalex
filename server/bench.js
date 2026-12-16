@@ -25,7 +25,7 @@ import { boundedReader } from './domainlib.js';
 import { candidateValues } from './agents.js';
 import { hash32 } from '../public/js/prng.js';
 import { declarationFields, recordedDevice, capsFor, simulatedDevice, simulatedLocomotion, kindLabel } from '../public/js/system.js';
-import { getPropValue, ROLE, actionsOf, interactionFor, hasDeviceInteraction, missingCaps, stepNeeds, deviceFitness } from '../public/js/metamodel.js';
+import { getPropValue, ROLE, actionsOf, interactionFor, hasDeviceInteraction, representationFor, hasDeviceRepresentation, missingCaps, stepNeeds, deviceFitness } from '../public/js/metamodel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_ENTRY = path.join(ROOT, 'server', 'index.js');
@@ -346,7 +346,8 @@ async function dynDevices({ port, L, helpers, admin, ctx }) {
       if (mode !== 'desktop') { c.send({ t: 'mode', mode, ...declarationFields(kind, mode) }); await c.barrier(); }
       const obj = c.welcome.objects.find((o) => o.id === target.id) ?? target;
       const cls = c.welcome.domain?.classes?.[obj.classId ?? 'Legacy'];
-      const prop = cls?.properties?.find((p) => p.writableBy?.some((r) => (c.welcome.roles ?? []).includes(r)));
+      const heldRoles = c.welcome.effectiveRoles ?? c.welcome.roles ?? [];   // lot E : les rôles EFFECTIFS (scène + appareil), comme le serveur les lit pour writableBy
+      const prop = cls?.properties?.find((p) => p.writableBy?.some((r) => heldRoles.includes(r)));
       const value = prop ? candidateValues(prop).find((v) => JSON.stringify(v) !== JSON.stringify(getPropValue(obj, prop))) : undefined;
       const outcome = async (label, msg) => {
         const i = c.mark(); c.send(msg); await c.barrier();
@@ -360,7 +361,7 @@ async function dynDevices({ port, L, helpers, admin, ctx }) {
       const declaredCaps = capsFor(kind, mode);   // les capacités que ce client simulé a déclarées (declarationFields les prend de capsFor)
       const capChecks = [];
       for (const p of cls?.properties ?? []) {
-        if (!p.editableOn?.length || !p.writableBy?.some((r) => (c.welcome.roles ?? []).includes(r))) continue;
+        if (!p.editableOn?.length || !p.writableBy?.some((r) => heldRoles.includes(r))) continue;
         const v = candidateValues(p).find((x) => JSON.stringify(x) !== JSON.stringify(getPropValue(obj, p)));
         if (v === undefined) continue;
         const i = c.mark(); c.send({ t: 'setParam', id: target.id, key: p.name, value: v }); await c.barrier();
@@ -371,7 +372,7 @@ async function dynDevices({ port, L, helpers, admin, ctx }) {
       steps.push(await outcome('hover', { t: 'hover', ids: [target.id] }), await outcome('deselect', { t: 'deselect', id: target.id }));
       const st = await stateOf(port);
       const me = st.users.find((u) => u.id === c.id);
-      sigs.push({ kind, mode, actions: c.welcome.actions ?? 'tout', roles: c.welcome.roles, canEdit: c.welcome.canEdit, steps, recorded: recordedDevice(me), caps: declaredCaps, capChecks, served: perms.length ? (perms.at(-1).interaction ?? {}) : (c.welcome.interaction ?? {}) });
+      sigs.push({ kind, mode, actions: c.welcome.actions ?? 'tout', roles: c.welcome.roles, canEdit: c.welcome.canEdit, steps, recorded: recordedDevice(me), caps: declaredCaps, capChecks, served: perms.length ? (perms.at(-1).interaction ?? {}) : (c.welcome.interaction ?? {}), servedRepresentation: perms.length ? (perms.at(-1).representation ?? {}) : (c.welcome.representation ?? {}) });
     } finally { await c.close(); }
     admin.send({ t: 'a:reset' });
     await sleep(150);
@@ -386,6 +387,11 @@ async function dynDevices({ port, L, helpers, admin, ctx }) {
       const expected = interactionFor(ctx.model, { kind: s.kind, caps: s.caps });
       if (J(expected) !== J(s.served)) L.error('device-interaction-mismatch', `appareil ${s.kind}/${s.mode}`, `le serveur sert ${J(s.served)} alors que le modèle donne ${J(expected)} pour cet appareil`, 'le serveur et le modèle doivent résoudre interaction.byDevice de la même façon');
     } else if (J(s.served) !== '{}') L.error('device-interaction-unexpected', `appareil ${s.kind}/${s.mode}`, `le serveur sert des réglages d'interaction (${J(s.served)}) alors que le modèle n'en déclare aucun`, 'sans interaction.byDevice, rien ne doit être servi');
+    // lot E : de même pour la qualité du rendu servie (representation.byDevice) ; un rendu local, jamais un droit
+    if (ctx.model && hasDeviceRepresentation(ctx.model)) {
+      const expectedR = representationFor(ctx.model, { kind: s.kind, caps: s.caps });
+      if (J(expectedR) !== J(s.servedRepresentation)) L.error('device-representation-mismatch', `appareil ${s.kind}/${s.mode}`, `le serveur sert ${J(s.servedRepresentation)} alors que le modèle donne ${J(expectedR)} pour cet appareil`, 'le serveur et le modèle doivent résoudre representation.byDevice de la même façon');
+    } else if (J(s.servedRepresentation) !== '{}') L.error('device-representation-unexpected', `appareil ${s.kind}/${s.mode}`, `le serveur sert des réglages de représentation (${J(s.servedRepresentation)}) alors que le modèle n'en déclare aucun`, 'sans representation.byDevice, rien ne doit être servi');
     for (const k of s.capChecks) {
       if (k.expectDenied !== k.denied) L.error('device-capability-mismatch', `appareil ${s.kind}/${s.mode} propriété ${k.property}`, k.expectDenied ? `la propriété exige ${k.needs.join(' + ')}, que cet appareil n'a pas : le serveur aurait dû refuser (forbidden / capability)` : `la propriété exige ${k.needs.join(' + ')}, que cet appareil a : le serveur l'a refusée à tort (forbidden / capability)`, 'le serveur applique Property.editableOn d\'après les capacités déclarées');
     }

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  validateDomain, validateScene, resolveClass, instantiate, buildWorld, legacyClass, describeClass, effectiveRoles, canWriteProp, mayDo, actionsOf, CONTROLLED_ACTIONS, interactionFor, hasDeviceInteraction, missingCaps,
+  validateDomain, validateScene, resolveClass, instantiate, buildWorld, legacyClass, describeClass, effectiveRoles, canWriteProp, mayDo, actionsOf, CONTROLLED_ACTIONS, interactionFor, hasDeviceInteraction, missingCaps, representationFor, hasDeviceRepresentation,
 } from '../public/js/metamodel.js';
 import { LEGACY_CLASS, defaultObject, sanitizeObject } from '../public/js/shared.js';
 import { validateGeneratorDecl, expandScene, expandedScene, describeGenerators } from './generators.js';
@@ -123,6 +123,12 @@ export class Domain {
 
   /** Lot C : les réglages d'interaction servis à un appareil DÉCLARÉ (`{ kind, caps }` ; `null` : aucun). Partiels et bornés ; `{}` sans `byDevice` : le comportement d'avant. */
   interactionFor(system) { return this.active ? interactionFor(this.model, system) : {}; }
+
+  /** Lot E : ce domaine déclare-t-il des réglages de représentation (qualité du rendu) par appareil (`representation.byDevice`) ? */
+  hasDeviceRepresentation() { return hasDeviceRepresentation(this.model); }
+
+  /** Lot E : les réglages de représentation servis à un appareil DÉCLARÉ (`{ kind, caps }` ; `null` : aucun). Même résolution que l'interaction ; partiels et bornés ; `{}` sans `byDevice` : le rendu d'avant. */
+  representationFor(system) { return this.active ? representationFor(this.model, system) : {}; }
 
   /** Les rôles restreints du domaine (liste non vide), pour le journal de démarrage : [{ id, count, known }]. */
   restrictedRoles() {

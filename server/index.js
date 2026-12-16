@@ -323,8 +323,27 @@ function interactionField(u) {
   const it = world.domain.interactionFor(deviceOf(u));
   return Object.keys(it).length ? { interaction: it } : {};
 }
-/** Les droits d'un joueur tels que ses messages `welcome` / `domainChanged` / `perm` les portent : `actions` (confort) + `inactiveRoles` (lot B) + `interaction` (lot C, réglages d'interface par appareil). */
-const rightsFields = (u) => ({ ...actionsField(u), ...inactiveField(u), ...interactionField(u) });
+/**
+ * Lot E : les rôles EFFECTIFS du joueur pour `Property.writableBy` (rôles de session + affectations de la scène, filtre d'appareil du lot B) : `effectiveRoles: [...]`, ABSENT quand ils sont
+ * ceux de `roles` (messages identiques à ceux d'avant). Une aide pour l'info-bulle (quelles propriétés proposer en saisie) ; le serveur reste l'autorité (World.setParam).
+ */
+function effectiveRolesField(u) {
+  if (!world.domain.active) return {};
+  const base = world.rolesOf(u), eff = world.effectiveRolesOf(world.actorOf(u.id));
+  return eff.length === base.length && eff.every((r, i) => r === base[i]) ? {} : { effectiveRoles: eff };
+}
+/**
+ * Lot E : les réglages de REPRÉSENTATION (`representation.byDevice` du domaine : qualité du rendu) qui s'appliquent à l'appareil DÉCLARÉ du joueur : `representation: { materials, animations… }`,
+ * PARTIELS et bornés (liste blanche). ABSENT quand le domaine n'en déclare pas, ou n'en a aucun pour cet appareil (messages identiques à ceux d'avant : le rendu reste celui d'avant).
+ * Réglages de RENDU local : ils ne changent ni l'état partagé, ni les droits, ni l'enregistrement.
+ */
+function representationField(u) {
+  if (u.conn?.virtual || !world.domain.hasDeviceRepresentation()) return {};
+  const rp = world.domain.representationFor(deviceOf(u));
+  return Object.keys(rp).length ? { representation: rp } : {};
+}
+/** Les droits d'un joueur tels que ses messages `welcome` / `domainChanged` / `perm` les portent : `actions` (confort) + `inactiveRoles` (lot B) + `interaction` (lot C, réglages d'interface par appareil) + `effectiveRoles` (lot E) + `representation` (lot E, qualité du rendu par appareil). */
+const rightsFields = (u) => ({ ...actionsField(u), ...inactiveField(u), ...interactionField(u), ...effectiveRolesField(u), ...representationField(u) });
 const DEVICE_LABEL = { computer: 'ordinateur', smartphone: 'smartphone', tablet: 'tablette', 'xr-headset': 'casque XR', other: 'autre appareil' };
 const deviceName = (k) => DEVICE_LABEL[k] ?? k;
 
@@ -630,7 +649,7 @@ function handleClientMessage(conn, msg) {
       // lot A : appareil déclaré avec le mode (optionnel). Sans `system`, un client ancien garde exactement le comportement d’avant.
       const declared = normalizeSystem(msg.system);
       const before = user.system?.kind;
-      const rightsBefore = world.domain.hasDeviceRoles?.() || world.domain.hasDeviceInteraction?.() ? JSON.stringify(rightsFields(user)) : null;   // lots B et C : seulement si le domaine restreint des rôles ou règle l'interaction par appareil
+      const rightsBefore = world.domain.hasDeviceRoles?.() || world.domain.hasDeviceInteraction?.() || world.domain.hasDeviceRepresentation?.() ? JSON.stringify(rightsFields(user)) : null;   // lots B et C : seulement si le domaine restreint des rôles ou règle l'interaction par appareil
       if (declared) user.system = { kind: declared.kind, mode, caps: declared.caps, declared: true };
       else if (user.system) user.system = user.forcedSystem ? user.system : { ...user.system, mode };   // lot D : un appareil FORCÉ garde aussi son MODE forcé (« casque XR en VR ») ; le mode d'affichage réel (user.mode) suit toujours le vrai client
       if (user.system && before !== undefined && before !== user.system.kind) rec.record({ e: 'system', uid: user.id, kind: user.system.kind, caps: user.system.caps });   // la classe a changé en cours de session
@@ -739,6 +758,7 @@ function logRights(dom) {
   if (dr.length) slog('info', 'server', `Droits (deviceKinds) : ${dr.map((r) => `${r.id} tenu seulement depuis ${r.deviceKinds.join(' / ')}`).join(', ')} ; l'appareil est DÉCLARÉ par le client : il retire un rôle assigné, il n'en donne jamais`);
   // lot C : interaction par appareil et propriétés qui exigent des capacités (informatif : ce ne sont ni des rôles ni des droits)
   if (dom.hasDeviceInteraction()) slog('info', 'server', `Interaction par appareil (interaction.byDevice) : ${Object.keys(dom.model.interaction.byDevice).join(', ')} ; réglages d'interface servis à l'appareil DÉCLARÉ, aucun droit`);
+  if (dom.hasDeviceRepresentation()) slog('info', 'server', `Représentation par appareil (representation.byDevice) : ${Object.keys(dom.model.representation.byDevice).join(', ')} ; qualité du rendu servie à l'appareil DÉCLARÉ (matériaux, animations, résolution), aucun droit, aucun effet sur l'état partagé`);
   if (dom.hasEditableOn()) slog('info', 'server', `Propriétés qui exigent une capacité d'appareil (editableOn) : ${[...dom.classes.values()].flatMap((k) => k.properties.filter((p) => p.editableOn?.length).map((p) => `${k.id}.${p.name} (${p.editableOn.join(' + ')})`)).join(', ')} ; refus « forbidden » depuis un appareil qui ne les déclare pas`);
   const rs = dom.restrictedRoles();
   if (!rs.length) { slog('info', 'server', 'Droits : aucun rôle restreint (allowedActions vides : tout est permis)'); return; }

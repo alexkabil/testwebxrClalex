@@ -977,9 +977,9 @@ export const INTERACTION_KEYS_BY_DEVICE = Object.freeze(Object.keys(INTERACTION_
 /** Les réglages d'interaction par défaut (ceux d'avant le lot C). */
 export const interactionDefaults = () => Object.fromEntries(INTERACTION_KEYS_BY_DEVICE.map((k) => [k, INTERACTION_SETTINGS[k].def]));
 
-/** Contrôle la valeur d'UN réglage. @returns {{ok:boolean, value?:any, error?:string}} */
-export function checkInteractionSetting(key, v) {
-  const spec = Object.hasOwn(INTERACTION_SETTINGS, key) ? INTERACTION_SETTINGS[key] : null;
+/** Contrôle la valeur d'UN réglage d'une liste blanche (`table` : INTERACTION_SETTINGS ou REPRESENTATION_SETTINGS). @returns {{ok:boolean, value?:any, error?:string}} */
+function checkSettingIn(table, key, v) {
+  const spec = Object.hasOwn(table, key) ? table[key] : null;
   if (!spec) return { ok: false, error: 'réglage inconnu' };
   if (spec.type === 'bool') return typeof v === 'boolean' ? { ok: true, value: v } : { ok: false, error: 'vrai ou faux attendu' };
   if (spec.type === 'enum') return typeof v === 'string' && spec.values.includes(v) ? { ok: true, value: v } : { ok: false, error: `valeur parmi ${spec.values.join(', ')} attendue` };
@@ -987,39 +987,46 @@ export function checkInteractionSetting(key, v) {
   if (v < spec.min || v > spec.max) return { ok: false, error: `nombre entre ${spec.min} et ${spec.max} attendu (reçu : ${v})` };
   return { ok: true, value: v };
 }
+/** Contrôle la valeur d'UN réglage d'interaction. */
+export const checkInteractionSetting = (key, v) => checkSettingIn(INTERACTION_SETTINGS, key, v);
 
 /**
- * Réglages d'interaction lus d'un objet quelconque (document, message du réseau) : SEULES les clés de la liste blanche aux valeurs valides sont gardées,
+ * Réglages lus d'un objet quelconque (document, message du réseau) : SEULES les clés de la liste blanche aux valeurs valides sont gardées,
  * dans un objet neuf (jamais de copie : pas de pollution de prototype). Le reste est ignoré sans bruit. @returns {object} partiel
  */
-export function sanitizeInteraction(raw) {
+function sanitizeIn(table, raw) {
   const out = {};
   if (!isObj(raw)) return out;
-  for (const k of INTERACTION_KEYS_BY_DEVICE) {
+  for (const k of Object.keys(table)) {
     if (!Object.hasOwn(raw, k)) continue;
-    const c = checkInteractionSetting(k, raw[k]);
+    const c = checkSettingIn(table, k, raw[k]);
     if (c.ok) out[k] = c.value;
   }
   return out;
 }
+/** Réglages d'interaction lus d'un objet quelconque (voir sanitizeIn). */
+export const sanitizeInteraction = (raw) => sanitizeIn(INTERACTION_SETTINGS, raw);
 
 /** Les réglages COMPLETS : les valeurs par défaut, complétées par ce que le domaine a servi (valeurs bornées de nouveau : le réseau n'est pas cru). */
 export const withInteractionDefaults = (partial) => ({ ...interactionDefaults(), ...sanitizeInteraction(partial) });
 
-/** Lit `interaction` du domaine. Les clés de `byDevice` : une des cinq classes d'appareil, ou l'identifiant d'une classe de `devices[]` (déjà lue). */
-function readDomainInteraction(x, d, r) {
-  if (!isObj(x)) { r.err('interaction', 'doit être un objet (par ex. { "byDevice": { "smartphone": { "tooltipScale": 1.5 } } })'); return undefined; }
-  warnUnknown(x, ['byDevice'], 'interaction', r);
+/**
+ * Lit un bloc `{ byDevice: { classe d'appareil : réglages } }` du domaine (`interaction` du lot C, `representation` du lot E : MÊME lecture, mêmes messages). Les clés de `byDevice` :
+ * une des cinq classes d'appareil, ou l'identifiant d'une classe de `devices[]` (déjà lue). `table` = la liste blanche du bloc ; `example` = l'exemple cité dans l'erreur.
+ */
+function readByDevice(block, table, example, x, d, r) {
+  if (!isObj(x)) { r.err(block, `doit être un objet (par ex. ${example})`); return undefined; }
+  warnUnknown(x, ['byDevice'], block, r);
   const out = {};
   if (x.byDevice === undefined) return out;
-  if (!isObj(x.byDevice)) { r.err('interaction.byDevice', 'doit être un objet { classe d\'appareil : réglages }'); return out; }
+  if (!isObj(x.byDevice)) { r.err(`${block}.byDevice`, 'doit être un objet { classe d\'appareil : réglages }'); return out; }
   const ids = new Map((d.devices ?? []).map((dv) => [dv.id, dv]));
   const keys = Object.keys(x.byDevice);
   const max = DEVICE_KINDS.length + M_LIMITS.devices;
-  if (keys.length > max) r.err('interaction.byDevice', `trop d'entrées (${keys.length} > ${max})`);
+  if (keys.length > max) r.err(`${block}.byDevice`, `trop d'entrées (${keys.length} > ${max})`);
   out.byDevice = {};
   for (const key of keys.slice(0, max)) {
-    const label = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(key) ? `interaction.byDevice.${key}` : `interaction.byDevice[${JSON.stringify(key.slice(0, 40))}]`;
+    const label = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(key) ? `${block}.byDevice.${key}` : `${block}.byDevice[${JSON.stringify(key.slice(0, 40))}]`;
     const isKind = DEVICE_KINDS.includes(key);
     const dev = ids.get(key);
     if (!isKind && !dev) { r.err(label, `classe d'appareil inconnue : ${JSON.stringify(key.slice(0, 40))} (attendu : ${DEVICE_KINDS.join(', ')}${ids.size ? `, ou un identifiant de devices[] : ${[...ids.keys()].join(', ')}` : ''})`); continue; }
@@ -1028,14 +1035,16 @@ function readDomainInteraction(x, d, r) {
     if (!isObj(e)) { r.err(label, 'doit être un objet de réglages'); continue; }
     const entry = {};
     for (const k of Object.keys(e)) {
-      if (!Object.hasOwn(INTERACTION_SETTINGS, k)) { r.warn(`${label}.${/^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(k) ? k : JSON.stringify(k.slice(0, 30))}`, `réglage inconnu (ignoré ; réglages : ${INTERACTION_KEYS_BY_DEVICE.join(', ')})`); continue; }
-      const c = checkInteractionSetting(k, e[k]);
+      if (!Object.hasOwn(table, k)) { r.warn(`${label}.${/^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(k) ? k : JSON.stringify(k.slice(0, 30))}`, `réglage inconnu (ignoré ; réglages : ${Object.keys(table).join(', ')})`); continue; }
+      const c = checkSettingIn(table, k, e[k]);
       if (c.ok) entry[k] = c.value; else r.err(`${label}.${k}`, c.error);
     }
     out.byDevice[key] = entry;
   }
   return out;
 }
+const readDomainInteraction = (x, d, r) => readByDevice('interaction', INTERACTION_SETTINGS, '{ "byDevice": { "smartphone": { "tooltipScale": 1.5 } } }', x, d, r);
+const readDomainRepresentation = (x, d, r) => readByDevice('representation', REPRESENTATION_SETTINGS, '{ "byDevice": { "smartphone": { "materials": "light", "animations": "reduced" } } }', x, d, r);
 
 /**
  * Les réglages d'interaction qui s'appliquent à un appareil DÉCLARÉ (`system` : { kind, caps } normalisé, voir system.js) : fonction pure, utilisée par le serveur (pour les servir)
@@ -1046,12 +1055,14 @@ function readDomainInteraction(x, d, r) {
  * Appareil non déclaré (`null`) ou domaine sans `byDevice` : `{}` (aucun réglage : comportement d'avant). Ne donne JAMAIS de droit : ce ne sont que des réglages d'interface.
  * @returns {object} réglages PARTIELS (seulement ceux que le domaine déclare), tous valides
  */
-export function interactionFor(domain, system) {
-  const by = domain?.interaction?.byDevice;
+export function interactionFor(domain, system) { return byDeviceFor(domain, domain?.interaction?.byDevice, system, sanitizeInteraction); }
+
+/** La résolution par appareil, COMMUNE à `interaction.byDevice` (lot C) et `representation.byDevice` (lot E) : `by` = le tableau du bloc, `sanitize` = sa liste blanche. */
+function byDeviceFor(domain, by, system, sanitize) {
   if (!isObj(by) || !isObj(system) || typeof system.kind !== 'string') return {};
   const caps = Array.isArray(system.caps) ? system.caps : [];
   const out = {};
-  const apply = (id) => { if (Object.hasOwn(by, id)) Object.assign(out, sanitizeInteraction(by[id])); };
+  const apply = (id) => { if (Object.hasOwn(by, id)) Object.assign(out, sanitize(by[id])); };
   if (DEVICE_KINDS.includes(system.kind)) apply(system.kind);
   const matching = resolvedDevices(domain).map((dv, i) => ({ dv, i })).filter(({ dv }) => dv.kind === system.kind && dv.capabilities.every((c) => caps.includes(c)))
     .sort((a, b) => a.dv.chain.length - b.dv.chain.length || a.i - b.i);
@@ -1063,6 +1074,37 @@ export function interactionFor(domain, system) {
 /** Ce domaine déclare-t-il des réglages d'interaction par appareil ? (Sinon rien n'est servi aux clients : messages identiques à ceux d'avant.) */
 export const hasDeviceInteraction = (domain) => isObj(domain?.interaction?.byDevice) && Object.keys(domain.interaction.byDevice).length > 0;
 
+/* ------------------------------------------- représentation par appareil (lot E : representation.byDevice) */
+/**
+ * LISTE BLANCHE des réglages de REPRÉSENTATION (qualité du rendu) qu'un domaine peut adapter par classe d'appareil : même forme que INTERACTION_SETTINGS (type fermé, bornes, jamais de texte libre).
+ * `def` = la valeur d'avant le lot E (sans domaine qui la déclare : rendu identique). Le client les applique ; le serveur ne fait que les servir. Ce sont des réglages de RENDU : ils ne touchent
+ * ni l'état partagé, ni les droits, ni l'enregistrement. Il n'y a pas de réglage d'ombres : l'application n'en dessine aucune.
+ */
+export const REPRESENTATION_SETTINGS = Object.freeze({
+  maxPixelRatio: Object.freeze({ type: 'number', min: 0.5, max: 2, def: 2, doc: 'plafond du rapport de pixels du rendu 2D (2 = comme avant : jamais plus de deux pixels par pixel CSS ; 1 = un seul, écran net mais deux à quatre fois moins de pixels à dessiner) ; sans effet en VR / AR' }),
+  xrScale:       Object.freeze({ type: 'number', min: 0.5, max: 1.5, def: 1, doc: 'échelle de la résolution du rendu en VR / AR (1 = comme avant) ; lue au lancement de la session immersive' }),
+  materials:     Object.freeze({ type: 'enum', values: Object.freeze(['full', 'light']), def: 'full', doc: 'full = comme avant ; light = matériaux plus légers : standard et verni → Lambert (sans reflets), shader personnalisé → couleur unie, matériaux d\'origine des modèles → Lambert' }),
+  animations:    Object.freeze({ type: 'enum', values: Object.freeze(['full', 'reduced', 'off']), def: 'full', doc: 'full = comme avant ; reduced = mouvements calculés (rotation, ballant, orbite, pulsation) mais plus de clips de modèles ; off = tout est immobile sur cet appareil' }),
+});
+export const REPRESENTATION_KEYS_BY_DEVICE = Object.freeze(Object.keys(REPRESENTATION_SETTINGS));
+
+/** Les réglages de représentation par défaut (ceux d'avant le lot E). */
+export const representationDefaults = () => Object.fromEntries(REPRESENTATION_KEYS_BY_DEVICE.map((k) => [k, REPRESENTATION_SETTINGS[k].def]));
+/** Contrôle la valeur d'UN réglage de représentation. */
+export const checkRepresentationSetting = (key, v) => checkSettingIn(REPRESENTATION_SETTINGS, key, v);
+/** Réglages de représentation lus d'un objet quelconque (voir sanitizeIn) : bornés, jamais crus tels quels. */
+export const sanitizeRepresentation = (raw) => sanitizeIn(REPRESENTATION_SETTINGS, raw);
+/** Les réglages COMPLETS : les valeurs par défaut, complétées par ce que le domaine a servi (valeurs bornées de nouveau : le réseau n'est pas cru). */
+export const withRepresentationDefaults = (partial) => ({ ...representationDefaults(), ...sanitizeRepresentation(partial) });
+/**
+ * Les réglages de représentation qui s'appliquent à un appareil DÉCLARÉ (`system` : { kind, caps }) : MÊME résolution que `interactionFor` (classe du vocabulaire, puis classes de `devices[]`
+ * dont toutes les capacités sont déclarées, `extends` racine d'abord, réglage par réglage). Appareil non déclaré ou domaine sans `representation.byDevice` : `{}` (rendu d'avant).
+ * @returns {object} réglages PARTIELS (seulement ceux que le domaine déclare), tous valides
+ */
+export const representationFor = (domain, system) => byDeviceFor(domain, domain?.representation?.byDevice, system, sanitizeRepresentation);
+/** Ce domaine déclare-t-il des réglages de représentation par appareil ? (Sinon rien n'est servi : messages identiques à ceux d'avant.) */
+export const hasDeviceRepresentation = (domain) => isObj(domain?.representation?.byDevice) && Object.keys(domain.representation.byDevice).length > 0;
+
 /* ------------------------------------------------------------------ domaine */
 /**
  * Valide un domaine (M1). @returns {{ok:boolean, errors:{path,msg}[], warnings:{path,msg}[], domain:object|null}}
@@ -1071,7 +1113,7 @@ export const hasDeviceInteraction = (domain) => isObj(domain?.interaction?.byDev
 export function validateDomain(input) {
   const r = new Report();
   if (!isObj(input)) { r.err('', 'le domaine doit être un objet JSON'); return { ok: false, errors: r.errors, warnings: r.warnings, domain: null }; }
-  warnUnknown(input, ['format', 'version', 'id', 'name', 'description', 'imports', 'classes', 'machines', 'organisation', 'agents', 'generators', 'devices', 'interaction'], '', r);
+  warnUnknown(input, ['format', 'version', 'id', 'name', 'description', 'imports', 'classes', 'machines', 'organisation', 'agents', 'generators', 'devices', 'interaction', 'representation'], '', r);
   if (input.format !== FORMAT_DOMAIN) r.err('format', `attendu : « ${FORMAT_DOMAIN} »`);
   if (input.version !== VERSION) r.err('version', `version ${VERSION} attendue (reçu : ${JSON.stringify(input.version)})`);
   const d = { format: FORMAT_DOMAIN, version: VERSION, id: readId(input.id, 'id', r), name: readText(input.name, 'name', r, { max: 80 }) || (typeof input.id === 'string' ? input.id : '') };
@@ -1176,6 +1218,8 @@ export function validateDomain(input) {
   if (input.devices !== undefined) d.devices = readDevices(input.devices, r);
   // lot C : interaction par classe d'appareil (facultative : la clé n'existe dans le domaine normalisé que si le document la donne ; lue APRÈS devices[] dont elle cite les identifiants)
   if (input.interaction !== undefined) { const it = readDomainInteraction(input.interaction, d, r); if (it) d.interaction = it; }
+  // lot E : représentation (qualité du rendu) par classe d'appareil : même lecture que interaction.byDevice, même place (APRÈS devices[])
+  if (input.representation !== undefined) { const rp = readDomainRepresentation(input.representation, d, r); if (rp) d.representation = rp; }
 
   checkReferences(d, r);
 

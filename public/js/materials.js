@@ -98,8 +98,33 @@ function shaderMaterial(def) {
   return m;
 }
 
-/** @param {object} def description (shared.js) — retourne un NOUVEAU matériau (à libérer avec dispose()). */
-export function createMaterial(def) {
+/**
+ * Lot E : version PLUS LÉGÈRE d'une description (`representation.byDevice.materials: 'light'`) : pas de reflets (Lambert au lieu de standard / verni / phong), un shader personnalisé
+ * (GLSL de l'administrateur : coût imprévisible) devient une couleur unie. Même couleur, même opacité, même émission : l'objet reste reconnaissable, il est seulement moins brillant.
+ */
+function lightMaterial(def) {
+  const common = { color: new THREE.Color(def.type === 'shader' ? def.shader.colorA : def.color), transparent: def.type === 'shader' ? def.shader.preset === 'hologram' : def.opacity < 1, opacity: def.type === 'shader' ? (def.shader.preset === 'hologram' ? 0.5 : 1) : def.opacity, wireframe: def.wireframe, side: def.side === 'double' ? THREE.DoubleSide : THREE.FrontSide };
+  if (def.type === 'shader' || def.type === 'basic' || def.type === 'normal') return def.type === 'normal' ? createMaterial(def) : new THREE.MeshBasicMaterial(common);
+  if (def.type === 'toon') return createMaterial(def);   // déjà sans reflets
+  return new THREE.MeshLambertMaterial({ ...common, emissive: new THREE.Color(def.emissive), emissiveIntensity: def.emissiveIntensity, flatShading: def.flat });
+}
+
+/** Matériaux d'ORIGINE d'un modèle (fichier glTF) en version légère : Lambert, même couleur / texture / opacité / émission. Mis en cache par matériau d'origine (jamais deux fois le même). */
+const lightOf = new WeakMap();
+export function lightenOriginal(orig) {
+  if (Array.isArray(orig)) return orig.map(lightenOriginal);
+  if (!orig || !orig.isMaterial || !(orig.isMeshStandardMaterial || orig.isMeshPhongMaterial)) return orig;   // physique est une sous-classe de standard ; les autres types (basic, lambert, toon…) restent tels quels
+  let l = lightOf.get(orig);
+  if (!l) {
+    l = new THREE.MeshLambertMaterial({ color: orig.color.clone(), map: orig.map ?? null, emissive: orig.emissive.clone(), emissiveMap: orig.emissiveMap ?? null, emissiveIntensity: orig.emissiveIntensity ?? 1, transparent: orig.transparent, opacity: orig.opacity, side: orig.side, alphaTest: orig.alphaTest, vertexColors: orig.vertexColors });
+    lightOf.set(orig, l);
+  }
+  return l;
+}
+
+/** @param {object} def description (shared.js) — retourne un NOUVEAU matériau (à libérer avec dispose()). `quality` : 'light' (lot E) ; absent ou 'full' : comme avant. */
+export function createMaterial(def, quality = 'full') {
+  if (quality === 'light') return lightMaterial(def);
   if (def.type === 'shader') return shaderMaterial(def);
   const common = {
     color: new THREE.Color(def.color),

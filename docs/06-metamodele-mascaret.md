@@ -1120,7 +1120,7 @@ Détail : [15 § 10.8](15-appareil-utilisateur-systeme.md). En bref : `byDevice`
 
 ### 23.3 Non vérifié
 
-Aucun casque, téléphone ni tablette réels ; l'émulation « tablette » du navigateur intégré n'est pas détectée comme tablette ; VR et AR jamais vus. Défaut préexistant non corrigé : `Property.writableBy` ne tient pas compte des rôles assignés par la scène (voir [15 § 10.9](15-appareil-utilisateur-systeme.md)).
+*(Le défaut préexistant `writableBy` cité ici est corrigé au lot E, § 25.)* Aucun casque, téléphone ni tablette réels ; l'émulation « tablette » du navigateur intégré n'est pas détectée comme tablette ; VR et AR jamais vus. Défaut préexistant non corrigé : `Property.writableBy` ne tient pas compte des rôles assignés par la scène (voir [15 § 10.9](15-appareil-utilisateur-systeme.md)).
 
 
 ## 24. Lot D : réalisé et écarts (stéréotype utilisateur-système, étape 4 : procédures, agents, banc d'essai)
@@ -1150,3 +1150,29 @@ Détail : [15 § 11.9](15-appareil-utilisateur-systeme.md). En bref : exigences 
 ### 24.3 Non vérifié
 
 Aucun casque, téléphone ni tablette réels ; un appareil forcé ou simulé n'est pas un appareil. L'interface d'administration (menu, raccourcis, boutons grisés, billet, badge) a été regardée à la main, pas testée automatiquement. Défaut préexistant non corrigé : `Property.writableBy` ignore les rôles assignés par la scène (§ 23.3).
+
+## 25. Lot E : réalisé et écarts (`writableBy` et rôles de scène ; représentation par appareil)
+
+**Le défaut préexistant « `writableBy` ignore les rôles affectés par la scène » est corrigé (une seule résolution des rôles effectifs pour les droits d'agir et d'écrire), et le domaine peut régler la qualité du rendu par classe d'appareil (`representation.byDevice`), appliquée par le client sans toucher à l'état partagé.**
+
+### 25.1 Ce qui a été fait
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Correctif | `server/world.js`, `server/index.js`, `server/bench.js`, `public/js/main.js` | `World.effectiveRolesOf` / `mayWrite` (même résolution que `mayDo`), utilisés par `setParam` et `checkPatch` ; champ `effectiveRoles` (absent s'il égale `roles`) dans `welcome` / `domainChanged` / `perm` ; info-bulle et banc dynamique lisent les rôles effectifs |
+| Exemples | `labo-interaction.xrm.json`, `labo-casque.xrm.json` | contournement `Participant` retiré de `writableBy` ; empreintes `26fcf322` / `615ff158` inchangées |
+| M1 | `public/js/metamodel.js` | `representation.byDevice` (liste blanche de 4 réglages bornés : `maxPixelRatio`, `xrScale`, `materials`, `animations`) ; `REPRESENTATION_SETTINGS`, `representationFor`, `hasDeviceRepresentation`, `withRepresentationDefaults` ; lecture et résolution **communes** avec `interaction.byDevice` (`readByDevice`, `byDeviceFor`) |
+| Serveur | `server/domain.js`, `index.js` | `Domain.representationFor` ; champ `representation` (partiel, absent sans bloc) avec les droits ; `perm` au changement de mode ; journal de démarrage |
+| Client | `public/js/materials.js`, `scene.js`, `main.js` | `createMaterial(def, 'light')`, `lightenOriginal`, `SceneObjects.setRepresentation` (matériaux refaits, mouvements et clips), `applyRepresentation` (rapport de pixels plafonné, résolution XR entre deux séances, ligne de journal locale) |
+| Banc d'essai | `server/domaincheck-model.js`, `bench.js` | réglage inconnu = avertissement, entrée vide, classe non déclarée ; vérification dynamique de la qualité servie |
+| XMI | `tools/xmi-lib.mjs` | étiquette JSON `representationByDevice` ; aller-retour identique |
+| Exemple | `docs/guide/exemples/labo-interaction.*` | smartphone, tablette, casque ; Lentille vernie, Miroir métallique et animé ; chapitre 6 § 7 du guide |
+| Tests | `writableby.test.mjs` (**55**), `writableby-e2e.test.mjs` (**33**), `representation.test.mjs` (**99**), `representation-e2e.test.mjs` (**50**) | voir `npm test` (39 suites) ; chacune échoue sans le code du lot |
+
+### 25.2 Écarts avec la fiche
+
+Détail : [15 § 12.9](15-appareil-utilisateur-systeme.md). En bref : bloc `representation` **séparé** de `interaction` (le rendu n'est pas de l'interaction), **pas de réglage d'ombres** (aucune ombre dessinée) ni d'anticrénelage (fixé à la création du contexte), `maxPixelRatio` = plafond, `xrScale` effectif d'une séance à l'autre, `animations: 'reduced'` = clips arrêtés mais mouvements calculés conservés ; `checkPatch` (administration) lit aussi les rôles effectifs.
+
+### 25.3 Non vérifié
+
+Aucun casque, téléphone ni tablette réels ; vu à la main dans le navigateur intégré : ordinateur et émulation mobile (plafond de rapport de pixels, matériaux, journal, info-bulle d'édition) ; **non vu** : `animations` à l'œil (1 image par seconde dans le navigateur intégré), `xrScale` et VR, tablette. Le gain réel des niveaux de qualité n'a pas été mesuré. Voir [15 § 12.10](15-appareil-utilisateur-systeme.md).

@@ -52,7 +52,7 @@ L'existant (`desktop` / `xr`) est un mélange des deux. Le stéréotype porte la
 | **Rôles** | `Role.deviceKinds?` : un rôle peut n'être tenu que depuis certains appareils (par exemple `Observateur` sur ordinateur seulement) |
 | **Propriétés** | `Property.editableOn` / exigence de capacité : une chaîne n'est modifiable que si l'appareil a `text-input` (aujourd'hui codé en dur dans `tooltip.js`) |
 | **Interaction** | `interaction.byDevice` : surcharges par classe d'appareil (échelle de l'info-bulle, retour de survol, `morph`, pointage au rayon ou au curseur) |
-| **Représentation** | niveaux de qualité par appareil (matériau et animations plus légers sur smartphone) |
+| **Représentation** | niveaux de qualité par appareil (matériau et animations plus légers sur smartphone) — **réalisé au lot E** (`representation.byDevice`, [docs/15 § 12](../docs/15-appareil-utilisateur-systeme.md)) |
 | **Procédures** | une étape peut exiger un appareil ; l'**analyse** regroupe par appareil et par mode (comparaison ordinateur / casque sur la même tâche : la visée expérimentale du projet) |
 | **Agents** | `AgentClass.simulates` : un agent « casque » téléporte, un agent « ordinateur » marche (cf. `locomotion`, phase 4) |
 
@@ -144,3 +144,14 @@ Les étapes 1 et 2 sont le socle. Total : **M à L**. Comme pour les phases pré
 **Reste à faire** : représentation par appareil (niveaux de qualité : matériau et animations plus légers sur smartphone) ; vérification sur de vrais appareils.
 
 **Dette de vérification** : **casque, téléphone, tablette réels jamais essayés** (déclarations simulées par des clients scriptés ; un appareil forcé ou simulé n'est pas un appareil) ; interface d'administration (menu, raccourcis, boutons grisés, billet, badge, monitoring, tableau « Procédures par appareil ») vue à la main dans le navigateur intégré seulement ; vrai modeleur UML jamais utilisé ; défaut préexistant non corrigé : `writableBy` ignore les rôles assignés par la scène.
+
+## 12. État après le lot E — la représentation par appareil est faite
+
+**Fait** (détail : [docs/15 § 12](../docs/15-appareil-utilisateur-systeme.md), [docs/16 § 11](../docs/16-droits-par-role.md), docs/06 § 25) : `representation.byDevice` dans le M1 (quatre réglages bornés : `maxPixelRatio`, `xrScale`, `materials`, `animations` ; mêmes clés, même résolution et même héritage `extends` que `interaction.byDevice`), servi au client avec les réglages du lot C (champ `representation` de `welcome`, `domainChanged`, `perm`, absent sans bloc), appliqué par le client (`materials.js`, `scene.js`, `main.js`), XMI (étiquette `representationByDevice`), banc d’essai (réglage inconnu = avertissement ; vérification dynamique de ce que le serveur sert), exemple `labo-interaction`. **Correctif** du défaut préexistant « `writableBy` ignore les rôles de scène » : `World.setParam` et l’info-bulle lisent les rôles effectifs (champ `effectiveRoles`).
+
+**Décisions prises en route (à valider)** : bloc **séparé** `representation` plutôt qu’une extension de `interaction` (le rendu n’est pas de l’interaction ; les deux listes blanches restent fermées l’une à l’autre) ; pas de réglage d’**ombres** (l’application n’en dessine aucune) ni d’anticrénelage (fixé à la création du contexte, avant que le serveur ne parle) ; `maxPixelRatio` est un **plafond** (jamais relevé au-delà de 2) ; `xrScale` ne s’applique qu’**entre deux séances** immersives (impossible en séance) ; `animations: 'reduced'` = mouvements calculés oui, clips de modèles non.
+
+**Reste à faire** : la **vérification sur de vrais appareils** (casque, téléphone, tablette), y compris la mesure du gain réel des niveaux de qualité.
+
+**Dette de vérification** : voir [TODO § 5](TODO.md) (lot E).
+

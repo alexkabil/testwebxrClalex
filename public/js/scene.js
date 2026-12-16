@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { createMaterial, setShaderTime } from './materials.js';
+import { createMaterial, lightenOriginal, setShaderTime } from './materials.js';
 import { computeAnim } from './animation.js';
 import { mixColors } from './colormix.js';
 import { log } from './logger.js';
@@ -113,6 +113,7 @@ export class SceneObjects {
     this._occ = null;         // cache de occluders() ; null = à reconstruire
     this.colorOf = () => '#ffffff';                    // résolu par main.js (userId -> couleur)
     this.meId = null;                                  // mon identifiant (pour mon propre survol)
+    this.repr = { materials: 'full', animations: 'full' };   // lot E : `representation.byDevice` (qualité du rendu de CET appareil) — voir setRepresentation
     this.morphOn = true;                               // lot C : `interaction.byDevice.morph` — faux : sur CET appareil, un objet tenu ne change ni de forme ni de taille (l'attribut de l'objet reste exigé en plus)
     this.hoverBy = new Map();                          // userId -> Set d'objets pointés (MOI et les autres joueurs)
     this.shapeOf = shapeForUser;                       // userId -> forme prise par l'objet qu'il tient
@@ -170,7 +171,7 @@ export class SceneObjects {
     if (it.bodyKey !== bodyKey) this.buildBody(it, def, bodyKey);
     this.syncPickable(it);
     this._occ = null;
-    const matKey = JSON.stringify([def.kind, def.material]);
+    const matKey = JSON.stringify([def.kind, def.material, this.repr.materials]);   // lot E : la qualité des matériaux fait partie de la clé (elle change : le matériau est refait)
     if (it.matKey !== matKey) this.buildMaterial(it, def, matKey);
     this.updateClip(it);
     it.target.set(...def.p);
@@ -308,6 +309,20 @@ export class SceneObjects {
     this.refresh(it.id);
   }
 
+  /**
+   * Lot E : qualité du rendu de CET appareil (`representation.byDevice` servi par le serveur ; `{ materials, animations }` bornés). Purement local : ni l'état partagé, ni les droits.
+   * Les matériaux sont refaits quand leur qualité change ; les animations (mouvements calculés depuis l'horloge du serveur, clips de modèles) sont seulement lues autrement par `update`.
+   * @returns {boolean} vrai si quelque chose a changé
+   */
+  setRepresentation({ materials = 'full', animations = 'full' } = {}) {
+    if (this.repr.materials === materials && this.repr.animations === animations) return false;
+    const matChanged = this.repr.materials !== materials;
+    this.repr = { materials, animations };
+    if (matChanged) for (const it of this.items.values()) if (it.def) { it.matKey = ''; this.apply(it.def); }
+    for (const it of this.items.values()) if (it.action) it.mixer.setTime(animations === 'full' ? this.clock() : 0);   // clip : pose de départ si l'appareil ne les joue plus
+    return true;
+  }
+
   /** Clip d'animation du modèle (def.anim.clip) : joué en continu, pilotée par l'horloge partagée (voir update). */
   updateClip(it) {
     const name = it.def?.kind === 'model' && it.def.category === 'animated' ? it.def.anim.clip : '';
@@ -324,14 +339,14 @@ export class SceneObjects {
   buildMaterial(it, def, key) {
     it.matKey = key;
     it.mat?.dispose();
-    it.mat = def.kind === 'model' && def.material.type === 'original' ? null : createMaterial(def.material);
+    it.mat = def.kind === 'model' && def.material.type === 'original' ? null : createMaterial(def.material, this.repr.materials);
     it.baseEmissive = it.mat?.emissive ? it.mat.emissive.clone() : null;
     this.applyMaterial(it);
   }
 
   applyMaterial(it) {
     if (it.def.kind === 'model') {
-      for (const m of it.meshes) m.material = it.mat ?? m.userData._orig;     // null = matériaux d'origine du fichier
+      for (const m of it.meshes) m.material = it.mat ?? (this.repr.materials === 'light' ? lightenOriginal(m.userData._orig) : m.userData._orig);     // null = matériaux d'origine du fichier (lot E : en version légère si l'appareil le demande)
     } else if (it.body) {
       it.body.material = it.mat;
     }
@@ -436,14 +451,14 @@ export class SceneObjects {
       const def = it.def;
       if (!def) continue;
       if (dt > 0) it.cur.lerp(it.target, k);
-      const anim = def.category === 'animated' ? computeAnim(def.anim, T) : null;
+      const anim = def.category === 'animated' && this.repr.animations !== 'off' ? computeAnim(def.anim, T) : null;   // lot E : `animations: 'off'` = rien ne bouge sur cet appareil
       it.root.position.set(it.cur.x + (anim?.dx ?? 0), it.cur.y + (anim?.dy ?? 0), it.cur.z + (anim?.dz ?? 0));
       this._e.set(deg(def.r[0]), deg(def.r[1]), deg(def.r[2]));
       it.root.quaternion.setFromEuler(this._e);
       if (anim?.spinAngle) it.root.quaternion.multiply(this._q.setFromAxisAngle(AXES[anim.spinAxis], anim.spinAngle));
       it.k += (((this.morphOn && def.morph !== false && it.sel) ? 1.25 : 1) - it.k) * (1 - Math.exp(-10 * dt));   // grossit en douceur quand il est tenu
       it.root.scale.setScalar(def.s * (anim?.scale ?? 1) * it.k);
-      if (it.action) it.mixer.setTime(T);              // clip du modèle : position DÉDUITE de l'horloge, donc synchronisée
+      if (it.action && this.repr.animations === 'full') it.mixer.setTime(T);   // lot E : « reduced » et « off » ne jouent pas les clips ; clip du modèle : position DÉDUITE de l'horloge, donc synchronisée
       if (it.sel && it.halo?.visible) it.haloMat.opacity = 0.85 + Math.sin(T * 5) * 0.1;
     }
   }

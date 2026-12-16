@@ -68,7 +68,7 @@ Les droits **s'additionnent** (il faut **tous** les satisfaire) ; aucun n'en rem
 | Droit | Où | Portée |
 |---|---|---|
 | `allowedActions` | `World.mayDo` (lot 2) | **l'action** (« ai-je le droit de sélectionner, de régler… ? ») |
-| `Property.writableBy` | `Domain.mayWrite` (phase 1) | **une propriété** d'une classe (« puis-je écrire `found` ? ») |
+| `Property.writableBy` | `World.mayWrite` → `Domain.mayWrite` (phase 1 ; **lot E** : sur les rôles effectifs, session + scène, § 11) | **une propriété** d'une classe (« puis-je écrire `found` ? ») |
 | Règle du propriétaire | `World.setParam` | « je ne règle que l'objet que **je tiens** » (`not-owner`) |
 | Droit **éditeur** | `World.isEditor` | donné par l'administrateur (`a:grant`) ; condition du pupitre 3D |
 
@@ -144,3 +144,23 @@ Un rôle peut porter `deviceKinds` (classes d'appareil : `computer`, `smartphone
 - Le refus est le `forbidden` habituel, avec en plus `cause: 'device'` et `roles` (ceux qui manquent) ; journal et enregistrement l'indiquent (§ 6). `welcome`, `domainChanged` et `perm` portent `inactiveRoles` quand il y en a.
 
 Ce n'est **pas un verrou** : l'appareil est déclaré par le client. Voir [15 § 9](15-appareil-utilisateur-systeme.md).
+
+## 11. `Property.writableBy` lit les rôles effectifs (lot E : correctif)
+
+**Défaut corrigé.** Jusqu’au lot D, `World.setParam` (et l’info-bulle du client) ne lisaient pour `Property.writableBy` que les rôles de **session** (`Participant`, `Editeur`…), alors que `allowedActions` (§ 1) tient compte des rôles que la **scène affecte** (`assignments`, M0). Une propriété réservée à `Operateur`, rôle affecté à tous les joueurs par la scène, n’était donc modifiable par personne (le droit d’agir était là, le droit d’écrire jamais) ; deux exemples contournaient en ajoutant `Participant` à `writableBy`.
+
+**Règle.** `writableBy` se lit sur les **mêmes rôles effectifs** que `allowedActions` : une seule résolution (`World.effectiveRolesOf` → `World.withAssignments` puis `Domain.rolesOf`) :
+
+1. rôles de **session** de l’acteur (ou ceux de la référence d’acteur pour un agent) ;
+2. **plus** les affectations de la scène qui le désignent (`any-player`, `any-agent`, `editor`, `admin`, `monitor`, `user:<id>`, `agent:<id>`, `name:<pseudo>`) ; une session de test aux rôles **forcés** n’en reçoit aucune (exactement les rôles demandés) ;
+3. puis le filtre du **genre** (un rôle `actorKind: 'human'` n’est jamais tenu par un agent) et de l’**appareil** (`Role.deviceKinds`, lot B : un rôle non tenu depuis cet appareil, ou depuis un appareil non déclaré, ne compte pas).
+
+`World.mayWrite(actor, prop)` applique cette règle ; `World.setParam` **et** `World.checkPatch` (patch d’administration `a:set`) l’utilisent. **L’ordre des contrôles est inchangé** : objet inconnu → règle du propriétaire (`not-owner`) → propriété inconnue (`invalid`) → **rôle** (`forbidden`, `writableBy`) → **capacité** (`editableOn`, lot C : `forbidden` / `cause: 'capability'`, donnée seulement si le rôle l’aurait permis) → valeur. La règle du propriétaire et `editableOn` restent des contrôles à part.
+
+**Jamais plus de droits qu’avant que la scène ne l’ait décidé.** Une affectation ne fait qu’**ajouter** des rôles : tout ce qui était permis le reste (test de monotonie). Rien n’est élargi ailleurs : l’affectation d’un autre joueur, d’un autre rôle ou d’un rôle de genre contraire n’ouvre rien ; un rôle non tenu depuis l’appareil ne compte pas. **Équivalence** : sans affectation de scène, ou sans domaine, `World.mayWrite` est identique à `Domain.mayWrite` d’avant (grille de 80 acteurs × 7 propriétés).
+
+**Côté client.** `welcome`, `domainChanged` et `perm` portent `effectiveRoles` (les rôles effectifs ci-dessus) **seulement quand ils diffèrent de `roles`** ; absent sinon (messages identiques à ceux d’avant, sans domaine ou sans affectation ni rôle à appareil). L’info-bulle propose les propriétés selon `me.effectiveRoles ?? me.roles` ; le banc d’essai dynamique choisit ses propriétés de la même façon. Le serveur reste l’autorité (c’est un confort d’interface).
+
+**Exemples.** `labo-interaction` et `labo-casque` n’ont plus `Participant` dans `writableBy` : la scène donne `Operateur`, et c’est tout. Les empreintes d’agents du guide (`26fcf322`, `615ff158`) sont **inchangées**. Tests : `test/writableby.test.mjs` et `test/writableby-e2e.test.mjs` (échouent sans le correctif). Voir aussi [15 § 12.8](15-appareil-utilisateur-systeme.md).
+
+**Non corrigé** : un refus d’écriture dû à un rôle non tenu depuis l’appareil ne porte pas la cause `device` (seul le refus d’une **action**, § 6, l’explique) ; le message dit la liste des rôles autorisés.

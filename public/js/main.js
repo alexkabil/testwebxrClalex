@@ -8,7 +8,7 @@ import { Controls } from './controls.js';
 import { XRHud } from './hud.js';
 import { XRMenu } from './menu.js';
 import { createPanel3D, SHAPE_ITEMS } from './panel3d.js';
-import { canWriteProp, canDo, getPropValue, setPropValue, editableOnDevice, withInteractionDefaults, M_LIMITS } from './metamodel.js';
+import { canWriteProp, canDo, getPropValue, setPropValue, editableOnDevice, withInteractionDefaults, withRepresentationDefaults, representationDefaults, M_LIMITS } from './metamodel.js';
 import { LEGACY_CLASS, classIdOf } from './shared.js';
 import { Sfx } from './audio.js';
 import { Tooltip, propLabel as propLabelOf } from './tooltip.js';
@@ -100,7 +100,7 @@ const savePrefs = () => store.set('xr-prefs', JSON.stringify({ sound: sfx.enable
 for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => sfx.unlock(), { passive: true });   // l'audio exige un geste de l'utilisateur
 
 addEventListener('resize', () => {
-  renderer.setSize(innerWidth, innerHeight);
+  renderer.setSize(innerWidth, innerHeight);   // le rapport de pixels (plafond de representation.byDevice) est celui que applyRepresentation a fixé
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 });
@@ -299,8 +299,9 @@ function renderTask() {
 
 net
   .on('welcome', (m) => {
-    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null, inactiveRoles: m.inactiveRoles ?? [], interaction: m.interaction ?? null, test: m.test ?? null });
+    Object.assign(me, { id: m.id, name: m.name, color: m.color, palette: m.palette ?? [], canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null, inactiveRoles: m.inactiveRoles ?? [], interaction: m.interaction ?? null, effectiveRoles: m.effectiveRoles ?? null, representation: m.representation ?? null, test: m.test ?? null });
     applyInteraction();   // lot C : réglages d'interaction de MON appareil (absents : ceux d'avant)
+    applyRepresentation();   // lot E : qualité du rendu de MON appareil (absente : celle d'avant)
     delete net.hello.ticket;   // à usage unique : une reconnexion n'est JAMAIS une session de test (elle serait une session ordinaire)
     if (m.test) { testWas = true; showTestBadge(m.test); if (renderer.xr.isPresenting) hud.toast('warn', 'SESSION DE TEST'); }
     else if (testWas) showTestBadge(null, 'SESSION DE TEST TERMINÉE — vous jouez maintenant avec vos droits ordinaires');
@@ -330,8 +331,8 @@ net
   // pupitre 3D, objets, états des machines, rôles, « Tâche en cours »). Les joueurs présents (users) ne changent pas : le serveur envoie join / leave pour les agents.
   .on('testEnded', () => { showTestBadge(null, 'SESSION DE TEST TERMINÉE — le domaine a changé'); })
   .on('domainChanged', (m) => {
-    Object.assign(me, { canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null, inactiveRoles: m.inactiveRoles ?? [], interaction: m.interaction ?? null });
-    applyInteraction();
+    Object.assign(me, { canEdit: !!m.canEdit, roles: m.roles ?? ['Participant'], actions: m.actions ?? null, inactiveRoles: m.inactiveRoles ?? [], interaction: m.interaction ?? null, effectiveRoles: m.effectiveRoles ?? null, representation: m.representation ?? null });
+    applyInteraction(); applyRepresentation();
     if (m.domain) domain = m.domain;
     entityStates.clear();
     for (const [id, st] of Object.entries(m.states ?? {})) entityStates.set(id, st);
@@ -357,11 +358,11 @@ net
   .on('poses', (m) => users.poses(m.u))
   .on('hover', (m) => objects.setHoverOf(m.uid, m.ids))             // un autre joueur pointe ces objets : couleurs mélangées
   .on('perm', (m) => {                                               // l'administrateur donne / retire le droit « éditeur »
-    const wasEdit = me.canEdit, prevActions = JSON.stringify(me.actions), prevInactive = JSON.stringify(me.inactiveRoles ?? []), prevInter = JSON.stringify(me.interaction ?? null);
-    me.canEdit = !!m.canEdit; if (m.roles) me.roles = m.roles; me.actions = m.actions ?? null; me.inactiveRoles = m.inactiveRoles ?? []; me.interaction = m.interaction ?? null;
-    applyInteraction(); refreshPanel(); if (focusId) tooltip.hide();
+    const wasEdit = me.canEdit, prevActions = JSON.stringify(me.actions), prevInactive = JSON.stringify(me.inactiveRoles ?? []), prevInter = JSON.stringify(me.interaction ?? null), prevEff = JSON.stringify(me.effectiveRoles ?? null);
+    me.canEdit = !!m.canEdit; if (m.roles) me.roles = m.roles; me.actions = m.actions ?? null; me.inactiveRoles = m.inactiveRoles ?? []; me.interaction = m.interaction ?? null; me.effectiveRoles = m.effectiveRoles ?? null; me.representation = m.representation ?? null;
+    applyInteraction(); applyRepresentation(); refreshPanel(); if (focusId) tooltip.hide();
     // lot C : un `perm` peut ne porter QUE de nouveaux réglages d'interaction (mon appareil a changé : un ordinateur entre en VR) : on le dit, sans prétendre que mes droits ont changé
-    const rightsSame = wasEdit === me.canEdit && prevActions === JSON.stringify(me.actions) && prevInactive === JSON.stringify(me.inactiveRoles);
+    const rightsSame = wasEdit === me.canEdit && prevActions === JSON.stringify(me.actions) && prevInactive === JSON.stringify(me.inactiveRoles) && prevEff === JSON.stringify(me.effectiveRoles ?? null);
     if (rightsSame && prevInter !== JSON.stringify(me.interaction ?? null)) log('info', 'net', 'Les réglages d’interaction de votre appareil ont changé (domaine : interaction.byDevice)', { send: false });
     else if (m.inactiveRoles?.length) log('info', 'net', `Rôle non tenu depuis cet appareil : ${m.inactiveRoles.map((r) => `${r.role} (réservé à : ${r.deviceKinds.map((k) => KIND_LABEL[k] ?? k).join(', ')})`).join(' ; ')}`, { send: false });
     else log('info', 'net', me.canEdit ? 'Vous pouvez ajouter / retirer des objets (pupitre 3D)' : 'Droit d’édition retiré', { send: false });
@@ -478,6 +479,19 @@ function applyInteraction() {
   refreshPanel();
   applyHelp();
 }
+/**
+ * Lot E : applique la qualité du rendu de mon appareil, servie par le serveur (`me.representation`, partielle ; absente = rendu d'avant). Tout ce qui arrive du réseau est relu et borné
+ * (`withRepresentationDefaults`). Purement local : aucun message au serveur, aucun effet sur l'état partagé, les droits ni l'enregistrement.
+ */
+let reprShown = '';
+function applyRepresentation() {
+  const cfg = withRepresentationDefaults(me.representation);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, cfg.maxPixelRatio));
+  if (!renderer.xr.isPresenting) { renderer.setSize(innerWidth, innerHeight); renderer.xr.setFramebufferScaleFactor(cfg.xrScale); }   // la résolution XR ne se change pas en séance : elle sera celle de la suivante
+  const changed = objects.setRepresentation(cfg);
+  const base = representationDefaults(), diff = Object.keys(cfg).filter((k) => cfg[k] !== base[k]).map((k) => `${k} = ${cfg[k]}`).join(', ');
+  if (diff !== reprShown) { reprShown = diff; if (diff || changed) log('info', 'render', diff ? `Qualité du rendu de cet appareil (representation.byDevice) : ${diff}` : 'Qualité du rendu : celle par défaut', { send: false }); }
+}
 controls.onReticle = (on) => document.body.classList.toggle('aim-ray', !!on);
 applyHelp();
 const sysFor = (mode) => (mode === 'desktop' ? sysBase : systemForMode(sysBase.kind, mode));   // la page 2D garde la détection fine ; VR / AR : valeurs par mode
@@ -576,6 +590,7 @@ renderer.xr.addEventListener('sessionend', () => {
   me.mode = 'desktop';
   document.body.classList.remove('immersive');
   applyHelp();
+  applyRepresentation();   // lot E : la résolution de la prochaine séance immersive est celle de l'appareil
   log('info', 'xr', 'Session XR terminée');
   net.send({ t: 'mode', mode: 'desktop', system: sysFor('desktop') });
 });
@@ -606,7 +621,7 @@ function updateTooltip() {
       lines: others.length ? others.slice(0, 1) : [{ text: 'tenu par vous', color: me.color }],
       // panneau d'édition GÉNÉRÉ : les propriétés de la classe de l'objet que mes rôles m'autorisent à écrire (Property.writableBy)
       edit: (() => {
-        const props = can('setParam') ? classOf(held.def).properties.filter((p) => canWriteProp(p, me.roles)) : [];   // lot 2 : sans « setParam », l'info-bulle est en lecture seule
+        const props = can('setParam') ? classOf(held.def).properties.filter((p) => canWriteProp(p, me.effectiveRoles ?? me.roles)) : [];   // lot E : rôles EFFECTIFS (scène + appareil) comme le serveur ; lot 2 : sans « setParam », l'info-bulle est en lecture seule
         const byName = new Map(props.map((p) => [p.name, p]));
         const caps = sysFor(me.mode).caps;   // lot C : capacités DÉCLARÉES de mon appareil dans le mode courant : elles décident de ce qui est modifiable (editableOnDevice)
         return {

@@ -11,7 +11,7 @@ import { DomainError } from './domain.js';
 import { World } from './world.js';
 import { candidateValues } from './agents.js';
 import { mulberry32, hash32 } from '../public/js/prng.js';
-import { resolveClass, parseStepAction, setPropValue, getPropValue, checkValue, ROLE, resolvedDevices, unreachableRoles, hasDeviceInteraction, INTERACTION_KEYS_BY_DEVICE, stepNeeds, mergeNeeds, deviceFitness, heldFromDevice } from '../public/js/metamodel.js';
+import { resolveClass, parseStepAction, setPropValue, getPropValue, checkValue, ROLE, resolvedDevices, unreachableRoles, hasDeviceInteraction, INTERACTION_KEYS_BY_DEVICE, REPRESENTATION_KEYS_BY_DEVICE, stepNeeds, mergeNeeds, deviceFitness, heldFromDevice } from '../public/js/metamodel.js';
 import { KINDS as DEVICE_KINDS, capsFor, kindLabel, simulatedDevice, simulatedLocomotion } from '../public/js/system.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -399,6 +399,19 @@ export function checkDevices(ctx, L) {
   if (devices.length) {
     const offered = new Set(devices.map((d) => d.kind));
     for (const r of deviceRoles) { const miss = r.deviceKinds.filter((k) => !offered.has(k)); if (miss.length && miss.length < r.deviceKinds.length) L.info('role-kind-not-declared', `organisation.roles « ${r.id} »`, `deviceKinds cite ${miss.join(', ')}, que aucune classe d’appareil déclarée ne porte`); }
+  }
+  /* lot E : représentation par appareil (representation.byDevice) : mêmes contrôles que l'interaction (réglage inconnu, entrée vide, classe non déclarée, appareil sans classe de base) */
+  {
+    const repr = model?.representation?.byDevice ?? {};
+    for (const w of ctx.structureWarnings ?? []) if (/^representation\.byDevice/.test(w.path ?? '') && /réglage inconnu/.test(w.msg)) L.warn('unknown-representation-setting', `representation ${w.path}`, w.msg, `réglages connus : ${REPRESENTATION_KEYS_BY_DEVICE.join(', ')}`);
+    const offered = new Set(devices.map((d) => d.kind));
+    for (const [key, entry] of Object.entries(repr)) {
+      const names = Object.keys(entry);
+      L.info('representation-by-device', `representation.byDevice « ${key} »`, names.length ? `qualité du rendu pour ${DEVICE_KINDS.includes(key) ? 'la classe' : 'la classe d’appareil'} « ${key} » : ${names.map((k) => `${k} = ${JSON.stringify(entry[k])}`).join(', ')} (rendu local : aucun effet sur l'état partagé, les droits ni l'enregistrement)` : `entrée « ${key} » vide`);
+      if (!names.length) L.warn('representation-empty', `representation.byDevice « ${key} »`, 'entrée sans aucun réglage connu : elle ne change rien', 'donnez-lui au moins un réglage, ou retirez-la');
+      if (DEVICE_KINDS.includes(key) && devices.length && !offered.has(key)) L.warn('representation-kind-undeclared', `representation.byDevice « ${key} »`, `des réglages sont prévus pour la classe « ${key} », mais aucun appareil déclaré (devices) n'en est : le domaine ne prévoit pas cet appareil`, 'ajoutez une classe d’appareil de ce type dans devices[], ou retirez l’entrée');
+    }
+    for (const d of devices) if (Object.hasOwn(repr, d.id) && !DEVICE_KINDS.includes(d.id) && !d.kind) L.warn('representation-device-kind', `representation.byDevice « ${d.id} »`, `la classe d'appareil « ${d.id} » n'a pas de classe de base : ses réglages ne s'appliqueront jamais`, 'donnez-lui un kind (ou un parent qui en a un)');
   }
   /* lot C : interaction par appareil (interaction.byDevice) et propriétés à capacité (Property.editableOn) */
   const byDevice = model?.interaction?.byDevice ?? {};

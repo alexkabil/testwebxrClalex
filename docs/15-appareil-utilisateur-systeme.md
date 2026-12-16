@@ -1,4 +1,4 @@
-# 15 — L’appareil de l’utilisateur (lots A, B, C et D, étapes 1 à 4 du stéréotype « utilisateur-système »)
+# 15 — L’appareil de l’utilisateur (lots A, B, C, D et E, étapes 1 à 4 du stéréotype « utilisateur-système » et représentation par appareil)
 
 Ce document décrit ce que le lot A livre : **savoir de quel système se sert l’utilisateur** (ordinateur, smartphone, tablette, casque XR, autre), l’**enregistrer** et l’**analyser**, pour pouvoir plus tard discriminer interactions et comportements et comparer ces conditions.
 **L’étape 1 ne change aucun comportement** : elle détecte, normalise, enregistre et analyse. **L’étape 2 (lot B, § 9 ci-dessous) met l’appareil dans le modèle** : classes d’appareil, rôles limités à certains appareils, lecture par les expressions — toujours sans jamais donner un privilège. **L’étape 3 (lot C, § 10) adapte l’interaction** : réglages par classe d’appareil (`interaction.byDevice`), propriétés modifiables selon les capacités (`Property.editableOn`), aide par classe et par mode. **L’étape 4 (lot D, § 11) complète l’appareil** : une étape de procédure peut exiger un appareil (observé, jamais imposé), un agent peut en simuler un (`AgentClass.simulates`), l’analyse compare les procédures par appareil et par mode, et « jouer en tant que casque XR » force la déclaration d’une session de test (marquée « forcée »). La conception d’ensemble (rôle, expressions, interaction par appareil…) est dans [todo/stereotype-utilisateur-systeme.md](../todo/stereotype-utilisateur-systeme.md).
@@ -329,7 +329,7 @@ Les deux suites **échouent** sur le code du lot B (vérifié : l’une ne s’i
 ### 10.9 Non vérifié, et défauts trouvés en route
 
 - **Jamais essayé** : casque, téléphone, tablette réels. Vérifié à la main dans le navigateur intégré : ordinateur (info-bulle, saisie de texte, écriture acceptée), émulation **mobile** 375 × 812 (réglages reçus, info-bulle agrandie, lignes « manettes » cachées, aide tactile, réticule `pointing: 'ray'`), refus par capacité et message du journal, info-bulle en lecture seule avec la capacité qui manque. **Non vu** : l’émulation « tablette » (768 px) du navigateur n’est pas détectée comme tablette (agent de bureau → `computer`) ; **jamais vus** : VR et AR réels (aide en toast, pupitre à `panelHeight`, marche à `speedScale`), le retour de survol supprimé (halo, impulsion), `pointing: 'ray'` en cliquant sur un objet. Ces points ne sont vérifiés que par lecture de code et par les tests de protocole.
-- **Défaut préexistant, non corrigé** : `World.setParam` (et l’info-bulle, via `me.roles`) ne tiennent pas compte des rôles **assignés par la scène** (`assignments`) pour `Property.writableBy` : seul le rôle de session (`Participant`, `Editeur`) compte, alors que `allowedActions` tient compte des affectations. Une propriété réservée à `Operateur` (affecté à tous par la scène) n’est donc pas modifiable par un joueur ; l’exemple `labo-interaction` y échappe en ajoutant `Participant` à `writableBy` de la Note.
+- **Défaut préexistant, ~~non corrigé~~ corrigé au lot E (§ 12.8)** : `World.setParam` (et l’info-bulle, via `me.roles`) ne tenaient pas compte des rôles **assignés par la scène** (`assignments`) pour `Property.writableBy` : seul le rôle de session (`Participant`, `Editeur`) compte, alors que `allowedActions` tient compte des affectations. Une propriété réservée à `Operateur` (affecté à tous par la scène) n’est donc pas modifiable par un joueur ; l’exemple `labo-interaction` y échappe en ajoutant `Participant` à `writableBy` de la Note.
 - Un agrandissement de l’info-bulle de 1,6 fois débordait de l’écran d’un téléphone de 375 px : l’exemple retient 1,4 (la borne du réglage reste 3 ; c’est au domaine de choisir).
 
 ## 11. Lot D : procédures, agents et banc d’essai (étape 4) — l’appareil est complet
@@ -440,6 +440,93 @@ Aucune attente de `test/equivalence.test.mjs` ni des autres suites e2e n’a cha
 ### 11.11 Non vérifié, défauts en route
 
 - **Jamais essayé** : casque, téléphone, tablette réels (un « casque forcé » ou « simulé » n’est ni l’un ni l’autre : c’est une déclaration ou un script). L’interface d’administration (menu, raccourcis, boutons grisés, billet, badge, monitoring, tableau « Procédures par appareil ») a été **regardée à la main** dans le navigateur intégré ; **non testée automatiquement** (seul le protocole l’est).
-- **Défaut préexistant, non corrigé** : `World.setParam` ne tient pas compte des rôles **assignés par la scène** pour `Property.writableBy` (§ 10.9) : l’exemple `labo-casque` y échappe en ajoutant `Participant` à `writableBy` (le droit d’agir reste celui d’`Operateur`, via `allowedActions`).
+- **Défaut préexistant, corrigé au lot E (§ 12.8)** : `World.setParam` ne tenait pas compte des rôles **assignés par la scène** pour `Property.writableBy` (§ 10.9) : l’exemple `labo-casque` y échappait en ajoutant `Participant` à `writableBy` (le droit d’agir reste celui d’`Operateur`, via `allowedActions`).
 - Un agent sans `simulates` (mode `procedure`) ne fait **aucune** étape qui exige un appareil : voulu, signalé par le banc (`agent-no-device-for-needs`).
 - Rien n’interdit à un MetaAdmin de forcer un appareil sur un serveur en service (limite assumée, § 11.4).
+
+## 12. Lot E : la représentation par appareil (fin de l’étape 3 du stéréotype) et le correctif `writableBy`
+
+Le lot E fait deux choses : il **corrige** un défaut préexistant de `writableBy` (§ 12.8, détail dans [16 § 11](16-droits-par-role.md)), et il livre le dernier point de la fiche « utilisateur-système » : des **niveaux de qualité du rendu** par classe d’appareil. Règle invariante, comme aux lots précédents : l’appareil déclaré **ne donne jamais un droit**, et ici il ne touche même pas à l’état partagé.
+
+### 12.1 `representation.byDevice` (M1)
+
+```json
+"representation": {
+  "byDevice": {
+    "smartphone": { "maxPixelRatio": 1, "materials": "light", "animations": "reduced" },
+    "tablet":     { "maxPixelRatio": 1.5, "materials": "light" },
+    "xr-headset": { "xrScale": 0.8 },
+    "casque-mains": { "animations": "reduced" }
+  }
+}
+```
+
+**Forme retenue : un bloc `representation` au niveau du domaine, frère de `interaction`.** Pourquoi pas une extension de `interaction.byDevice` : le lot C a posé une liste blanche **fermée** de réglages d’*interaction* (ce que l’on peut *faire*) ; y glisser des réglages de *rendu* (ce que l’on *voit*) mêlerait deux vocabulaires dans un même champ servi au client, et chacun aurait besoin de ses propres valeurs par défaut (celles « d’avant »). Le nom `representation` suit celui de `Class.representation` (forme, matériau, animation) qui décrit déjà **ce qui est dessiné** ; au niveau du domaine, comme `interaction`, il décrit **comment** c’est dessiné sur tel appareil. **Mêmes clés, même validation, même résolution** que le lot C : une classe du vocabulaire (`smartphone`…) ou l’identifiant d’une classe de `devices[]`, héritage `extends`, spécificité (la plus profonde l’emporte, réglage par réglage), capacités déclarées (une classe de `devices[]` ne s’applique que si **toutes** ses capacités sont déclarées). Le code est **commun** (`readByDevice`, `byDeviceFor` dans `metamodel.js`) : un test vérifie que les deux blocs s’appliquent aux mêmes appareils.
+
+**Liste blanche** (`REPRESENTATION_SETTINGS`, quatre réglages bornés, jamais de texte libre) :
+
+| Réglage | Type et bornes | Valeur d’avant | Effet |
+|---|---|---|---|
+| `maxPixelRatio` | nombre, 0,5 à 2 | 2 | **plafond** du rapport de pixels du rendu 2D : `renderer.setPixelRatio(min(devicePixelRatio, plafond))`. Ne relève jamais au-delà de ce que faisait l’application. Sans effet en VR / AR |
+| `xrScale` | nombre, 0,5 à 1,5 | 1 | facteur d’échelle de la résolution VR / AR (`renderer.xr.setFramebufferScaleFactor`) |
+| `materials` | `full` \| `light` | `full` | `light` : standard / verni / phong → Lambert ; shader personnalisé → couleur unie (`colorA`) ; matériaux d’origine des modèles glTF → Lambert (couleur, texture, émission, opacité conservées). `toon`, `basic`, `normal` inchangés |
+| `animations` | `full` \| `reduced` \| `off` | `full` | `reduced` : mouvements calculés (rotation, ballant, orbite, pulsation) conservés, clips des modèles arrêtés ; `off` : tout immobile |
+
+Validation (`validateDomain`) : erreurs au chemin du réglage (`representation.byDevice.smartphone.maxPixelRatio : nombre entre 0.5 et 2 attendu (reçu : 3)`), classe d’appareil inconnue (avec la liste des classes et identifiants valides), identifiant ambigu, trop d’entrées ; un réglage **inconnu** est un **avertissement** (ignoré), comme au lot C. Sans le bloc : la clé n’existe pas dans le domaine normalisé (rien n’est ajouté).
+
+### 12.2 Servi au client
+
+`representationFor(domain, system)` (pur, `metamodel.js`) ; `Domain.representationFor` / `hasDeviceRepresentation` ; `server/index.js` ajoute `representation: { … }` (partiel : seulement les réglages que le domaine déclare pour cet appareil) à `welcome`, `domainChanged` et `perm`, **avec** les droits et les réglages d’interaction (`rightsFields`). Le champ est **absent** quand le domaine n’a pas de bloc ou n’a rien pour cet appareil : les messages sont identiques à ceux d’avant. Un joueur qui change de mode (un ordinateur qui entre en VR devient `xr-headset`) reçoit un `perm` si ses réglages changent, comme pour l’interaction ; il n’en reçoit pas si rien ne change. Un agent (connexion virtuelle) n’en reçoit pas. Le journal de démarrage annonce le bloc.
+
+### 12.3 Ce que fait le client
+
+`applyRepresentation()` (`main.js`) relit ce qui arrive par `withRepresentationDefaults` (liste blanche et bornes : le réseau n’est pas cru), puis :
+
+- `maxPixelRatio` → `setPixelRatio(min(devicePixelRatio, plafond))` puis `setSize` ; le gestionnaire de redimensionnement garde le plafond ;
+- `xrScale` → `setFramebufferScaleFactor`, **seulement hors séance immersive** (three.js l’interdit en séance) : la valeur d’un appareil qui change de classe à l’entrée en VR sert à la séance **suivante** (réappliquée à la fin de la séance) ;
+- `materials`, `animations` → `SceneObjects.setRepresentation` (`scene.js`) : les matériaux sont **refaits** quand leur qualité change (la clé de matériau l’inclut), les mouvements et les clips sont lus autrement dans `update` (le temps vient toujours de l’horloge du serveur). La **description serveur** de l’objet n’est jamais modifiée ;
+- une ligne de journal **locale** (`send: false`) dit ce qui est appliqué (« Qualité du rendu de cet appareil (representation.byDevice) : maxPixelRatio = 1, materials = light… »), seulement quand ce n’est pas le rendu d’avant.
+
+**Purement du rendu** : aucun message au serveur, aucun effet sur l’état partagé, les droits, l’enregistrement, la sélection ou le pointage (qui se fait sur ce qui est dessiné : avec `animations: 'off'`, un objet est visé là où il est dessiné, c’est-à-dire à sa position de base).
+
+### 12.4 Banc d’essai
+
+Statique (couche « appareils », `domaincheck-model.js`) : `representation-by-device` (information : ce que chaque entrée règle), `unknown-representation-setting` (**avertissement**, avec la liste des réglages connus), `representation-empty`, `representation-kind-undeclared`, `representation-device-kind` (avertissements). Une valeur hors bornes est une erreur de la couche « structure ». Dynamique (`bench.js`) : pour chacune des six combinaisons appareil × mode, la qualité **servie** doit être celle que calcule le modèle (`device-representation-mismatch`), et rien ne doit être servi sans bloc (`device-representation-unexpected`).
+
+### 12.5 XMI
+
+Même traitement que `interaction.byDevice` : **une étiquette JSON** `representationByDevice` sur le stéréotype `«xrDomain»` (bornée à 8 000 caractères, relue par `validateDomain`, réparée : valeur hors bornes ou classe inconnue retirées). Export → import → export : le même XMI, octet pour octet ; sans bloc, ni étiquette ni clé.
+
+### 12.6 Exemple
+
+`docs/guide/exemples/labo-interaction` (extension du lot C) : `smartphone` (`maxPixelRatio: 1`, `materials: light`, `animations: reduced`), `tablet` (1,5 et `light`), `xr-headset` (`xrScale: 0.8`), `casque-mains` (`reduced`). Pour qu’on **voie** la différence, la Lentille a un matériau verni et le Miroir est métallique et animé (rotation + ballant). Chapitre 6 § 7 du guide.
+
+### 12.7 Tests
+
+| Suite | Vérifications | Contenu |
+|---|---|---|
+| `test/representation.test.mjs` | **99** | validation, résolution (dont l’équivalence avec la résolution de l’interaction), valeurs servies, rendu réel (`createMaterial`, `lightenOriginal`, `SceneObjects.setRepresentation` avec des vraies instances three.js : animations coupées ou réduites, clips), XMI, banc statique, exemple, analyse statique (aucun droit, aucun enregistrement, aucun envoi) |
+| `test/representation-e2e.test.mjs` | **50** | serveur éphémère : welcome / `perm` / `domainChanged`, client qui ment, enregistrement et état partagé identiques, domaines sans bloc, exemple, banc dynamique |
+| `test/writableby.test.mjs`, `test/writableby-e2e.test.mjs` | **55**, **33** | le correctif (§ 12.8) |
+
+Chacune de ces suites **échoue sans le code du lot** (vérifié en retirant les modifications de `server/`, `public/` et des exemples). `npm test` : 39 suites.
+
+### 12.8 Le correctif `writableBy` et rôles de scène
+
+Défaut préexistant (§ 10.9, § 11.11) : `World.setParam` et l’info-bulle ne tenaient compte que du rôle de **session** pour `Property.writableBy`, alors que `allowedActions` tient compte des rôles **affectés par la scène** (`assignments`). Corrigé : `World.mayWrite` / `World.effectiveRolesOf` appliquent la **même** résolution que `mayDo` (rôles de session + affectations, puis filtre du genre et de l’appareil). Détail, ordre des contrôles et équivalence : [16 § 11](16-droits-par-role.md). Le contournement des exemples `labo-interaction` et `labo-casque` (`Participant` dans `writableBy`) est retiré ; les empreintes d’agents `26fcf322` et `615ff158` sont **inchangées**.
+
+### 12.9 Écarts avec la fiche et décisions prises en route
+
+1. **Pas de réglage d’ombres** : la fiche citait « ombres » en exemple ; l’application n’en dessine aucune (aucun `castShadow`). Aucun réglage inutile n’est inventé.
+2. **Pas de réglage d’anticrénelage** : `antialias` se fixe à la création du contexte WebGL, avant que le serveur ne parle.
+3. **`maxPixelRatio` est un plafond**, pas une valeur imposée : un domaine ne peut pas demander plus que ce qu’il y avait.
+4. **`xrScale` n’agit qu’entre deux séances** : three.js refuse de changer la résolution en séance, et les réglages d’un ordinateur qui entre en VR n’arrivent qu’une fois la séance lancée. Un casque qui ouvre la page 2D reçoit ses réglages à la connexion : ils servent à la première séance.
+5. **`animations: 'reduced'`** garde les mouvements calculés et arrête les **clips de modèles** (squelettes) : c’est ce qui coûte le plus, et les mouvements calculés restent synchronisés par l’horloge du serveur.
+6. **Les avatars des autres joueurs et l’environnement** ne sont pas concernés par `materials` (matériaux simples déjà) ; seuls les objets de la scène le sont.
+7. **Ce qui est « avant »** : sans bloc, `applyRepresentation` n’appelle que `setPixelRatio(min(dpr, 2))`, `setSize` et `setFramebufferScaleFactor(1)`, c’est-à-dire ce qui était déjà le réglage par défaut : rendu identique.
+8. **`checkPatch` (administration)** lit lui aussi les rôles effectifs (§ 12.8), pas seulement `setParam` : sinon deux résolutions auraient subsisté dans le même fichier.
+
+### 12.10 Non vérifié, défauts en route
+
+- **Jamais essayé** : casque, téléphone, tablette réels. Vu à la main dans le navigateur intégré : ordinateur (info-bulle d’édition affichant les trois propriétés grâce au rôle donné par la scène, réglage accepté par le serveur, rendu d’avant, aucune ligne « Qualité du rendu ») et émulation **mobile** 375 × 812 à rapport de pixels 2 (canvas de 375 × 812 pixels : le plafond de 1 est appliqué ; objets sans reflets ; ligne de journal). **Non vu à l’œil** : `animations` `reduced` / `off` (le navigateur intégré dessine à environ 1 image par seconde : les mouvements ne se jugent pas ; seul le test unitaire, avec de vraies instances three.js, le montre), `xrScale` et le passage ordinateur → VR (`perm`), la tablette, `materials: light` sur un modèle glTF réel. Le **gain réel** de ces niveaux de qualité n’a pas été **mesuré**.
+- Un refus d’écriture dû à un rôle non tenu depuis l’appareil (`writableBy`) ne porte pas la cause `device` (seule l’action refusée par `allowedActions` l’explique, lot B) : défaut mineur non corrigé, hors périmètre du lot.

@@ -463,8 +463,10 @@ La clé est une des cinq classes d’appareil, ou l’identifiant d’une classe
 **2. Une propriété qui exige une capacité** (`Property.editableOn`) : dans l’exemple, la **Note** des lentilles :
 
 ```json
-{ "name": "note", "type": "string", "label": "Note", "default": "", "writableBy": ["Participant", "Operateur", "Admin"], "editableOn": ["text-input"] }
+{ "name": "note", "type": "string", "label": "Note", "default": "", "writableBy": ["Operateur", "Admin"], "editableOn": ["text-input"] }
 ```
+
+`writableBy` se lit sur les **rôles effectifs** du joueur : ceux de sa session **et ceux que la scène lui affecte** (ici `Operateur`, donné à tous les joueurs), après le filtre d’appareil — la même résolution que `allowedActions`. Un joueur n’a donc pas besoin de `Participant` dans cette liste.
 
 Sans `editableOn`, une chaîne reste **en lecture seule** dans l’info-bulle, comme avant. Avec `["text-input"]`, elle devient modifiable depuis un appareil qui déclare un clavier (ordinateur, smartphone et tablette en page 2D) : un bouton ouvre une petite fenêtre de saisie. Depuis un casque **en VR** (sans `text-input`) elle s’affiche en lecture seule — « NOTE · EXIGE TEXT-INPUT » — **et le serveur refuse aussi l’écriture** si un client la tente : `{"t":"deny","reason":"forbidden","action":"setParam","cause":"capability","property":"note","needs":["text-input"]}`. Journal du serveur : `Réglage d'objet refusé (forbidden — note : exige la capacité text-input, que cet appareil n'a pas ; appareil : casque XR, capacités déclarées : …)`.
 
@@ -476,7 +478,28 @@ $env:DOMAIN = "docs/guide/exemples/labo-interaction.xrm.json"; npm start
 
 Puis ouvrez la page sur un ordinateur, et sur un smartphone (ou l’émulation mobile du navigateur : l’info-bulle y est 1,4 fois plus grande, l’aide parle de toucher, le tableau « Commandes » n’a plus les lignes de manettes). Le banc d’essai ([chapitre 7d](07d-tester-un-domaine.md)) **avertit** d’un réglage inconnu et d’une propriété qu’aucun appareil déclaré ne peut modifier, et rejoue les refus par capacité.
 
-**À retenir** : les réglages ne viennent que du **domaine** (un client qui joint des « réglages » à sa déclaration n’en reçoit aucun) ; ils sont servis **par appareil**, jamais en bloc ; l’aide du bas de l’écran suit **la classe et le mode** (clavier / souris, toucher, manettes en VR, AR) même sans domaine. Ce qui reste à faire : étapes de procédure soumises à l’appareil et « jouer en tant que casque » ([chapitre 10](10-limites-et-suite.md)). Détail de conception : [docs/15 § 10](../15-appareil-utilisateur-systeme.md).
+**3. La qualité du rendu par appareil** (`representation.byDevice`, lot E) : même forme, mêmes clés (une classe du vocabulaire ou l’identifiant d’une classe de `devices[]`), même héritage que `interaction.byDevice`, mais pour ce qui est **dessiné** et non pour ce qu’on peut faire :
+
+```json
+"representation": {
+  "byDevice": {
+    "smartphone": { "maxPixelRatio": 1, "materials": "light", "animations": "reduced" },
+    "tablet":     { "maxPixelRatio": 1.5, "materials": "light" },
+    "xr-headset": { "xrScale": 0.8 }
+  }
+}
+```
+
+| Réglage | Effet |
+|---|---|
+| `maxPixelRatio` | **plafond** du rapport de pixels du rendu 2D (0,5 à 2 ; 2 = comme avant). Un smartphone à écran 3× ne dessine plus que 1 pixel par pixel CSS : 4 fois moins de pixels à calculer, image moins nette |
+| `xrScale` | résolution du rendu en VR / AR (0,5 à 1,5 ; 1 = comme avant), lue au **lancement** de la séance immersive |
+| `materials` | `full` (comme avant) ou `light` : standard et verni deviennent des matériaux sans reflets, un shader personnalisé une couleur unie |
+| `animations` | `full` (comme avant), `reduced` (les mouvements calculés — rotation, ballant, orbite, pulsation — continuent, les clips des modèles s’arrêtent) ou `off` (tout est immobile sur cet appareil) |
+
+Ce sont des réglages de **rendu local** : l’état partagé, les droits et l’enregistrement ne changent pas (un smartphone et un ordinateur voient les mêmes objets aux mêmes endroits, dessinés plus ou moins finement). Le journal du navigateur dit ce qui est appliqué (« Qualité du rendu de cet appareil… »). Dans l’exemple, le **Miroir** est métallique et animé, la **Lentille** vernie : ouvrez la page sur un ordinateur puis dans l’émulation mobile pour comparer. Le banc d’essai **avertit** d’un réglage inconnu (il n’y a pas de réglage d’ombres : l’application n’en dessine aucune).
+
+**À retenir** : les réglages ne viennent que du **domaine** (un client qui joint des « réglages » à sa déclaration n’en reçoit aucun) ; ils sont servis **par appareil**, jamais en bloc ; l’aide du bas de l’écran suit **la classe et le mode** (clavier / souris, toucher, manettes en VR, AR) même sans domaine. Ce qui reste à faire : l’essai sur de vrais appareils ([chapitre 10](10-limites-et-suite.md)). Détail de conception : [docs/15 § 10](../15-appareil-utilisateur-systeme.md) (interaction) et [§ 12](../15-appareil-utilisateur-systeme.md) (qualité du rendu).
 
 ## 8. Comparer un poste et un casque, avec des participants simulés (lot D)
 

@@ -106,9 +106,9 @@ La progression est celle de MASCARET : structure (VEHA, phases 0–1) → compor
 | 1 | rechargement à chaud, bibliothèque de domaines | [14](14-rechargement-et-bibliotheque-de-domaines.md) |
 | 2 | droits par rôle (`allowedActions`) | [16](16-droits-par-role.md) |
 | 3 | banc d'essai de domaine, rôle MetaAdmin, billets « jouer en tant que » | [17](17-banc-d-essai-metaadmin.md) |
-| A à D | **l'appareil de l'utilisateur** : A déclaration, enregistrement et analyse ; B `devices[]`, `Role.deviceKinds`, `actor.device`, `hasCap` ; C `interaction.byDevice`, `editableOn`, client adapté ; **D** étapes de procédure qui exigent un appareil, `AgentClass.simulates`, analyse par appareil, « jouer en tant que casque XR » | [15](15-appareil-utilisateur-systeme.md) § 9 à 11 |
+| A à E | **l'appareil de l'utilisateur** : A déclaration, enregistrement et analyse ; B `devices[]`, `Role.deviceKinds`, `actor.device`, `hasCap` ; C `interaction.byDevice`, `editableOn`, client adapté ; **D** étapes de procédure qui exigent un appareil, `AgentClass.simulates`, analyse par appareil, « jouer en tant que casque XR » ; **E** `representation.byDevice` (qualité du rendu par appareil) et correctif `writableBy` (rôles de scène, [16](16-droits-par-role.md) § 11) | [15](15-appareil-utilisateur-systeme.md) § 9 à 12 |
 
-L'appareil est **complet** depuis le lot D (étapes 1 à 4) ; règle invariante : **l'appareil déclaré, forcé ou simulé ne donne jamais un droit**. À vérifier : casque, téléphone et tablette réels.
+L'appareil est **complet** depuis le lot D (étapes 1 à 4), la représentation par appareil s'y ajoute au lot E ; règle invariante : **l'appareil déclaré, forcé ou simulé ne donne jamais un droit**. À vérifier : casque, téléphone et tablette réels.
 
 ## 6. Pour la suite
 
