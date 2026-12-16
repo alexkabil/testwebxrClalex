@@ -112,10 +112,16 @@ Le banc d’essai est réservé au rôle **MetaAdmin** : l’administration doit
 Dans le même panneau, la section **Jouer en tant que…** ouvre le client joueur avec un **billet à usage unique valable 5 minutes**. On y coche le ou les **rôles** (`Participant`, `Editeur`, `Admin`, `Moniteur`), on choisit l’**appareil** (`(le vrai appareil)`, `computer`, `smartphone`, `tablet`, `xr-headset`, `other`) et le **mode** (`desktop`…), puis **Jouer en tant que…**.
 
 - Les **rôles** que vous cochez **remplacent** ceux de la session (pas de cumul avec les droits d’administration) : vous voyez ce que verrait un participant, pas ce que verrait un administrateur.
-- L’**appareil** et le **mode** sont **déclarés** (ils ne changent pas votre vrai appareil) : ici `smartphone` / `desktop`.
+- L’**appareil** et le **mode** sont **forcés** par le billet (ils ne changent pas votre vrai appareil, et le client ne peut pas les redéclarer) : ici `smartphone` / `desktop`.
 - Le domaine en service doit être celui du rapport (sinon : « chargez-le d’abord »).
 
-Cliquez sur **Jouer en tant que…** : le client s’ouvre, avec un **bandeau jaune** « SESSION DE TEST · rôle : Participant · appareil : smartphone / desktop ». Cliquez sur **Continuer sur écran**, visez la lentille et sélectionnez-la : l’info-bulle, **générée à partir de la classe `Lentille`**, propose *Réglée* (booléen) et *Température* (nombre borné de −10 à 40 °C) :
+Le menu **Appareil** propose « (le vrai appareil) » et les cinq classes **(forcé)** ; choisir « casque XR (forcé) » passe le mode à `vr` ; des **raccourcis** (« en tant que casque XR »…) font les deux d’un clic :
+
+![Fenêtre du banc d’essai sur serre-complete (résultat ok) et section « Jouer en tant que… » : rôle Participant coché, appareil « casque XR (forcé) », mode vr, raccourcis](../img/11-banc-jouer-en-tant-que-casque.png)
+
+*Figure — « Jouer en tant que… » avec l’appareil forcé « casque XR » (le domaine est `serre-complete`, [chapitre 7f](07f-de-la-description-a-l-analyse.md)).*
+
+Cliquez sur **Jouer en tant que…** : le client s’ouvre, avec un **bandeau jaune** « SESSION DE TEST · rôle : Participant · appareil FORCÉ : smartphone / desktop » (c’est le libellé actuel ; la capture ci-dessous date d’avant le lot D et dit seulement « SESSION DE TEST »). Cliquez sur **Continuer sur écran**, visez la lentille et sélectionnez-la : l’info-bulle, **générée à partir de la classe `Lentille`**, propose *Réglée* (booléen) et *Température* (nombre borné de −10 à 40 °C) :
 
 ![Client en session de test : bandeau « SESSION DE TEST », info-bulle de la lentille B avec « Réglée : Non » et « Température 24,5 °C »](../img/12-session-de-test-info-bulle.png)
 

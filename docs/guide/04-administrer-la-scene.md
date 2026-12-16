@@ -10,7 +10,7 @@ L’**administration** est une page 2D, `http://localhost:8080/admin`, **ouverte
 
 *Figure — L’administration. À gauche : domaine en service, liste des objets, ajout et import, bibliothèque de modèles, joueurs connectés, agents. Au centre : le plan de dessus (le cercle bleu est la zone navigable de 18 m, le carré orange « P » est le pupitre 3D). À droite : l’aperçu 3D et l’inspecteur de l’objet choisi (ici un tore).*
 
-> **Ce qui a été vu à l’écran** pour ce guide : le plan, la sélection d’un objet, l’inspecteur, le panneau Domaine, les Générateurs, les Agents, le banc d’essai, l’import de scène 3D, l’annulation. Les actions d’édition plus fines (formes, matériaux, animations) sont décrites d’après la documentation de l’administration ([docs/04](../04-administration.md)) et couvertes par les tests automatiques du protocole (`test/admin.test.mjs`) : l’interface n’a **pas de test automatisé**.
+> **Ce qui a été vu à l’écran** pour ce guide : le plan, la sélection d’un objet, l’inspecteur, le panneau Domaine, les Générateurs, les Agents, le banc d’essai (dont le choix de l’appareil forcé de « Jouer en tant que… »), l’import de scène 3D, l’annulation. Les actions d’édition plus fines (formes, matériaux, animations) sont décrites d’après la documentation de l’administration ([docs/04](../04-administration.md)) et couvertes par les tests automatiques du protocole (`test/admin.test.mjs`) : l’interface n’a **pas de test automatisé**.
 
 ## Objets et formes
 
@@ -68,6 +68,10 @@ L’encadré **Joueurs connectés** liste les joueurs (humains et agents, avec u
 ## Exporter et importer une scène complète
 
 Les boutons **Exporter** et **Importer une scène…** (en haut) enregistrent et restaurent un fichier JSON contenant les objets **et** les modèles embarqués, avec tous leurs paramètres. C’est le moyen de **transférer** un environnement d’une machine à une autre. À l’import, les modèles sont vérifiés un à un et ré-enregistrés sous de nouveaux identifiants.
+
+## Niveau Admin et niveau MetaAdmin
+
+La même page s’ouvre à deux **niveaux**. Par défaut (`/admin`), c’est l’**Admin** : il édite la scène. Avec `/admin?level=meta`, c’est le **MetaAdmin**, qui s’occupe du **modèle** : un badge « MetaAdmin » apparaît et l’encadré **Banc d’essai** devient actif. Il permet de **vérifier un domaine** couche par couche dans un serveur éphémère, de le **charger** pour de bon et de **jouer en tant que** un rôle ou un appareil choisis (appareil **forcé** : casque XR, smartphone…), sans rien ajouter aux droits ([chapitre 7d](07d-tester-un-domaine.md), enchaînement complet au [chapitre 7f](07f-de-la-description-a-l-analyse.md)). Les boutons **Domaines…** et **Banc d’essai…** restent grisés tant que la page n’est pas connectée.
 
 ## Sécurité de l’administration
 

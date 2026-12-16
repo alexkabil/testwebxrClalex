@@ -430,8 +430,6 @@ Et sa scène, `docs/guide/exemples/labo-appareils.xrs.json` :
 }
 ```
 
-Ensuite : les scénarios de bout en bout, en commençant par [7a — Recherche de cibles](07a-experience-recherche-de-cibles.md).
-
 ## 7. Adapter l’interaction à l’appareil (exemple rejouable)
 
 Le domaine `docs/guide/exemples/labo-interaction` (variante de `labo-appareils`) montre ce que le domaine peut **adapter** selon l’appareil déclaré. Rien de ce qui suit ne donne un droit : ce sont des réglages d’interface, et une restriction d’écriture.
@@ -593,4 +591,21 @@ L’avertissement sur l’agent « ordinateur » est **voulu** ici (c’est le p
 
 **6. Jouer en tant que casque XR** — dans l’administration au niveau **MetaAdmin** (`/admin?level=meta`), bouton **Banc d’essai…**, lancez le banc, puis dans **« Jouer en tant que… »** : cochez un rôle (`Operateur`), choisissez l’appareil **(forcé)** (menu ou raccourci « en tant que casque XR »), un billet à usage unique s’ouvre dans un nouvel onglet. Les boutons restent **grisés** tant qu’aucun rôle n’est coché, et sans le niveau MetaAdmin. La session est marquée **« TEST »** et **« appareil forcé »** (badge « *SESSION DE TEST · rôle : Operateur · appareil FORCÉ : casque XR / vr* », monitoring, enregistrement, analyse) ; l’appareil forcé **ne se redéclare pas** (ni sa classe ni son mode) et **ne donne aucun droit** : forcez un smartphone avec le rôle `Operateur`, il n’a **aucune** action (le rôle n’est pas tenu depuis un smartphone). Pour ne garder que les vrais participants : `…/analysis?excludeTest=1`.
 
-> **Ce qui n’est pas vérifié.** Aucun casque ni téléphone réels : les clients sont des programmes qui déclarent une classe. L’interface d’administration a été regardée à la main (menu, boutons grisés, billet, badge, monitoring), pas par un test automatisé.
+> **Ce qui n’est pas vérifié.** Aucun casque ni téléphone réels : les clients sont des programmes qui déclarent une classe. L’interface d’administration a été regardée à la main (menu, boutons grisés, billet, badge, monitoring), pas par un test automatisé. Le menu d’appareil de « Jouer en tant que… » et le tableau « Procédures par appareil et par mode » sont montrés au [chapitre 7f](07f-de-la-description-a-l-analyse.md) (figures).
+
+## 9. Récapitulatif : ce que le domaine peut faire de l’appareil
+
+L’appareil intervient à **plusieurs endroits**, jamais pour accorder un droit :
+
+| Ce que l’appareil peut… | Comment le domaine le dit | Où |
+|---|---|---|
+| **retirer** un rôle assigné | `Role.deviceKinds` | § 6 |
+| **adapter** l’interface (taille d’info-bulle, pointage, vitesses…) | `interaction.byDevice` | § 7 |
+| **exiger une capacité** pour écrire une propriété | `Property.editableOn` (refus `cause: "capability"`) | § 7 |
+| **adapter le rendu** (pixels, matériaux, animations) | `representation.byDevice` | § 7 |
+| **marquer** une étape de procédure, ou la refuser dans une procédure **imposée** | `deviceKinds`, `requiresCaps` sur la procédure ou l’étape ; `enforceSteps` | § 8, [chapitre 5](05-environnements-domaines.md) |
+| être **lu** par une règle | `actor.device`, `hasCap(actor, …)` dans les expressions | § 6 |
+
+Un appareil peut être **déclaré** (par le navigateur), **forcé** (billet de test) ou **simulé** (agent) ; dans les trois cas, **jamais un droit de plus**. Le refus qui en résulte porte une **cause** lisible (`device`, `capability`, `procedure`) : [chapitre 9](09-depannage.md). Un exemple qui traverse tout (casque forcé, procédure imposée, analyse par appareil) : [chapitre 7f](07f-de-la-description-a-l-analyse.md).
+
+Ensuite : les scénarios de bout en bout, en commençant par [7a — Recherche de cibles](07a-experience-recherche-de-cibles.md).

@@ -8,7 +8,7 @@
 
 Mesurer **combien de temps** chaque participant met pour une même tâche, **comment** il s’y prend (ordre des étapes, détours) et **sur quel appareil** (ordinateur, smartphone, casque), puis obtenir des tableaux (CSV) à ouvrir dans un tableur ou un logiciel de statistiques.
 
-La tâche s’appelle **`TrouverLesCibles`**. C’est une **procédure** : une suite d’étapes que le serveur *observe* sans jamais en refuser une (il mesure, il n’empêche rien). Chaque participant a sa propre exécution, démarrée en même temps pour tous :
+La tâche s’appelle **`TrouverLesCibles`**. C’est une **procédure** : une suite d’étapes que le serveur *observe* sans en refuser une (il mesure, il n’empêche rien : c’est le comportement par défaut ; une procédure **imposée** refuse ce qu’aucune étape n’attend, [chapitre 5](05-environnements-domaines.md) et [7f](07f-de-la-description-a-l-analyse.md)). Chaque participant a sa propre exécution, démarrée en même temps pour tous :
 
 | Étape | Ce que fait le participant | Ce que le serveur attend |
 |---|---|---|

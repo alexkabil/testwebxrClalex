@@ -1,0 +1,83 @@
+{
+  "format": "xr-vem-scene",
+  "version": 1,
+  "domain": "serre-complete",
+  "name": "Serre (complétée)",
+  "seed": 11,
+  "instances": [
+    {
+      "id": "obj-0",
+      "class": "Plante",
+      "label": "Basilic",
+      "p": [
+        -1.5,
+        1,
+        -2
+      ]
+    },
+    {
+      "id": "obj-1",
+      "class": "Plante",
+      "label": "Menthe",
+      "p": [
+        -0.5,
+        1,
+        -2
+      ]
+    },
+    {
+      "id": "obj-2",
+      "class": "Plante",
+      "label": "Thym",
+      "p": [
+        0.5,
+        1,
+        -2
+      ]
+    },
+    {
+      "id": "obj-3",
+      "class": "Plante",
+      "label": "Romarin",
+      "p": [
+        1.5,
+        1,
+        -2
+      ]
+    }
+  ],
+  "assignments": [
+    {
+      "role": "Participant",
+      "who": "any-player"
+    },
+    {
+      "role": "Participant",
+      "who": "any-agent"
+    },
+    {
+      "role": "Jardinier",
+      "who": "any-agent"
+    },
+    {
+      "role": "Admin",
+      "who": "admin"
+    },
+    {
+      "role": "Moniteur",
+      "who": "monitor"
+    }
+  ],
+  "agents": [
+    {
+      "id": "jardinier1",
+      "class": "JardinierVirtuel",
+      "name": "Jardinier",
+      "role": "Jardinier",
+      "at": [
+        2,
+        -1
+      ]
+    }
+  ]
+}

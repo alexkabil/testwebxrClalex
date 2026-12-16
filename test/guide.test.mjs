@@ -7,6 +7,9 @@
 //   6. les extraits JSON repérés par un marqueur « <!-- verifie: domaine --> » ou « <!-- verifie: scene --> » sont valides
 //      (validateDomain / validateScene) ET identiques aux fichiers d’exemple livrés ; les exemples de docs/guide/exemples/ sont valides ;
 //   7. le simulateur de participants du guide est un programme syntaxiquement correct.
+//   8. (lot D) les scripts d’appareil et les empreintes citées ;
+//   9. (lot Z2) le chapitre 7f et son exemple : « serre-complete » = la réponse 3 de la génération assistée + trois ajouts, domaine et scène valides, script du scénario ;
+//      la référence rapide cite TOUS les scripts de package.json, le nombre de suites cité est le vrai, le chapitre 10 consolide les défauts connus.
 // Usage : node test/guide.test.mjs
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -36,7 +39,7 @@ const anchorsOf = (file) => new Set([...read(file).matchAll(/^#{1,6}\s+(.+?)\s*$
 
 section('1. Structure du guide');
 const EXPECTED = ['01-vue-d-ensemble.md', '02-demarrer.md', '03-jouer.md', '04-administrer-la-scene.md', '05-environnements-domaines.md', '06-roles-droits-appareils.md',
-  '07a-experience-recherche-de-cibles.md', '07b-humains-et-agents.md', '07c-environnement-reproductible.md', '07d-tester-un-domaine.md', '07e-importer-une-scene-fbx.md',
+  '07a-experience-recherche-de-cibles.md', '07b-humains-et-agents.md', '07c-environnement-reproductible.md', '07d-tester-un-domaine.md', '07e-importer-une-scene-fbx.md', '07f-de-la-description-a-l-analyse.md',
   '08-reference-rapide.md', '09-depannage.md', '10-limites-et-suite.md'];
 check(EXPECTED.every((f) => chapters.includes(f)) && chapters.length === EXPECTED.length, `les ${EXPECTED.length} chapitres sont là, numérotés, ni plus ni moins`, JSON.stringify(chapters));
 check(existsSync(files[0]) && existsSync(files[1]), 'docs/00-guide-utilisateur.md et docs/README.md existent');
@@ -75,7 +78,7 @@ for (const f of files) {
 }
 check(checkedPaths.size >= 20 && badPaths.length === 0, `${checkedPaths.size} chemins distincts cités, tous existent`, badPaths.join(' ; '));
 const requiredFiles = ['test/fixtures/scene-exemple.fbx', 'domains/monde-initial.xrm.json', 'domains/monde-agents.xrm.json', 'domains/anneaux-genere.xrm.json', 'docs/guide/exemples/simuler-participants.mjs',
-  'docs/guide/exemples/labo.xrm.json', 'docs/guide/exemples/labo.xrs.json', 'docs/guide/exemples/labo-casque.xrm.json', 'docs/guide/exemples/labo-casque.xrs.json', 'docs/guide/exemples/empreinte-agents.mjs', 'docs/guide/exemples/comparer-appareils.mjs', 'docs/guide/exemples/labo-visite.xrm.json', 'docs/guide/exemples/labo-visite.xrs.json', 'docs/guide/exemples/paillasse.fbx', 'todo/TODO.md'];
+  'docs/guide/exemples/labo.xrm.json', 'docs/guide/exemples/labo.xrs.json', 'docs/guide/exemples/labo-casque.xrm.json', 'docs/guide/exemples/labo-casque.xrs.json', 'docs/guide/exemples/empreinte-agents.mjs', 'docs/guide/exemples/comparer-appareils.mjs', 'docs/guide/exemples/labo-visite.xrm.json', 'docs/guide/exemples/labo-visite.xrs.json', 'docs/guide/exemples/paillasse.fbx', 'docs/guide/exemples/scenario-serre.mjs', 'docs/guide/exemples/serre-complete.xrm.json', 'docs/guide/exemples/serre-complete.xrs.json', 'todo/TODO.md'];
 check(requiredFiles.every((p) => existsSync(path.join(ROOT, p))), 'les fichiers d’exemple du guide sont livrés', requiredFiles.filter((p) => !existsSync(path.join(ROOT, p))).join(', '));
 
 section('4. Liens relatifs, ancres et images');
@@ -96,7 +99,7 @@ for (const f of files) {
 check(nLinks >= 40 && badLinks.length === 0, `${nLinks} liens relatifs, tous résolus (fichier et ancre)`, badLinks.slice(0, 6).join(' ; '));
 const IMG_DIR = path.join(ROOT, 'docs', 'img');
 const pngs = existsSync(IMG_DIR) ? readdirSync(IMG_DIR).filter((f) => f.endsWith('.png')) : [];
-check(nImages >= 6 && pngs.length >= 6 && pngs.length <= 10, `${nImages} images référencées, ${pngs.length} fichiers PNG (6 à 10 attendus)`, `${pngs.length} fichiers`);
+check(nImages >= 6 && pngs.length >= 6 && pngs.length <= 16, `${nImages} images référencées, ${pngs.length} fichiers PNG (6 à 16 attendus)`, `${pngs.length} fichiers`);
 check(pngs.every((p) => referencedImages.has(path.join(IMG_DIR, p))), 'chaque capture de docs/img/ est utilisée par le guide', pngs.filter((p) => !referencedImages.has(path.join(IMG_DIR, p))).join(', '));
 const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const heavy = pngs.filter((p) => statSync(path.join(IMG_DIR, p)).size > 150 * 1024), notPng = pngs.filter((p) => !readFileSync(path.join(IMG_DIR, p)).subarray(0, 8).equals(PNG_SIG));
@@ -163,6 +166,46 @@ const ch6 = read(path.join(GUIDE_DIR, '06-roles-droits-appareils.md'));
 const unit = read(path.join(ROOT, 'test', 'procedure-device.test.mjs'));
 check(['26fcf322', '615ff158'].every((h) => ch6.includes(h) && unit.includes(h)), 'les deux empreintes citées au chapitre 6 (§ 8) sont celles que vérifie test/procedure-device.test.mjs');
 check(/exemples\/labo-casque/.test(ch6) && /comparer-appareils\.mjs/.test(ch6) && /empreinte-agents\.mjs/.test(ch6) && /pas des personnes/i.test(ch6), 'le chapitre 6 présente labo-casque, les deux scripts, et rappelle que les participants ne sont pas des personnes');
+
+section('9. Lot Z2 : le scénario de bout en bout (chapitre 7f) et la cohérence d’ensemble');
+const ch7f = read(path.join(GUIDE_DIR, '07f-de-la-description-a-l-analyse.md'));
+{
+  // « serre-complete » = la réponse 3 de la génération assistée, plus trois ajouts annoncés au chapitre
+  const { checkResponse } = await import('../tools/llm-lib.mjs');
+  const rep = checkResponse(read(path.join(ROOT, 'docs/guide/exemples/generation/04-serre-agents/reponse-3.txt')), { bench: false });
+  check(rep.ok && rep.domain && rep.scene, 'la réponse 3 de docs/guide/exemples/generation/04-serre-agents est valide (celle dont le chapitre 7f part)', JSON.stringify(rep.errors?.slice(0, 2)));
+  const m = JSON.parse(read(path.join(ROOT, 'docs/guide/exemples/serre-complete.xrm.json'))), s = JSON.parse(read(path.join(ROOT, 'docs/guide/exemples/serre-complete.xrs.json')));
+  const v = validateDomain(m), vs = validateScene(s, v.domain);
+  check(v.ok && v.errors.length === 0 && vs.ok && vs.errors.length === 0, 'exemple livré « serre-complete » : domaine et scène valides', JSON.stringify([...v.errors, ...vs.errors].slice(0, 3)));
+  const proc = m.organisation.procedures[0], agent = m.agents[0];
+  check(proc.enforceSteps === true && proc.timeLimitSec > 0 && m.devices.length === 2 && agent.simulates === 'computer', 'serre-complete : procédure imposée avec délai, deux classes d’appareil, agent qui simule un ordinateur');
+  const sort = (x) => (Array.isArray(x) ? x.map(sort) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sort(x[k])])) : x);
+  const back = JSON.parse(JSON.stringify(m));
+  delete back.organisation.procedures[0].enforceSteps; delete back.organisation.procedures[0].timeLimitSec; delete back.devices; delete back.agents[0].simulates;
+  back.id = rep.domain.id; back.name = rep.domain.name; back.description = rep.domain.description;
+  const sc = JSON.parse(JSON.stringify(s)); sc.domain = rep.scene.domain; sc.name = rep.scene.name;
+  check(JSON.stringify(sort(back)) === JSON.stringify(sort(rep.domain)) && JSON.stringify(sort(sc)) === JSON.stringify(sort(rep.scene)), 'serre-complete = la réponse 3 + exactement ces trois ajouts (nom, identifiant et description mis à part), comme le dit le chapitre 7f');
+  const sy = spawnSync(process.execPath, ['--check', path.join(ROOT, 'docs/guide/exemples/scenario-serre.mjs')], { encoding: 'utf8' });
+  check(sy.status === 0 && /PAS des personnes/.test(read(path.join(ROOT, 'docs/guide/exemples/scenario-serre.mjs'))), 'scenario-serre.mjs : syntaxe correcte, et il dit que ses participants ne sont pas des personnes', sy.stderr);
+  check(/8ecbc0c6/.test(ch7f) && /aucun modèle de langage n’a été interrogé/i.test(ch7f) && /ne sont pas des personnes/i.test(ch7f) && /aucun casque réel/i.test(ch7f), 'le chapitre 7f cite l’empreinte rejouée et dit : pas de vrai modèle de langage, pas de personnes, pas de casque réel');
+}
+{
+  // la référence rapide cite chaque script de package.json, et le vrai nombre de suites
+  const ch8 = read(path.join(GUIDE_DIR, '08-reference-rapide.md'));
+  const unlisted = Object.keys(pkg.scripts).filter((k) => !['start', 'test'].includes(k) && !new RegExp(`npm run ${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w:-])|test:${k.replace(/^test:/, '')}`).test(ch8) && !ch8.includes(`\`${k}\``));
+  check(unlisted.length === 0, 'la référence rapide (chapitre 8) cite chaque script de package.json', unlisted.join(', '));
+  const nSuites = pkg.scripts.test.split('&&').length;
+  check(new RegExp(`\\*\\*${nSuites} suites\\*\\*`).test(ch8) && rootReadme.includes(`**${nSuites} suites**`), `le nombre de suites cité (chapitre 8, README racine) est le vrai : ${nSuites}`);
+  check(['m2-schema', 'llm-prompt', 'llm-check', 'llm-eval', 'docs'].every((c) => ch8.includes(`npm run ${c}`)), 'la référence rapide cite m2-schema, llm-prompt, llm-check, llm-eval et docs');
+  const ch9 = read(path.join(GUIDE_DIR, '09-depannage.md'));
+  check(['device', 'capability', 'constraint', 'procedure'].every((c) => ch9.includes(`cause: "${c}"`)) && /DOMAIN_RESET/.test(ch9) && /état initial viole une contrainte imposée/.test(ch9), 'le dépannage explique les quatre causes de refus, le démarrage refusé par une contrainte et DOMAIN_RESET');
+  const ch10 = read(path.join(GUIDE_DIR, '10-limites-et-suite.md'));
+  check(/Défauts et limites connus, non corrigés/.test(ch10) && /Texte périmé dans l’analyse du monitoring/.test(ch10) && /\|\s*13\s*\|/.test(ch10), 'le chapitre 10 consolide les défauts connus non corrigés (tous lots)');
+  const todo = read(path.join(ROOT, 'todo/TODO.md'));
+  check(/\| Z2 \|/.test(todo) && /liste consolidée au lot Z2/.test(todo), 'todo/TODO.md : le lot Z2 est au tableau et la liste « non vérifié » est consolidée');
+  const labels = ['00-guide-utilisateur.md'].concat(chapters.map((f) => `guide/${f}`));
+  check(read(path.join(ROOT, 'docs/README.md')).includes('(guide/07f-de-la-description-a-l-analyse.md)') && labels.every((f) => f === '00-guide-utilisateur.md' || guide00.includes(f)), 'docs/README.md et la table des matières du guide listent le chapitre 7f');
+}
 
 console.log(`\n${failures ? `${failures} échec(s) sur ${total} vérifications` : `Tout est OK (${total} vérifications)`}`);
 process.exit(failures ? 1 : 0);

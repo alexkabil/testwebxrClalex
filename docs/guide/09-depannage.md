@@ -58,7 +58,7 @@ Erreur de modèle :
 **Remède** : corrigez le fichier à l’endroit indiqué (`npm run derive -- --verify <modèle> <scène>` donne la même liste d’erreurs, sans démarrer le serveur), ou démarrez sans `DOMAIN`. Le chemin de `DOMAIN` est relatif à votre **dossier courant**, puis à la racine du projet.
 
 ### Le monde de départ n’est pas celui du domaine
-**Statut : documenté** ([chapitre 5](05-environnements-domaines.md)). **Cause** : un `data/world.json` existe et est relu. **Remède** : `$env:DOMAIN_RESET = "1"` au démarrage (l’ancien est sauvegardé dans `data/backups/`), ou changez de domaine depuis l’administration.
+**Statut : reproduit** (`DOMAIN_RESET=1` rejoué, ligne « le monde repart de l’état initial du domaine ; l’ancien world.json est sauvegardé dans backups/… »). **Cause** : un `data/world.json` existe et est relu. **Remède** : `$env:DOMAIN_RESET = "1"` au démarrage (l’ancien est sauvegardé dans `data/backups/`), ou changez de domaine depuis l’administration.
 
 ## Administration et domaines
 
@@ -75,7 +75,46 @@ Erreur de modèle :
 **Statut : reproduit.** L’import XMI ne convertit pas les instances : la scène a 0 objet ; le banc signale « le monde construit ne contient aucun objet ». **Remède** : ajoutez des instances (`instances[]`) ou un générateur (`generate[]`) à la scène, ou l’option `--demo-scene` de `npm run xmi`.
 
 ### Une valeur de propriété est refusée (`invalid`, `forbidden`)
-**Statut : documenté.** `invalid` : la valeur sort du type, de l’intervalle ou de l’énuméré de la classe ; `forbidden` : le rôle n’a pas le droit (`writableBy`, ou `allowedActions`) ; `not-owner` : on ne règle que l’objet qu’on **tient**. Les causes sont au journal du serveur (monitoring).
+**Statut : documenté.** `invalid` : la valeur sort du type, de l’intervalle ou de l’énuméré de la classe ; `forbidden` : le rôle n’a pas le droit (`writableBy`, ou `allowedActions`) ; `not-owner` : on ne règle que l’objet qu’on **tient**. Les causes sont au journal du serveur (monitoring). Quand le refus porte une **`cause`** (appareil, capacité, contrainte, procédure), voir la section suivante.
+
+## Refus : lire la `cause`
+
+Un refus du serveur (`deny`) dit **pourquoi** par le champ `cause` ; le journal du joueur, celui du monitoring et l’enregistrement portent le même texte ([chapitre 3](03-jouer.md), [chapitre 8](08-reference-rapide.md) § 5). Les quatre causes liées au domaine :
+
+### « Rôle … non tenu depuis cet appareil » (`cause: "device"`)
+**Statut : reproduit** ([chapitre 6](06-roles-droits-appareils.md) § 6). **Cause** : le rôle qui permet l’action est réservé à d’autres appareils (`Role.deviceKinds`) ; l’appareil **déclaré** est un smartphone, une tablette, « autre », ou **non déclaré** (client ancien). **Remède** : jouer depuis un appareil prévu, ou, côté auteur, ajouter la classe d’appareil à `deviceKinds`. Un appareil **forcé** par une session de test se juge de la même façon.
+
+### « … exige la capacité text-input, que cet appareil n’a pas » (`cause: "capability"`)
+**Statut : reproduit** ([chapitre 6](06-roles-droits-appareils.md) § 7). **Cause** : la propriété déclare `editableOn` et l’appareil ne déclare pas la capacité (un casque en VR n’a pas de clavier). **Remède** : un appareil qui la déclare, ou, côté auteur, retirer `editableOn` de la propriété.
+
+### « contrainte imposée … vaudrait false » (`cause: "constraint"`)
+**Statut : reproduit** ([chapitre 5](05-environnements-domaines.md), « Imposer une contrainte »). **Cause** : le changement rendrait fausse une contrainte d’une classe qui déclare `enforceConstraints: true` ; **rien** n’est appliqué (sélection, réglage, transition de machine, ajout, génération, administration `a:set`). **Remède** : une autre valeur ou un autre geste ; côté auteur, corriger la contrainte ou la machine.
+
+### « procédure imposée … étape attendue : … » (`cause: "procedure"`)
+**Statut : reproduit** ([chapitre 5](05-environnements-domaines.md), « Imposer une procédure », et [7f](07f-de-la-description-a-l-analyse.md)). **Cause** : le participant a une exécution en cours d’une procédure à `enforceSteps: true` et fait une sélection, une désélection ou un réglage qu’aucune étape active n’attend ; ou l’appareil ne convient pas à l’étape. **Remède** : faire l’étape attendue (la carte « Tâche en cours » la montre, le refus la nomme). Si personne ne peut avancer (blocage par conjonction avec une **contrainte imposée**, étape sans titulaire), seuls le **délai** (`timeLimitSec`), l’**arrêt** de la procédure (monitoring, **■ Arrêter**) ou l’administration (qui n’est jamais refusée) débloquent : donnez toujours un délai à une procédure imposée. Un participant arrivé **après** le démarrage n’a pas d’exécution : rien ne lui est refusé.
+
+### Une machine n’a pas déplacé, fait apparaître ou retiré un objet (actions 3D)
+**Statut : documenté** ([chapitre 5](05-environnements-domaines.md), « Faire bouger la scène »). **Cause** : une action 3D qui échoue (position hors du monde, cible qui n’est pas un objet, clip demandé à une simple forme, monde plein à 200 objets, plus de 8 apparitions ou retraits dans un événement) annule **tout** l’événement : rien n’a bougé, y compris la sélection qui l’a provoqué. **Remède** : lire le journal du serveur (monitoring), corriger l’argument ou la machine ; le banc d’essai joue ces actions et signale `spawn-never-removed`.
+
+### Le serveur ne démarre pas : « l’état initial viole une contrainte imposée »
+**Statut : reproduit** (rejoué sur `labo-contraintes`, scène ou `world.json` à 27 °C). Le serveur s’arrête **avant d’écouter** (code 1), avec le chemin de l’objet et la contrainte :
+
+```text
+Erreur de modèle :
+  world.json — objects[obj-1] : contrainte imposée Lentille.constraints[0] « self.regle implies self.temperature <= 25 » vaudrait false pour Lentille B (obj-1)
+
+Serveur non démarré : la scène sauvegardée (…\data\world.json) viole une contrainte imposée du domaine : repartez de l’état initial avec DOMAIN_RESET=1 (l’ancien world.json est d’abord sauvegardé dans backups/), ou corrigez la contrainte.
+```
+
+**Cause** : la scène du domaine (`instances[n]`, « l’état initial viole… »), un objet généré, ou le `data/world.json` relu viole une contrainte imposée. **Remède** : corrigez la scène ou la contrainte ; pour un `world.json` ancien, relancez avec `$env:DOMAIN_RESET = "1"` (le monde est sauvegardé d’abord : le serveur démarre alors sur l’état initial du domaine, rejoué) ou changez de domaine depuis l’administration.
+
+## Génération assistée
+
+### `npm run llm-check` répond « ✗ NON VALIDE »
+**Statut : reproduit** ([chapitre 5](05-environnements-domaines.md) § 7 et [7f](07f-de-la-description-a-l-analyse.md) : trois réponses, deux invalides). **Cause** : la réponse collée a une faute (étape inconnue, rôle réservé aux humains, valeur hors bornes, clé inconnue…) ou n’est pas une réponse de domaine. **Remède** : recollez dans la conversation le **retour d’erreurs** (`--retour retour.txt`, ou l’encadré affiché), puis vérifiez la réponse corrigée ; une réponse **hostile** (prototype, code, action non enregistrée, trop profonde) est refusée sans écrire de fichier. Rien n’est jamais chargé sans vous.
+
+### Après `npm run docs`, un lien ou une ancre est signalé cassé
+**Statut : documenté** ([docs/README](../README.md)). **Cause** : un titre renommé ou un fichier déplacé. **Remède** : corrigez le lien dans le `.md` (jamais dans `docs-html/`, qui est généré) ; `npm run test:guide` détecte les mêmes erreurs pour le guide.
 
 ## Import 3D
 

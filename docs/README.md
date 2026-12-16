@@ -4,7 +4,7 @@ Point d’entrée pour utiliser l’application : **[00 — Guide d’utilisatio
 
 | Document | En une ligne |
 |---|---|
-| [00 — Guide d’utilisation](00-guide-utilisateur.md) | comment utiliser la version finale, avec des exemples concrets : démarrer, jouer, administrer, domaines, rôles, scénarios, dépannage |
+| [00 — Guide d’utilisation](00-guide-utilisateur.md) | comment utiliser la version actuelle, avec des exemples concrets rejoués : démarrer, jouer, administrer, domaines (contraintes, procédures et actions 3D imposées, génération assistée), rôles et appareils, scénarios de bout en bout, dépannage |
 | [01 — Guide d’architecture](01-guide-architecture.md) | comprendre l’application de A à Z : notions de base, vue d’ensemble, chronologies (lancement, arrivée d’un joueur, clic sur un objet), référence des fonctions |
 | [02 — Exercices](02-exercices.md) | exercices de programmation du plus simple au plus ambitieux : fichiers à toucher, plan pas à pas, critères de réussite |
 | [03 — Parallèle avec Unity](03-parallele-unity.md) | la même application sous Unity (Netcode for GameObjects, XR Interaction Toolkit, OpenXR) : correspondance des concepts |
@@ -17,14 +17,14 @@ Point d’entrée pour utiliser l’application : **[00 — Guide d’utilisatio
 | [10 — Activités et procédures](10-activites-et-procedures.md) | procédures en étapes observées et mesurées, détours, blocages, analyse par procédure |
 | [11 — Agents](11-agents.md) | agents virtuels : perception, procédure, but, messages, graine, comparaison humains / agents |
 | [12 — Générateurs](12-generateurs.md) | générateurs d’environnement déterministes (anneaux, grille, semis) et contraintes de placement |
-| [13 — Résumé des phases](13-resume-des-phases.md) | ce qu’apporte chaque phase (0 à 5) et ce qui reste constant |
+| [13 — Résumé des phases](13-resume-des-phases.md) | ce qu’apporte chaque phase (0 à 5) et chaque lot transverse (1, 2, 3, A à E, G, M1 à M3), et ce qui reste constant |
 | [14 — Rechargement et bibliothèque de domaines](14-rechargement-et-bibliotheque-de-domaines.md) | charger, recharger et changer de domaine à chaud, sauvegardes du monde |
 | [15 — Appareil de l’utilisateur-système](15-appareil-utilisateur-systeme.md) | classe d’appareil et mode déclarés par le client, enregistrés et analysés ; classes d’appareil et rôles limités à un appareil dans le modèle (lot B) ; interaction par appareil, propriétés modifiables selon les capacités, aide par classe et mode (lot C) ; procédures qui exigent un appareil, agents qui simulent un appareil, analyse par appareil, « jouer en tant que casque XR » (lot D) ; qualité du rendu par appareil (lot E) |
 | [16 — Droits par rôle](16-droits-par-role.md) | application de `allowedActions` aux joueurs, agents, administration et monitoring ; `writableBy` sur les rôles effectifs, session et scène (lot E) |
 | [17 — Banc d’essai et MetaAdmin](17-banc-d-essai-metaadmin.md) | vérifier un domaine couche par couche, sessions de test « jouer en tant que » |
 | [18 — Génération assistée par modèle de langage](18-generation-assistee.md) | décrire un environnement en français et le faire écrire par un assistant de votre choix : consigne, vérification de la réponse (document hostile), retour d’erreurs, schéma JSON du métamodèle, mesure ; l’application n’appelle aucun modèle (lot G) |
 
-Chapitres du guide d’utilisation (`guide/`) : [1 Vue d’ensemble](guide/01-vue-d-ensemble.md) · [2 Démarrer](guide/02-demarrer.md) · [3 Jouer](guide/03-jouer.md) · [4 Administrer](guide/04-administrer-la-scene.md) · [5 Domaines](guide/05-environnements-domaines.md) · [6 Rôles et appareils](guide/06-roles-droits-appareils.md) · [7a](guide/07a-experience-recherche-de-cibles.md) · [7b](guide/07b-humains-et-agents.md) · [7c](guide/07c-environnement-reproductible.md) · [7d](guide/07d-tester-un-domaine.md) · [7e](guide/07e-importer-une-scene-fbx.md) · [8 Référence](guide/08-reference-rapide.md) · [9 Dépannage](guide/09-depannage.md) · [10 Limites](guide/10-limites-et-suite.md).
+Chapitres du guide d’utilisation (`guide/`) : [1 Vue d’ensemble](guide/01-vue-d-ensemble.md) · [2 Démarrer](guide/02-demarrer.md) · [3 Jouer](guide/03-jouer.md) · [4 Administrer](guide/04-administrer-la-scene.md) · [5 Domaines](guide/05-environnements-domaines.md) · [6 Rôles et appareils](guide/06-roles-droits-appareils.md) · [7a](guide/07a-experience-recherche-de-cibles.md) · [7b](guide/07b-humains-et-agents.md) · [7c](guide/07c-environnement-reproductible.md) · [7d](guide/07d-tester-un-domaine.md) · [7e](guide/07e-importer-une-scene-fbx.md) · [7f De la description à l’analyse](guide/07f-de-la-description-a-l-analyse.md) · [8 Référence](guide/08-reference-rapide.md) · [9 Dépannage](guide/09-depannage.md) · [10 Limites](guide/10-limites-et-suite.md).
 
 Chantiers repoussés : [`../todo/TODO.md`](../todo/TODO.md).
 

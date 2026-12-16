@@ -49,6 +49,26 @@ Sur un objet que vous **tenez**, l’info-bulle reste affichée même quand votr
 
 Quand l’expérimentateur démarre une **procédure** (chapitre [7a](07a-experience-recherche-de-cibles.md)), un panneau **« Tâche en cours »** indique l’étape, votre rôle et la consigne (figure du chapitre 7a). Il ne gêne ni le pointage ni la téléportation. **La procédure observe : elle ne vous empêche jamais de faire autre chose**, mais ce que vous faites est mesuré — sauf si le domaine l’**impose** (lot M2) : alors une sélection, une désélection ou un réglage qu’aucune étape n’attend est refusé, et votre journal (ou une bulle dans le casque) dit quelle étape est attendue ([chapitre 5](05-environnements-domaines.md), « Imposer une procédure »).
 
+## Quand le serveur refuse une action
+
+Le serveur reste l’autorité : si une action n’est pas permise, il la **refuse** et ne change rien. Selon la **cause**, vous lisez une ligne dans votre **journal** (touche `L`) — et, en casque, une **bulle** — qui dit pourquoi, au lieu d’un refus muet :
+
+| Ce que vous lisez | Cause | Ce que cela veut dire | Ce qui le débloque |
+|---|---|---|---|
+| (rien : le clic ne fait rien ; refus `forbidden` côté serveur) | rôle | votre rôle ne permet pas cette action (`allowedActions`) | l’auteur du domaine, [chapitre 6](06-roles-droits-appareils.md) § 3 |
+| « Action « select » refusée : Operateur : réservé à ordinateur, casque XR » | `device` | le rôle n’est **pas tenu depuis cet appareil** | jouer depuis un appareil prévu ([chapitre 6](06-roles-droits-appareils.md) § 6) |
+| « Réglage refusé : « note » exige text-input, que cet appareil n’a pas » | `capability` | la propriété exige une capacité (ici un clavier) que l’appareil ne déclare pas | un appareil qui la déclare ([chapitre 6](06-roles-droits-appareils.md) § 7) |
+| « Refusé : contrainte imposée Lentille.constraints[0] « … » vaudrait false pour Lentille B » | `constraint` | le changement violerait une **contrainte imposée** du domaine | une autre valeur ou un autre geste ([chapitre 5](05-environnements-domaines.md)) |
+| « Refusé : procédure imposée « Arroser » : sélectionner Menthe n’est pas permis maintenant ; étape attendue : « Declarer »… » | `procedure` | une **procédure imposée** attend une autre étape | faire l’étape attendue (la carte « Tâche en cours » la montre) |
+
+Autres refus fréquents : `busy` (l’objet est tenu par un autre joueur en mode propriétaire unique), `not-owner` (on ne règle que l’objet qu’on tient), `not-editor` (pupitre réservé aux éditeurs), `invalid` (valeur hors limites). Chaque refus déclenche aussi un son (réglage « Retours sonores ») et une impulsion de la manette.
+
+![Client joueur en session de test : bandeau « SESSION DE TEST · appareil FORCÉ : casque XR / vr », carte « Tâche en cours · Arroser, étape 2/2 », journal avec le refus « procédure imposée »](../img/16-refus-cote-joueur-casque-force.png)
+
+*Figure — Un refus de procédure imposée, vu dans le journal du joueur (navigateur de bureau, session de test « casque XR » forcé : [chapitre 7f](07f-de-la-description-a-l-analyse.md)). Le journal du monitoring et l’enregistrement portent le même refus (`deny`, avec sa `cause`).*
+
+Les refus par **contrainte** et par **appareil** ou **capacité** n’ont été vus qu’en journal du serveur et par les tests ; seul le refus par **procédure** a été regardé dans un navigateur (ci-dessus). Aucun n’a été vu en casque.
+
 ## Alerte quand un joueur vous pointe
 
 Quand un autre joueur **pointe son rayon sur vous**, votre écran se **teinte à sa couleur** (couleurs mélangées s’ils sont plusieurs), vous entendez un signal et le journal affiche un message. La teinte se désactive dans les réglages (confort, photosensibilité) ; le message reste.
@@ -57,7 +77,7 @@ Quand un autre joueur **pointe son rayon sur vous**, votre écran se **teinte à
 
 Le **pupitre 3D** est un objet de la scène (un carré orange « P » sur le plan d’administration) qui permet d’**ajouter** ou de **retirer** des objets depuis le monde. Il est réservé aux **éditeurs** : l’administrateur donne ce droit à un joueur connecté (panneau « Joueurs connectés » de l’administration) ; le serveur refuse les demandes des autres (`not-editor`). Le droit suit le joueur (par un jeton) après une reconnexion. Un éditeur ne peut pas retirer le décor non sélectionnable. Avec un domaine, le pupitre propose un bouton **par classe** d’objet concrète et sélectionnable. Position et hauteur se règlent dans l’administration (*Réglages…*, de 0,3 à 2,5 m).
 
-> **Non revu** dans ce lot : le pupitre lui-même, la teinte « on me pointe » et les manettes n’ont pas été rejoués ; ils sont décrits d’après la documentation du projet (README et [docs/04](../04-administration.md)) et couverts par les tests automatiques (`npm run test`).
+> **Non revu** : le pupitre lui-même, la teinte « on me pointe » et les manettes n’ont pas été rejoués ; ils sont décrits d’après la documentation du projet (README et [docs/04](../04-administration.md)) et couverts par les tests automatiques (`npm run test`).
 
 ## Couleurs et identité
 

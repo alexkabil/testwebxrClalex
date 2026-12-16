@@ -21,7 +21,7 @@ Ils sont dans le dossier `domains/` :
 | `domains/monde-agents` | 9 classes · 24 objets · 1 procédure · **3 agents** · 1 générateur | comparer humains et agents ([chapitre 7b](07b-humains-et-agents.md)) |
 | `domains/anneaux-genere` | 5 classes · 24 objets · 1 procédure · 1 générateur | environnement **généré** à partir d’une graine ([chapitre 7c](07c-environnement-reproductible.md)) |
 
-Et, pour ce guide, dans `docs/guide/exemples/` : `labo` (domaine minimal écrit à la main, section 4), `labo-visite` (le même, avec des droits trop restreints : [chapitre 7d](07d-tester-un-domaine.md)), `labo-contraintes` (le même, avec une contrainte **imposée** : section 4, « Imposer une contrainte »), `labo-procedure` (le même, avec une procédure **imposée** : section 4, « Imposer une procédure »), `labo-actions3d` (un tiroir qui glisse, un distributeur, des échantillons jetables : section 4, « Faire bouger la scène »).
+Et, pour ce guide, dans `docs/guide/exemples/` : `labo` (domaine minimal écrit à la main, section 4), `labo-appareils`, `labo-interaction` et `labo-casque` (l’appareil de l’utilisateur : [chapitre 6](06-roles-droits-appareils.md)), `serre-complete` (écrit par un assistant puis complété : [7f](07f-de-la-description-a-l-analyse.md)), `labo-visite` (le même, avec des droits trop restreints : [chapitre 7d](07d-tester-un-domaine.md)), `labo-contraintes` (le même, avec une contrainte **imposée** : section 4, « Imposer une contrainte »), `labo-procedure` (le même, avec une procédure **imposée** : section 4, « Imposer une procédure »), `labo-actions3d` (un tiroir qui glisse, un distributeur, des échantillons jetables : section 4, « Faire bouger la scène »).
 
 ## 2. Démarrer sur un domaine
 
@@ -374,6 +374,6 @@ La réponse est relue comme un document hostile (taille, profondeur, `__proto__`
 
 > **Confidentialité.** Ce que vous collez dans un assistant part chez son éditeur : ne mettez dans la description ni nom de participant, ni enregistrement de session, ni rien de `data/`.
 
-Le jeu d’essai livré (`docs/guide/exemples/generation/`) contient des réponses **écrites à la main** pour exercer l’outil : il ne mesure pas un vrai assistant. Détails, bornes, mesure (`npm run llm-eval`) et schéma JSON du métamodèle (`npm run m2-schema`) : [docs/18](../18-generation-assistee.md).
+Le jeu d’essai livré (`docs/guide/exemples/generation/`) contient des réponses **écrites à la main** pour exercer l’outil : il ne mesure pas un vrai assistant. Détails, bornes, mesure (`npm run llm-eval`) et schéma JSON du métamodèle (`npm run m2-schema`) : [docs/18](../18-generation-assistee.md). **Aucun vrai modèle de langage n’a été interrogé** pour écrire ce guide. Un exemple complet — générer, tester, charger, jouer en casque XR, imposer la procédure, analyser — est rejoué au [chapitre 7f](07f-de-la-description-a-l-analyse.md).
 
 Ensuite : [6 — Rôles, droits et appareils](06-roles-droits-appareils.md).

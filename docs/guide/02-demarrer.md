@@ -135,5 +135,7 @@ Les tableaux sont ceux de la documentation du projet ; seule la ligne « clic »
 - Le serveur affiche « Démarré — HTTPS :8443, HTTP :8080, 24 objets ».
 - `http://localhost:8080/` affiche l’écran d’accueil « XR Multi » avec « connecté » en vert.
 - `http://localhost:8080/monitor` montre « Clients 1 » dès qu’une page de jeu est ouverte.
+- Avec un domaine (`$env:DOMAIN = "…"`, [chapitre 5](05-environnements-domaines.md)), le serveur ajoute des lignes « Domaine « … » chargé », « Droits », « Comportements », « Procédures » (le mot **imposée** y signale une procédure que le serveur fait respecter), « Agents » ; un domaine invalide l’empêche de démarrer, avec la cause ([dépannage](09-depannage.md)).
+- Une documentation lisible dans le navigateur : `npm run docs`, puis ouvrir `docs-html/index.html`.
 
 Ensuite : [3 — Jouer](03-jouer.md).

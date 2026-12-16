@@ -6,38 +6,62 @@ Tout ce qui suit se trouve dans le code et la documentation ; les commandes ont 
 
 ## 1. Commandes `npm run …`
 
-Toutes se lancent depuis le dossier du projet. `npm start` et `npm test` n’ont pas besoin de `run`.
+Toutes se lancent depuis le dossier du projet. `npm start` et `npm test` n’ont pas besoin de `run`. Les arguments après `--` sont transmis à l’outil (`npm run bench -- domains/monde-agents.xrm.json`). La liste fait foi : la section `scripts` de `package.json` (le test du guide vérifie que chaque commande citée dans le guide existe).
+
+**Lancer**
 
 | Commande | Ce qu’elle fait |
 |---|---|
-| `npm install` | installe les trois dépendances (`three`, `ws`, `selfsigned`) |
+| `npm install` | installe les dépendances (`three`, `ws`, `selfsigned` ; `marked` et `mermaid` pour la documentation HTML) |
 | `npm start` | lance le serveur (HTTPS 8443, HTTP 8080) |
 | `npm run dev` | comme `npm start`, mais relance le serveur à chaque modification du code (`node --watch`) ; pour le développeur de l’application |
-| `npm test` | lance les **26 suites** de tests (25 de l’application + la vérification de ce guide) ; chacune affiche ses vérifications et un « Tout est OK » |
-| `npm run test:guide` | vérifie seulement ce guide : commandes citées, chemins, liens, images, extraits JSON |
-| `npm run test:analysis` | tests de l’analyse des enregistrements (session à deux utilisateurs) |
-| `npm run test:metamodel` | tests du métamodèle (validation, héritage, instanciation) |
-| `npm run test:domain` | tests du chargement d’un domaine (serveurs éphémères avec et sans `DOMAIN`) |
-| `npm run test:xmi` | tests de l’import XMI (analyseur XML borné, documents hostiles) ; affiche « N/N vérifications réussies » |
-| `npm run test:expr` | tests du langage d’expressions |
-| `npm run test:behavior` | tests des machines à états |
-| `npm run test:equivalence` | même scénario avec et sans domaine : mêmes messages |
-| `npm run test:activity` | tests des procédures (unitaires et de bout en bout) |
-| `npm run test:agents` | tests des agents (unitaires et de bout en bout) |
-| `npm run test:generators` | tests des générateurs (unitaires et de bout en bout) |
-| `npm run test:domain-reload` | tests du rechargement à chaud et de la bibliothèque |
-| `npm run test:system` | tests de la détection d’appareil |
-| `npm run test:device-model` | tests de l’appareil dans le modèle (`devices[]`, `Role.deviceKinds`, `hasCap`, `«systemUser»`, unitaires et de bout en bout) |
-| `npm run test:permissions` | tests des droits par rôle |
-| `npm run test:bench` | tests du banc d’essai et des sessions de test |
-| `npm run bench -- <domaine.xrm.json>` | banc d’essai d’un domaine, couche par couche ([7d](07d-tester-un-domaine.md)) ; `--static`, `--json`, `--layers`, `--quiet` |
+
+**Outils sur un domaine** (aucun ne touche au monde en cours, aucun n’appelle le réseau)
+
+| Commande | Ce qu’elle fait |
+|---|---|
+| `npm run bench -- <domaine.xrm.json>` | banc d’essai d’un domaine, couche par couche ([7d](07d-tester-un-domaine.md), [7f](07f-de-la-description-a-l-analyse.md)) ; `--static`, `--json`, `--layers`, `--quiet` ; code de sortie 0 / 1 / 2 |
+| `npm run roles -- <domaine.xrm.json>` | matrice des droits rôle × action ([chapitre 6](06-roles-droits-appareils.md)) ; `--json` |
 | `npm run derive` | rétro-modélise un monde en domaine et le vérifie ; `--default`, `--dry`, `--verify <modèle> <scène>` ([chapitre 5](05-environnements-domaines.md)) |
-| `npm run derive:example` | régénère `domains/monde-initial.*` (à faire si le monde d’origine du serveur change ; développeur) |
+| `npm run derive:example` | régénère `domains/monde-initial.*` (si le monde d’origine du serveur change ; développeur) |
 | `npm run xmi -- <fichier.xmi>` | importe un modèle UML en domaine ; `--export <domaine>` fait l’inverse |
 | `npm run generate -- <modèle> [scène] --seed N` | exécute les générateurs d’une scène hors serveur ; `--dry`, `--out`, `--scene-out` ([7c](07c-environnement-reproductible.md)) |
-| `npm run roles -- <domaine.xrm.json>` | affiche la matrice des droits rôle × action ([chapitre 6](06-roles-droits-appareils.md)) |
 
-Les arguments après `--` sont transmis à l’outil (`npm run bench -- domains/monde-agents.xrm.json`).
+**Génération assistée par un modèle de langage** (l’application **n’appelle aucun modèle** : vous copiez et collez ; [chapitre 5](05-environnements-domaines.md) § 7, [7f](07f-de-la-description-a-l-analyse.md), [docs/18](../18-generation-assistee.md))
+
+| Commande | Ce qu’elle fait |
+|---|---|
+| `npm run m2-schema` | écrit le **schéma JSON** du métamodèle (domaine et scène), dérivé des constantes du code ; `-- --out <dossier>` pour des fichiers |
+| `npm run llm-prompt -- --fichier description.txt --out consigne.txt` | fabrique la **consigne** à coller dans l’assistant (ou `-- "description"`) ; `--schema`, `--exemples` |
+| `npm run llm-check -- reponse.txt` | **vérifie** la réponse collée (extraction bornée, gardes, validateurs, banc statique), écrit le **retour d’erreurs** (`--retour`) et, si valide, le domaine et la scène (`--out`) ; `--json`, `--sans-banc`, `--pas-d-ecriture` |
+| `npm run llm-eval -- <dossier-de-cas>` | **mesure** un jeu de cas (taux de réussite au 1er essai, après réparation) ; sans dossier, affiche l’usage. Sur le jeu livré (`docs/guide/exemples/generation`) : 9 cas, 2 valides au 1er essai, 6 après réparation, 3 hostiles refusés — des réponses **écrites à la main**, qui ne mesurent aucun vrai modèle |
+
+**Documentation**
+
+| Commande | Ce qu’elle fait |
+|---|---|
+| `npm run docs` | écrit toute la documentation en pages HTML dans `docs-html/` (hors Git) : menu, recherche, diagrammes ; vérifie tous les liens et ancres, sans réseau |
+
+**Tests** — `npm test` lance les **48 suites** à la suite (46 de l’application, plus la vérification de ce guide et celle de la documentation HTML), de plusieurs minutes ; il sort avec le code 0 si tout est vert. Chaque suite se lance seule (`node test/<nom>.test.mjs`) ou par son script :
+
+| Commande | Ce qu’elle vérifie |
+|---|---|
+| `npm test` | les 48 suites |
+| `npm run test:analysis` | l’analyse des enregistrements |
+| `npm run test:metamodel` · `test:domain` · `test:xmi` | le métamodèle, le chargement d’un domaine, l’import XMI (documents hostiles compris) |
+| `npm run test:expr` · `test:behavior` · `test:equivalence` | le langage d’expressions, les machines à états, « même scénario avec et sans domaine » |
+| `npm run test:activity` · `test:agents` · `test:generators` | procédures, agents, générateurs (unitaires et de bout en bout) |
+| `npm run test:domain-reload` | rechargement à chaud et bibliothèque de domaines |
+| `npm run test:system` · `test:device-model` · `test:interaction` · `test:procedure-device` | l’appareil : détection, dans le modèle (`devices[]`, `Role.deviceKinds`, `hasCap`), interaction par appareil, procédures et agents par appareil |
+| `npm run test:permissions` · `test:writableby` | droits par rôle (`allowedActions`) et `writableBy` sur les rôles effectifs |
+| `npm run test:representation` | qualité du rendu par appareil |
+| `npm run test:bench` | banc d’essai et sessions de test |
+| `npm run test:correctifs` | les sept défauts du lot « correctifs » |
+| `npm run test:m2-schema` · `test:llm` | schéma JSON du métamodèle ; génération assistée (outils, réponses hostiles) |
+| `npm run test:constraints` · `test:procedure-enforce` · `test:actions3d` | contraintes imposées (M1), procédures imposées (M2), actions 3D (M3) |
+| `npm run test:guide` · `test:docs` | ce guide (commandes citées, chemins, liens, images, extraits JSON, exemples) ; la documentation HTML |
+
+Trois suites n’ont pas de script `test:*` : l’administration (`test/admin.test.mjs`), l’enregistrement (`test/recording.test.mjs`) et le confort (`test/qol.test.mjs`) ; `npm test` les lance.
 
 ## 2. Variables d’environnement
 
@@ -84,7 +108,7 @@ Toutes réservées à la machine serveur (`403` sinon). Les requêtes qui modifi
 |---|---|
 | `GET /api/state` | état courant (clients, objets, procédures) |
 | `GET /api/rec` · `POST /api/rec/start` `{ "name": "…" }` · `POST /api/rec/stop` | enregistrements |
-| `GET /api/rec/<id>/analysis` · `analysis.csv` · `selections.csv` · `procedures.csv` · `steps.csv` · `raw` | résultats d’une session (`?excludeTest=1` exclut les sessions de test) |
+| `GET /api/rec/<id>/analysis` · `analysis.csv` · `selections.csv` · `procedures.csv` · `steps.csv` · `raw` | résultats d’une session (`?excludeTest=1` exclut les sessions de test). `procedures.csv` et `steps.csv` gagnent les colonnes `device_kinds`, `device_modes`, `off_device_steps` (avec des informations d’appareil) et `refusals` (avec une procédure imposée) |
 | `DELETE /api/rec/<id>` | supprime une session |
 | `GET /api/proc` · `POST /api/proc/start` `{ "procedure": "…" }` · `POST /api/proc/stop` | procédures |
 | `GET` / `POST /api/admin/domain` | bibliothèque de domaines et changement à chaud |
@@ -97,10 +121,22 @@ Les clients (navigateurs, ou un client natif Unity / Godot / OpenXR) parlent au 
 | Sens | Messages |
 |---|---|
 | **client → serveur** | `hello` (nom, appareil, jeton) · `pose` (position, 15 Hz) · `select` · `deselect` · `hover` · `point` (joueur pointé) · `setParam` (réglage d’une propriété de l’objet tenu) · `setColor` · `rename` · `addObject` / `removeObject` (éditeurs) · `agent` (message à un agent) · `log` · `mode` · `ping` / `stats` |
-| **serveur → client** | `welcome` (monde, domaine, rôles, `actions`) · `join` / `leave` / `user` · `poses` · `sel` (sélection acceptée ; `prev` en cas de prise) · `deny` (refus : `busy`, `forbidden`, `not-owner`, `not-editor`, `invalid`…) · `objUpdate` / `objAdd` / `objRemove` · `hover` · `pointed` · `perm` · `colorRejected` · `event` · `pong` |
+| **serveur → client** | `welcome` (monde, domaine, rôles, `actions`, `inactiveRoles`, `test` pour une session de test) · `join` / `leave` / `user` · `poses` · `sel` (sélection acceptée ; `prev` en cas de prise) · `deny` (refus : `busy`, `forbidden`, `not-owner`, `not-editor`, `invalid`… ; voir ci-dessous) · `objUpdate` / `objAdd` / `objRemove` · `hover` · `pointed` · `perm` · `colorRejected` · `event` · `pong` |
 | **avec un domaine actif** | `estate` · `notify` (informatifs) · `domainChanged` (changement à chaud) · `step` (étape d’une procédure) |
-| **avec des agents** | `agent` (réponse d’un agent) · `agentError` ; `join` porte `agent: true` |
+| **avec des agents** | `agent` (réponse d’un agent) · `agentError` ; `join` porte `agent: true` (et `simulates` pour un agent qui simule un appareil) |
 | **administration** | `a:add` `a:set` `a:remove` `a:duplicate` `a:settings` `a:grant` `a:reset` `a:model…` `a:procedure` `a:agent` `a:generate` `a:domain` `a:bench` `a:testsession` → `admin:*` |
+
+**Lire un refus.** Un `deny` de raison `forbidden` ou `invalid` peut porter une **`cause`** qui dit quelle règle du domaine l’a décidé (le client la traduit en message lisible, [chapitre 3](03-jouer.md)) :
+
+| `cause` | Champs en plus | Règle |
+|---|---|---|
+| (absente) | `owner` | droit de rôle (`allowedActions`, `writableBy`), propriétaire, valeur hors limites, zone navigable (`out-of-zone`), débit (`rate-limit`) |
+| `device` | `roles` (`role`, `deviceKinds`) | rôle non tenu depuis cet appareil (`Role.deviceKinds`) |
+| `capability` | `property`, `needs` | propriété qui exige une capacité (`Property.editableOn`) |
+| `constraint` | `constraint`, `message` | contrainte de classe imposée (`enforceConstraints`) |
+| `procedure` | `procedure`, `steps`, `step`, `message` | procédure imposée (`enforceSteps`) ou appareil inadapté dans une procédure imposée |
+
+Ces refus sont **enregistrés** (`deny` avec la même `cause`) et analysés. Aussi dans l’enregistrement, cause **`model`** : ce que les machines font dans la scène (`scene` : déplacer, faire apparaître, retirer, clip ; lot M3).
 
 Détails : [README](../../README.md) (section Architecture), [docs/04](../04-administration.md) § 7, [docs/09](../09-comportements-et-contraintes.md), [docs/10](../10-activites-et-procedures.md), [docs/11](../11-agents.md).
 

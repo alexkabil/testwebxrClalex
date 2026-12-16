@@ -55,8 +55,10 @@ flowchart LR
 Trois idées à retenir :
 
 1. **Le serveur décide.** Tout ce qui vient d’un navigateur ou d’un fichier est relu et borné ; un client modifié ne peut pas se donner des droits. Les joueurs et les agents passent par les **mêmes règles**.
-2. **Sans option, rien ne change.** Sans domaine chargé, l’application se comporte comme à l’origine (24 objets, sélection, administration, enregistrement). Chaque fonction avancée (domaine, procédures, agents, générateurs) ne s’active que si on la configure.
+2. **Sans option, rien ne change.** Sans domaine chargé, l’application se comporte comme à l’origine (24 objets, sélection, administration, enregistrement). Chaque fonction avancée (domaine, procédures, agents, générateurs, contraintes ou procédures imposées, adaptation à l’appareil) ne s’active que si le domaine la déclare.
 3. **Tout se rejoue.** Même graine, même environnement ; l’enregistrement contient tout ce qu’il faut pour recalculer l’analyse.
+
+Et une règle qui revient partout : **l’appareil déclaré par un client ne donne jamais un droit de plus.** Il peut seulement retirer un rôle, adapter l’interface ou marquer une mesure ; ce que quelqu’un a le droit de faire ne dépend que de ses rôles ([chapitre 6](06-roles-droits-appareils.md)).
 
 ## Glossaire
 
@@ -71,19 +73,23 @@ Trois idées à retenir :
 | **Classe** | un type d’objet du domaine (« Lentille », « Balise »). Elle a des **propriétés**. |
 | **Propriété** | un réglage typé d’une classe : booléen, entier, décimal borné, énuméré, texte, couleur. Le serveur refuse une valeur hors limites. |
 | **Machine à états** | un petit automate (états, transitions) exécuté par le serveur ; par exemple la règle « le dernier joueur prend l’objet ». |
-| **Procédure** | une tâche en étapes (`Chercher → Evaluer → Etiqueter`) que le serveur **observe et mesure**, sans jamais refuser une action. |
+| **Procédure** | une tâche en étapes (`Chercher → Evaluer → Etiqueter`) que le serveur **observe et mesure**. Elle ne refuse rien, **sauf si le domaine l’impose** (**procédure imposée**, `enforceSteps`). |
+| **Contrainte imposée** | une condition de classe (« une lentille réglée ne dépasse pas 25 °C ») que le serveur **fait respecter** (`enforceConstraints`) : tout changement qui la violerait est refusé. Sans cette option, elle n’est que vérifiée par le banc d’essai. |
+| **Action 3D** | ce qu’une machine à états peut faire dans la scène : déplacer un objet (`move`), en faire apparaître (`spawn`) ou disparaître (`despawn`), jouer un clip d’animation (`playClip`). |
 | **Agent** | un joueur virtuel piloté par le serveur, soumis aux mêmes règles qu’un humain. |
 | **Générateur** | une recette qui produit des objets de façon déterministe (anneaux, grille, semis) à partir d’une **graine**. |
 | **Graine** | un entier qui rend un tirage au hasard reproductible : même graine, même résultat. |
 | **Rôle** | ce qu’un acteur est dans le domaine (`Participant`, `Editeur`, `Admin`, `Moniteur`, `MetaAdmin`) ; il porte une liste d’**actions permises**. |
-| **Appareil** | la classe de matériel *déclarée* par le client : `computer`, `smartphone`, `tablet`, `xr-headset`, `other` ; sert à l’analyse, jamais à un droit. |
+| **Appareil** | la classe de matériel *déclarée* par le client : `computer`, `smartphone`, `tablet`, `xr-headset`, `other`. Il sert à l’analyse, à adapter l’interface et à limiter qui tient un rôle ; **jamais** à accorder un droit. Un appareil peut aussi être **forcé** (session de test) ou **simulé** (agent). |
 | **Banc d’essai** | l’outil qui vérifie un domaine couche par couche dans un serveur jetable, avant de le charger. |
-| **Session de test** | une session de jeu ouverte par le MetaAdmin avec des rôles et un appareil choisis (« jouer en tant que ») ; marquée « test ». |
+| **Session de test** | une session de jeu ouverte par le MetaAdmin avec des rôles et un appareil **forcé** choisis (« jouer en tant que », par un billet à usage unique) ; marquée « test ». |
+| **Génération assistée** | faire écrire un domaine par un assistant conversationnel : l’application fabrique la consigne et **vérifie** la réponse collée, **sans appeler aucun modèle** ni rien envoyer. |
+| **Refus** | réponse du serveur à une action qu’il n’accepte pas (`deny`) ; sa **cause** dit pourquoi : rôle, appareil, capacité, contrainte, procédure ([chapitre 9](09-depannage.md)). |
 | **Enregistrement / analyse** | l’enregistrement garde les événements bruts d’une séance ; l’analyse en tire des indicateurs (distance, immobilité, sélections, procédures, appareils). |
 | **WebXR** | la technologie des navigateurs qui permet la réalité virtuelle ou augmentée ; elle exige une page en **HTTPS**. |
 
 ## Où aller ensuite
 
 - Installer et lancer : [chapitre 2](02-demarrer.md).
-- Mener une expérience de bout en bout : [chapitre 7a](07a-experience-recherche-de-cibles.md).
+- Mener une expérience de bout en bout : [chapitre 7a](07a-experience-recherche-de-cibles.md) ; ou tout enchaîner (génération, banc d’essai, casque XR, procédure imposée, analyse) : [chapitre 7f](07f-de-la-description-a-l-analyse.md).
 - Comprendre l’architecture du code : [docs/01](../01-guide-architecture.md).

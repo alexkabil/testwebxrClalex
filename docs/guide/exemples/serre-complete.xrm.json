@@ -1,0 +1,133 @@
+{
+  "format": "xr-vem-domain",
+  "version": 1,
+  "id": "serre-complete",
+  "name": "Serre (complétée à la main)",
+  "description": "Domaine « serre » écrit par la génération assistée (réponse 3 de docs/guide/exemples/generation/04-serre-agents), complété à la main : procédure imposée, deux classes d’appareil, agent qui simule un ordinateur.",
+  "organisation": {
+    "roles": [
+      {
+        "id": "Participant",
+        "actorKind": "any"
+      },
+      {
+        "id": "Jardinier",
+        "actorKind": "agent",
+        "description": "Rôle tenu par l’agent jardinier."
+      },
+      {
+        "id": "Editeur",
+        "actorKind": "human"
+      },
+      {
+        "id": "Admin",
+        "actorKind": "human"
+      },
+      {
+        "id": "Moniteur",
+        "actorKind": "human"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "Arroser",
+        "description": "Prendre une plante puis la déclarer arrosée.",
+        "mode": "individual",
+        "enforceSteps": true,
+        "timeLimitSec": 120,
+        "steps": [
+          {
+            "id": "Prendre",
+            "role": "Participant",
+            "action": "user.select",
+            "on": "Plante",
+            "description": "Sélectionnez une plante.",
+            "next": [
+              "Declarer"
+            ]
+          },
+          {
+            "id": "Declarer",
+            "role": "Participant",
+            "action": "setProperty:arrosee",
+            "on": "Plante",
+            "description": "Déclarez la plante arrosée.",
+            "pre": [
+              "self.holder = actor"
+            ],
+            "post": [
+              "self.arrosee"
+            ],
+            "next": []
+          }
+        ]
+      }
+    ]
+  },
+  "classes": [
+    {
+      "id": "Plante",
+      "properties": [
+        {
+          "name": "arrosee",
+          "type": "bool",
+          "label": "Arrosée",
+          "default": false,
+          "observable": true,
+          "writableBy": [
+            "Participant",
+            "Jardinier",
+            "Admin"
+          ]
+        }
+      ],
+      "representation": {
+        "shape": "cylinder",
+        "s": 0.3,
+        "material": {
+          "color": "#66bb6a"
+        }
+      }
+    }
+  ],
+  "agents": [
+    {
+      "id": "JardinierVirtuel",
+      "description": "Suit la procédure « Arroser ».",
+      "perception": {
+        "radius": 10,
+        "fov": 160
+      },
+      "languages": [
+        "fipa-acl"
+      ],
+      "mode": "procedure",
+      "locomotion": "walk",
+      "speed": 1.4,
+      "simulates": "computer"
+    }
+  ],
+  "devices": [
+    {
+      "id": "poste",
+      "kind": "computer",
+      "capabilities": [
+        "pointer:mouse",
+        "locomotion:keyboard",
+        "text-input",
+        "display:2d"
+      ]
+    },
+    {
+      "id": "casque",
+      "kind": "xr-headset",
+      "capabilities": [
+        "pointer:ray6dof",
+        "locomotion:teleport",
+        "hands:controllers",
+        "display:stereo",
+        "haptics"
+      ]
+    }
+  ]
+}
