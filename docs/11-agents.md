@@ -112,7 +112,7 @@ remove       ──► handleClose : sélections libérées, « leave », exécu
    - `setProperty:<p>` : sur l'objet qu'il tient, il cherche une **valeur** de `p` (tous les `bool` / `enum`, un échantillon des nombres) pour laquelle les **postconditions de l'étape** deviennent vraies
      (`ActivityEngine.simulatePost` : évaluation **pure** sur une copie de la vue de l'objet, sans rien modifier) ; il en tire une dans la graine et envoie `setParam` ;
    - `user.deselect` : il lâche l'objet.
-4. Trois fois la même action sans progrès → la cible est mise de côté 20 s.
+4. Trois fois la même action sans progrès → la cible est mise de côté 20 s. Une action refusée par une procédure **imposée** (lot M2, `cause: "procedure"`, [10 § 11](10-activites-et-procedures.md)) met la cible de côté **dès le premier refus** et abandonne le reste du plan (prendre, régler ; lâcher l’objet reste tenté). Un agent en mode `procedure` n’est pas concerné en pratique : il ne choisit que des étapes faisables.
 
 **Limites assumées** : l'agent ne **répare** pas. S'il perd l'objet qu'il tenait (un autre joueur le lui prend en mode `takeover`), l'étape « Evaluer » devient infaisable et il reste *bloqué* (c'est précisément ce que l'analyse mesure : `blocked`, `pending`).
 Il ne **démarre pas** de procédure : l'administration, le monitoring, `autoStart` ou `POST /api/proc/start` le font (le moteur d'activités compte les agents présents comme participants).

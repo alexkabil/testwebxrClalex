@@ -9,7 +9,7 @@ Cette carte sert à **éviter de relire tout le dépôt** (≈ 1,1 Mo de code, 6
 | Besoin | Commande |
 |---|---|
 | Lancer (HTTPS `8443`, HTTP/monitoring `8080`) | `npm start` (`DOMAIN=<fichier>.xrm.json` pour charger un domaine) |
-| Tous les tests (44 suites, plusieurs minutes) | `npm test` — sort en 0 si tout est vert |
+| Tous les tests (46 suites, plusieurs minutes) | `npm test` — sort en 0 si tout est vert |
 | Une suite | `node test/<nom>.test.mjs` ; scripts `test:*` dans `package.json` |
 | Matrice des droits, banc d'essai, génération, import XMI, dérivation | `npm run roles`, `npm run bench`, `npm run generate`, `npm run xmi`, `npm run derive` |
 | Génération assistée par modèle de langage (aucun appel réseau) | `npm run m2-schema` (M2 en JSON Schema), `npm run llm-prompt`, `npm run llm-check`, `npm run llm-eval` |
@@ -19,13 +19,13 @@ Variables d'environnement utiles : `DATA_DIR` (données ; **toujours un dossier 
 
 ## Carte du code
 
-**Serveur (`server/`)** : `index.js` (HTTP/HTTPS, WebSocket, monitoring, `hello`/`welcome`) · `world.js` (état partagé : objets, joueurs, sélection ; autorité serveur) · `store.js` (persistance `data/`) · `admin.js` (administration, import de modèles) · `recorder.js` (enregistrement JSONL) · `analysis.js` (analyse : fonctions pures) · `domain.js` / `domainhost.js` / `domainlib.js` (charger, recharger à chaud, bibliothèque de domaines) · `behavior.js` (machines à états) · `constraints.js` (contraintes de classe imposées, lot M1) · `activity.js` (procédures) · `agents.js` (joueurs virtuels) · `generators.js` (`ring`, `grid`, `scatter`) · `actions.js` (actions et droits par rôle) · `domaincheck.js` + `domaincheck-model.js` + `bench.js` + `testsession.js` (banc d'essai du MetaAdmin, billets « jouer en tant que »).
+**Serveur (`server/`)** : `index.js` (HTTP/HTTPS, WebSocket, monitoring, `hello`/`welcome`) · `world.js` (état partagé : objets, joueurs, sélection ; autorité serveur) · `store.js` (persistance `data/`) · `admin.js` (administration, import de modèles) · `recorder.js` (enregistrement JSONL) · `analysis.js` (analyse : fonctions pures) · `domain.js` / `domainhost.js` / `domainlib.js` (charger, recharger à chaud, bibliothèque de domaines) · `behavior.js` (machines à états) · `constraints.js` (contraintes de classe imposées, lot M1) · `activity.js` (procédures ; imposées par `enforceSteps`, lot M2) · `agents.js` (joueurs virtuels) · `generators.js` (`ring`, `grid`, `scatter`) · `actions.js` (actions et droits par rôle) · `domaincheck.js` + `domaincheck-model.js` + `bench.js` + `testsession.js` (banc d'essai du MetaAdmin, billets « jouer en tant que »).
 
 **Client (`public/js/`)** : `main.js` (point d'entrée, rendu, WebXR, réseau) · `controls.js` (locomotion, rayon, clavier/tactile) · `tooltip.js` (info-bulle), `panel3d.js` (pupitre), `help.js` (aide), `pointalert.js` · `scene.js`, `avatars.js`, `materials.js`, `animation.js` · `admin.js` (interface d'administration 2D, 116 Ko) · `monitor.js`. **Modules purs partagés client + serveur + tests** : `metamodel.js` (M2, validation `validateDomain`/`validateScene`, 106 Ko), `expr.js` (langage d'expressions sans `eval`), `system.js` (appareil de l'utilisateur), `shared.js`, `prng.js`, `sceneparams.js`, `colormix.js`.
 
 **Outils (`tools/`)** : `xmi-lib.mjs` / `xmi-to-xrm.mjs` / `xml-safe.mjs` (import et export XMI, analyseur XML borné) · `derive-*.mjs` · `generate.mjs` · `roles.mjs` · `bench.mjs` · `build-docs.mjs` · `m2-schema.mjs` (M2 → JSON Schema dérivé de `M2_KEYS` / `M2_BOUNDS` de `metamodel.js`) + `json-schema-lite.mjs` (son validateur) · `llm-lib.mjs` (extraction bornée d'une réponse collée, gardes, retour d'erreurs) + `llm-prompt.mjs` / `llm-check.mjs` / `llm-eval.mjs` (lot G, variante A : l'application n'appelle aucun modèle).
 
-**Exemples versionnés** : `domains/` (`monde-initial`, `monde-agents`, `anneaux-genere`) et `docs/guide/exemples/` (`labo*`, `paillasse.fbx`, `simuler-participants.mjs`, `generation/` : jeu d'essai de la génération assistée, réponses écrites à la main). **Tests** : `test/*.test.mjs` (une suite = un fichier ; serveurs éphémères sur port aléatoire, clients WebSocket simulés ; `test/no-network.mjs` interdit tout appel réseau sortant, à charger par `--import`).
+**Exemples versionnés** : `domains/` (`monde-initial`, `monde-agents`, `anneaux-genere`) et `docs/guide/exemples/` (`labo*` dont `labo-contraintes` (M1) et `labo-procedure` (M2), `paillasse.fbx`, `simuler-participants.mjs`, `generation/` : jeu d'essai de la génération assistée, réponses écrites à la main). **Tests** : `test/*.test.mjs` (une suite = un fichier ; serveurs éphémères sur port aléatoire, clients WebSocket simulés ; `test/no-network.mjs` interdit tout appel réseau sortant, à charger par `--import`).
 
 ## Règles du projet (à respecter)
 
@@ -56,7 +56,7 @@ Variables d'environnement utiles : `DATA_DIR` (données ; **toujours un dossier 
 | Utiliser l'application, exemples concrets | `docs/00-guide-utilisateur.md`, chapitres `docs/guide/` (02 démarrer, 05 domaines, 06 rôles et appareils, 09 dépannage, 10 limites) |
 | Comprendre l'architecture et les flux | `docs/01-guide-architecture.md` |
 | Concevoir un domaine, expressions, machines, procédures, agents, générateurs | `docs/07` à `docs/12` |
-| Métamodèle (conception) | `docs/06` §§ 1 à 9 ; **réalisé et écarts par phase/lot** : § 10 (phase 0) à § 27 (lot M1) — lire **seulement le § du lot concerné** |
+| Métamodèle (conception) | `docs/06` §§ 1 à 9 ; **réalisé et écarts par phase/lot** : § 10 (phase 0) à § 28 (lot M2) — lire **seulement le § du lot concerné** |
 | Résumé phase par phase | `docs/13-resume-des-phases.md` |
 | Rechargement à chaud, droits, banc d'essai, appareil | `docs/14`, `docs/16`, `docs/17`, `docs/15` |
 | Génération assistée par modèle de langage (consigne, vérification, schéma JSON) | `docs/18` |

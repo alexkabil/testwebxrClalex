@@ -1,0 +1,75 @@
+{
+  "format": "xr-vem-domain",
+  "version": 1,
+  "id": "labo-procedure",
+  "name": "Laboratoire (procédure imposée)",
+  "description": "Exemple du lot M2 : la procédure « Calibrer » est IMPOSÉE (enforceSteps) : pendant son exécution, un opérateur ne peut que prendre une lentille, la déclarer réglée, puis la poser, dans cet ordre ; toute autre sélection, désélection ou réglage est refusé, avec l’étape attendue. « InspectionVR » est imposée ET exige un casque XR : depuis un autre appareil, la prise est refusée. La contrainte imposée du lot M1 (une lentille réglée ne dépasse pas 25 °C) s’applique en plus. L’administration n’est jamais bloquée.",
+  "organisation": {
+    "roles": [
+      { "id": "Participant", "actorKind": "any", "allowedActions": ["hover", "point", "setColor", "rename"] },
+      { "id": "Operateur", "actorKind": "any", "allowedActions": ["select", "deselect", "setParam"], "description": "Prend, règle et pose les lentilles." },
+      { "id": "Editeur", "actorKind": "human" },
+      { "id": "Admin", "actorKind": "human" },
+      { "id": "Moniteur", "actorKind": "human" }
+    ],
+    "procedures": [
+      {
+        "id": "Calibrer",
+        "description": "Prendre une lentille, la déclarer réglée, puis la poser (procédure imposée : rien d’autre n’est permis pendant l’exécution).",
+        "mode": "individual",
+        "enforceSteps": true,
+        "timeLimitSec": 300,
+        "steps": [
+          { "id": "Prendre", "role": "Operateur", "action": "user.select", "on": "Lentille", "description": "Sélectionnez une lentille.", "post": ["self.holder = actor"], "next": ["Regler"] },
+          { "id": "Regler", "role": "Operateur", "action": "setProperty:regle", "on": "Lentille", "description": "Réglez « Réglée » sur la lentille que vous tenez.", "pre": ["self.holder = actor"], "preText": ["tenir la lentille"], "post": ["self.regle"], "next": ["Poser"] },
+          { "id": "Poser", "role": "Operateur", "action": "user.deselect", "on": "Lentille", "description": "Posez la lentille (désélectionnez-la).", "pre": ["self.holder = actor"], "preText": ["tenir la lentille"], "next": [] }
+        ]
+      },
+      {
+        "id": "InspectionVR",
+        "description": "Inspection imposée qui EXIGE un casque XR : depuis un autre appareil, la prise de la lentille est refusée.",
+        "mode": "individual",
+        "enforceSteps": true,
+        "timeLimitSec": 300,
+        "deviceKinds": ["xr-headset"],
+        "steps": [
+          { "id": "Prendre", "role": "Operateur", "action": "user.select", "on": "Lentille", "description": "Sélectionnez une lentille au rayon.", "next": ["Poser"] },
+          { "id": "Poser", "role": "Operateur", "action": "user.deselect", "on": "Lentille", "pre": ["self.holder = actor"], "preText": ["tenir la lentille"], "next": [] }
+        ]
+      }
+    ]
+  },
+  "classes": [
+    {
+      "id": "Entite",
+      "abstract": true,
+      "properties": [
+        { "name": "regle", "type": "bool", "label": "Réglée", "default": false, "writableBy": ["Operateur", "Admin"] },
+        { "name": "temperature", "type": "float", "label": "Température", "unit": "°C", "range": [-10, 40], "default": 20, "writableBy": ["Operateur", "Admin"] }
+      ]
+    },
+    {
+      "id": "Lentille",
+      "extends": "Entite",
+      "constraints": ["self.regle implies self.temperature <= 25"],
+      "enforceConstraints": true,
+      "representation": { "shape": "sphere", "s": 0.3, "material": { "color": "#9fd8ff", "opacity": 0.6 } }
+    },
+    {
+      "id": "Miroir",
+      "extends": "Entite",
+      "representation": { "shape": "box", "s": 0.4, "material": { "color": "#cfd8dc" } }
+    }
+  ],
+  "agents": [
+    {
+      "id": "OperateurPoste",
+      "description": "Participant simulé qui SIMULE un ordinateur et suit la procédure (il ne fait que des étapes faisables : aucune action refusée).",
+      "perception": { "radius": 30, "fov": 360 },
+      "goals": [],
+      "languages": [],
+      "mode": "procedure",
+      "simulates": "computer"
+    }
+  ]
+}

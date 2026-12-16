@@ -304,14 +304,24 @@ const stats = (xs) => ({ n: xs.length, mean: mean(xs), min: xs.length ? round(Ma
 export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
   if (!events.some((e) => PROC_EVENTS.has(e.e))) return null;
   const defOf = new Map((defs ?? []).map((d) => [d.id, d]));
+  const enforced = new Set((defs ?? []).filter((d) => d.enforceSteps).map((d) => d.id));   // lot M2 : procédures IMPOSÉES (champs de refus seulement pour elles)
   const runs = new Map();
   const get = (e) => {
     let r = runs.get(e.runId);
-    if (!r) { r = { runId: e.runId, procedureId: e.procedureId, mode: e.mode ?? defOf.get(e.procedureId)?.mode ?? 'individual', actors: [], startTs: e.ts, endTs: null, status: null, existing: false, steps: [], open: new Map(), detours: [], attempts: 0, pending: null }; runs.set(e.runId, r); }
+    if (!r) { r = { runId: e.runId, procedureId: e.procedureId, mode: e.mode ?? defOf.get(e.procedureId)?.mode ?? 'individual', actors: [], startTs: e.ts, endTs: null, status: null, existing: false, steps: [], open: new Map(), detours: [], attempts: 0, pending: null, refusals: [] }; runs.set(e.runId, r); }
     return r;
   };
   const instance = (r, e) => { const i = { step: e.step, role: e.role ?? null, actor: e.actor ?? r.actors[0] ?? null, startTs: e.ts, readyTs: null, endTs: null, attempts: 0, blocked: false, preAtStart: e.pre ?? null, pre: null, post: null, partial: false }; r.steps.push(i); r.open.set(e.step, i); return i; };
   for (const e of events) {
+    // lot M2 : un refus d'une procédure imposée (événement `deny`, cause « procedure ») est rattaché à son exécution et aux étapes alors actives
+    if (e.e === 'deny' && e.cause === 'procedure' && typeof e.runId === 'string') {
+      const r = runs.get(e.runId);
+      if (!r) continue;
+      const steps = Array.isArray(e.steps) ? e.steps.filter((s) => typeof s === 'string').slice(0, 20) : [];
+      r.refusals.push({ ts: e.ts, uid: e.uid ?? null, action: e.action ?? null, obj: e.obj ?? null, steps, step: e.step ?? null, property: e.property ?? null, device: e.device?.kind ?? null });
+      for (const s of steps) { const i = r.open.get(s); if (i) i.refusals = (i.refusals ?? 0) + 1; }
+      continue;
+    }
     if (!PROC_EVENTS.has(e.e) || !e.runId) continue;
     const r = get(e);
     if (e.e === 'procedure.start') { r.actors = e.actors ?? []; r.startTs = e.startedAtRun ?? e.ts; r.existing = !!e.existing; if (e.mode) r.mode = e.mode; }
@@ -346,6 +356,9 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
     const detourKinds = {};
     for (const d of r.detours) detourKinds[d.kind] = (detourKinds[d.kind] ?? 0) + 1;
     const actors = r.actors.map((a) => ({ kind: a.kind, id: a.id, name: nameOf(a) }));
+    const isEnf = enforced.has(r.procedureId);
+    // lot M2 : l'appareil d'un refus = la classe déclarée par l'acteur ; un agent sans appareil simulé : « agent » ; sinon « undeclared »
+    const devOf = (x) => x.device ?? (r.actors.find((a) => a.id === x.uid)?.kind === 'agent' ? 'agent' : 'undeclared');
     out.push({
       runId: r.runId, procedureId: r.procedureId, mode: r.mode, actors, status: r.status, success: r.status === 'success',
       startTs: r.startTs, endTs: r.endTs, durationSec: round((r.endTs - r.startTs) / 1000, 2), partial: r.existing,
@@ -354,12 +367,14 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
       detours: r.detours.length, detourKinds, detourList: r.detours, attempts: r.attempts, blocked,
       preViolations: done.filter((i) => i.pre && i.pre.ok === false).length,
       ...(r.hasDev ? { offDevice: done.filter((i) => i.device && i.device.ok === false).length } : {}),   // lot D : étapes accomplies depuis un appareil qui ne convenait pas (seulement si le domaine en exige un)
+      ...(isEnf ? { refusals: r.refusals.length, refusalList: r.refusals.slice(0, 200).map((x) => ({ ...x, device: devOf(x) })) } : {}),   // lot M2 : seulement pour une procédure imposée
       steps: r.steps.map((i) => ({
         step: i.step, role: i.role, actor: i.actor ? { kind: i.actor.kind, id: i.actor.id, name: nameOf(i.actor) } : null, startTs: i.startTs, endTs: i.endTs,
         done: i.endTs !== null, sec: i.endTs !== null ? round((i.endTs - i.startTs) / 1000, 2) : null,
         waitSec: i.readyTs !== null ? round((i.readyTs - i.startTs) / 1000, 2) : null, ready: i.readyTs !== null,
         attempts: i.attempts, blocked: i.blocked || (i.endTs === null && i.readyTs === null), preOk: i.pre ? i.pre.ok !== false : null, partial: i.partial,
         ...(i.device ? { device: i.device } : {}),
+        ...(isEnf ? { refusals: i.refusals ?? 0 } : {}),   // lot M2 : refus pendant que cette étape était active
       })),
     });
   }
@@ -370,7 +385,7 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
   for (const run of out) { if (!byProc.has(run.procedureId)) byProc.set(run.procedureId, []); byProc.get(run.procedureId).push(run); }
   const summarize = (list) => {
     const ok = list.filter((x) => x.success);
-    return { runs: list.length, success: ok.length, successRate: list.length ? round(ok.length / list.length, 3) : null, durationSec: stats(ok.map((x) => x.durationSec)), detours: list.reduce((t, x) => t + x.detours, 0), blocked: list.filter((x) => x.blocked.length).length, attempts: list.reduce((t, x) => t + x.attempts, 0), ...(list.some((x) => x.offDevice !== undefined) ? { offDevice: list.reduce((t, x) => t + (x.offDevice ?? 0), 0) } : {}) };
+    return { runs: list.length, success: ok.length, successRate: list.length ? round(ok.length / list.length, 3) : null, durationSec: stats(ok.map((x) => x.durationSec)), detours: list.reduce((t, x) => t + x.detours, 0), blocked: list.filter((x) => x.blocked.length).length, attempts: list.reduce((t, x) => t + x.attempts, 0), ...(list.some((x) => x.offDevice !== undefined) ? { offDevice: list.reduce((t, x) => t + (x.offDevice ?? 0), 0) } : {}), ...(list.some((x) => x.refusals !== undefined) ? { refusals: list.reduce((t, x) => t + (x.refusals ?? 0), 0) } : {}) };
   };
   const procedures = [...byProc].map(([id, runsOf]) => {
     const def = defOf.get(id);
@@ -378,14 +393,21 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
     const stepStats = stepIds.map((sid) => {
       const inst = runsOf.flatMap((r) => r.steps.filter((i) => i.step === sid));
       const doneI = inst.filter((i) => i.done);
-      return { step: sid, role: def?.steps?.find((s) => s.id === sid)?.role ?? inst[0]?.role ?? null, started: inst.length, completed: doneI.length, sec: stats(doneI.map((i) => i.sec)), waitSec: mean(inst.filter((i) => i.waitSec !== null).map((i) => i.waitSec)), attempts: inst.reduce((t, i) => t + i.attempts, 0), blocked: inst.filter((i) => i.blocked && !i.done).length, preViolations: doneI.filter((i) => i.preOk === false).length, ...(inst.some((i) => i.device) ? { offDevice: doneI.filter((i) => i.device && i.device.ok === false).length } : {}) };
+      return { step: sid, role: def?.steps?.find((s) => s.id === sid)?.role ?? inst[0]?.role ?? null, started: inst.length, completed: doneI.length, sec: stats(doneI.map((i) => i.sec)), waitSec: mean(inst.filter((i) => i.waitSec !== null).map((i) => i.waitSec)), attempts: inst.reduce((t, i) => t + i.attempts, 0), blocked: inst.filter((i) => i.blocked && !i.done).length, preViolations: doneI.filter((i) => i.preOk === false).length, ...(inst.some((i) => i.device) ? { offDevice: doneI.filter((i) => i.device && i.device.ok === false).length } : {}), ...(enforced.has(id) ? { refusals: inst.reduce((t, i) => t + (i.refusals ?? 0), 0) } : {}) };
     });
+    // lot M2 : refus d'une procédure imposée, par étape attendue (une fois par étape alors active), par appareil et par action
+    const refusalStats = () => {
+      const all = runsOf.flatMap((r) => r.refusalList ?? []);
+      const count = (key) => { const m = {}; for (const x of all) for (const k of [].concat(key(x))) m[k] = (m[k] ?? 0) + 1; return m; };
+      return { total: all.length, byStep: count((x) => (x.steps.length ? x.steps : ['(aucune)'])), byDevice: count((x) => x.device), byAction: count((x) => x.action ?? '?') };
+    };
     const byActorMap = new Map();
     for (const r of runsOf) for (const a of r.actors) { if (!byActorMap.has(actorKey(a))) byActorMap.set(actorKey(a), { actor: { kind: a.kind, id: a.id }, name: a.name, runs: [] }); byActorMap.get(actorKey(a)).runs.push(r); }
     const kinds = {};
     for (const r of runsOf) for (const k of new Set(r.actors.map((a) => a.kind))) (kinds[k] ??= []).push(r);
     return {
       id, mode: def?.mode ?? runsOf[0].mode, steps: def?.steps ?? null, ...summarize(runsOf), stepStats,
+      ...(enforced.has(id) ? { enforceSteps: true, refusalStats: refusalStats() } : {}),
       byActor: [...byActorMap.values()].map((x) => ({ actor: x.actor, name: x.name, ...summarize(x.runs) })).sort((a, b) => a.actor.id.localeCompare(b.actor.id, undefined, { numeric: true })),
       byKind: Object.fromEntries(Object.entries(kinds).map(([k, l]) => [k, summarize(l)])),
       runList: runsOf,
@@ -721,19 +743,21 @@ const iso = (ts) => (Number.isFinite(ts) ? new Date(ts).toISOString() : '');
 /** Une ligne par EXÉCUTION de procédure (phase 3) : réussite, durée, ordre réel des étapes, détours, blocages. */
 export function procedureRunsCsv(a) {
   const withDevs = (a.procedures?.runs ?? []).some((r) => r.devices);
-  const rows = [['run_id', 'procedure', 'mode', 'actor_kinds', 'actor_ids', 'actor_names', 'status', 'success', 'start', 'end', 'duration_s', 'steps_done', 'steps_in_model', 'order', 'repeated_steps', 'detours', 'detour_kinds', 'attempts', 'blocked_steps', 'pre_violations', ...(withDevs ? ['device_kinds', 'device_modes', 'off_device_steps'] : [])]];   // lot D : colonnes ajoutées à la fin, seulement avec des informations d'appareil
+  const withRef = (a.procedures?.runs ?? []).some((r) => r.refusals !== undefined);   // lot M2 : colonne ajoutée à la fin, seulement si une procédure est imposée
+  const rows = [['run_id', 'procedure', 'mode', 'actor_kinds', 'actor_ids', 'actor_names', 'status', 'success', 'start', 'end', 'duration_s', 'steps_done', 'steps_in_model', 'order', 'repeated_steps', 'detours', 'detour_kinds', 'attempts', 'blocked_steps', 'pre_violations', ...(withDevs ? ['device_kinds', 'device_modes', 'off_device_steps'] : []), ...(withRef ? ['refusals'] : [])]];   // lot D : colonnes ajoutées à la fin, seulement avec des informations d'appareil
   for (const r of a.procedures?.runs ?? []) {
     rows.push([r.runId, r.procedureId, r.mode, r.actors.map((x) => x.kind).join(' '), r.actors.map((x) => x.id).join(' '), r.actors.map((x) => x.name).join(' / '), r.status, r.success ? 1 : 0, iso(r.startTs), iso(r.endTs), r.durationSec,
-      r.stepsDone, r.stepsInModel, r.order.join(' > '), r.repeated.join(' '), r.detours, Object.entries(r.detourKinds).map(([k, n]) => `${k}:${n}`).join(' '), r.attempts, r.blocked.map((b) => b.step).join(' '), r.preViolations, ...(withDevs ? [(r.devices ?? []).map((d) => (d.simulated ? `simulé:${d.kind}` : d.kind)).join(' '), (r.devices ?? []).map((d) => d.mode).join(' '), r.offDevice ?? ''] : [])]);
+      r.stepsDone, r.stepsInModel, r.order.join(' > '), r.repeated.join(' '), r.detours, Object.entries(r.detourKinds).map(([k, n]) => `${k}:${n}`).join(' '), r.attempts, r.blocked.map((b) => b.step).join(' '), r.preViolations, ...(withDevs ? [(r.devices ?? []).map((d) => (d.simulated ? `simulé:${d.kind}` : d.kind)).join(' '), (r.devices ?? []).map((d) => d.mode).join(' '), r.offDevice ?? ''] : []), ...(withRef ? [r.refusals ?? ''] : [])]);
   }
   return csv(rows);
 }
 
 /** Une ligne par ÉTAPE exécutée (phase 3) : acteur (genre compris), début, fin, durée, attente de faisabilité, essais, blocage. */
 export function procedureStepsCsv(a) {
-  const rows = [['run_id', 'procedure', 'step', 'role', 'actor_kind', 'actor_id', 'actor_name', 'start', 'end', 'duration_s', 'wait_s', 'ready', 'done', 'pre_ok', 'attempts', 'blocked']];
+  const withRef = (a.procedures?.runs ?? []).some((r) => r.refusals !== undefined);   // lot M2 : seulement si une procédure est imposée
+  const rows = [['run_id', 'procedure', 'step', 'role', 'actor_kind', 'actor_id', 'actor_name', 'start', 'end', 'duration_s', 'wait_s', 'ready', 'done', 'pre_ok', 'attempts', 'blocked', ...(withRef ? ['refusals'] : [])]];
   for (const r of a.procedures?.runs ?? []) {
-    for (const s of r.steps) rows.push([r.runId, r.procedureId, s.step, s.role, s.actor?.kind, s.actor?.id, s.actor?.name, iso(s.startTs), iso(s.endTs), s.sec, s.waitSec, s.ready ? 1 : 0, s.done ? 1 : 0, s.preOk === null ? '' : s.preOk ? 1 : 0, s.attempts, s.blocked ? 1 : 0]);
+    for (const s of r.steps) rows.push([r.runId, r.procedureId, s.step, s.role, s.actor?.kind, s.actor?.id, s.actor?.name, iso(s.startTs), iso(s.endTs), s.sec, s.waitSec, s.ready ? 1 : 0, s.done ? 1 : 0, s.preOk === null ? '' : s.preOk ? 1 : 0, s.attempts, s.blocked ? 1 : 0, ...(withRef ? [s.refusals ?? ''] : [])]);
   }
   return csv(rows);
 }

@@ -47,7 +47,7 @@ Sur un objet que vous **tenez**, l’info-bulle reste affichée même quand votr
 
 ## La « Tâche en cours »
 
-Quand l’expérimentateur démarre une **procédure** (chapitre [7a](07a-experience-recherche-de-cibles.md)), un panneau **« Tâche en cours »** indique l’étape, votre rôle et la consigne (figure du chapitre 7a). Il ne gêne ni le pointage ni la téléportation. **La procédure observe : elle ne vous empêche jamais de faire autre chose**, mais ce que vous faites est mesuré.
+Quand l’expérimentateur démarre une **procédure** (chapitre [7a](07a-experience-recherche-de-cibles.md)), un panneau **« Tâche en cours »** indique l’étape, votre rôle et la consigne (figure du chapitre 7a). Il ne gêne ni le pointage ni la téléportation. **La procédure observe : elle ne vous empêche jamais de faire autre chose**, mais ce que vous faites est mesuré — sauf si le domaine l’**impose** (lot M2) : alors une sélection, une désélection ou un réglage qu’aucune étape n’attend est refusé, et votre journal (ou une bulle dans le casque) dit quelle étape est attendue ([chapitre 5](05-environnements-domaines.md), « Imposer une procédure »).
 
 ## Alerte quand un joueur vous pointe
 

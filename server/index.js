@@ -190,7 +190,7 @@ function onActivityEmit({ rec: r, msg, to }) {
   if (r) {
     rec.record(r);
     if (r.e === 'procedure.start' && !r.existing) slog('info', 'activity', `Procédure « ${r.procedureId} » démarrée (${r.runId}) : ${r.actors.map((a) => `${activity.nameOf(a)}${a.kind === 'agent' ? ' [agent]' : ''}`).join(', ')}`);
-    else if (r.e === 'procedure.end') slog(r.status === 'success' ? 'info' : 'warn', 'activity', `Procédure « ${r.procedureId} » (${r.runId}) terminée : ${r.status}, ${r.steps} étape(s), ${(r.durationMs / 1000).toFixed(1)} s, ${r.detours} détour(s)`);
+    else if (r.e === 'procedure.end') slog(r.status === 'success' ? 'info' : 'warn', 'activity', `Procédure « ${r.procedureId} » (${r.runId}) terminée : ${r.status}, ${r.steps} étape(s), ${(r.durationMs / 1000).toFixed(1)} s, ${r.detours} détour(s)${r.refusals ? `, ${r.refusals} action(s) refusée(s) (procédure imposée)` : ''}`);
     else if (r.e === 'step.blocked') slog('warn', 'activity', `Étape « ${r.step} » bloquée (${r.runId}) : ${r.missing.join(' ; ')}`);
   }
   if (msg) for (const id of to ?? []) { const u = world.users.get(id); if (u) send(u.conn, msg); }
@@ -376,6 +376,22 @@ function forbid(actor, action, { user = null, conn = null, id = null } = {}) {
   rec.record({ e: 'deny', uid: actor.id, obj: id, reason: 'forbidden', action, ...(off.length ? { cause: 'device', roles: off.map((o) => o.role) } : {}) });
   return false;
 }
+/**
+ * Lot M2 : une procédure IMPOSÉE (`enforceSteps`) permet-elle cette action d'un participant (joueur ou agent : même chemin) ? Examinée APRÈS les droits
+ * (allowedActions) et AVANT d'appliquer quoi que ce soit : un refus n'applique rien et ne diffuse rien. Refus lisible (`cause: 'procedure'`, procédure,
+ * étapes attendues, message), journalisé et enregistré comme les autres refus. Sans procédure imposée : toujours vrai, sans aucun coût.
+ * Un objet inconnu n'est pas examiné ici : le monde le refuse avec sa raison habituelle.
+ */
+function procedureGate(user, conn, action, ev) {
+  if (!activity?.enforcing || typeof ev.entity !== 'string' || !world.objects.has(ev.entity)) return true;
+  const r = activity.permits(ev);
+  if (!r) return true;
+  const dv = deviceOf(user);   // explication et analyse seulement (classe et mode du vocabulaire fermé) : jamais une décision
+  send(conn, { t: 'deny', id: ev.entity, reason: 'forbidden', owner: null, action, cause: 'procedure', procedure: r.procedure, steps: r.steps, ...(r.step ? { step: r.step } : {}), ...(ev.property ? { property: ev.property } : {}), message: r.message });
+  rec.record({ e: 'deny', uid: user.id, obj: ev.entity, reason: 'forbidden', action, cause: 'procedure', procedure: r.procedure, runId: r.run, steps: r.steps, ...(r.step ? { step: r.step } : {}), ...(ev.property ? { property: ev.property } : {}), ...(dv ? { device: { kind: dv.kind, ...(dv.mode ? { mode: dv.mode } : {}) } } : {}) });
+  if (takeToken(user, 'denyBucket', 10, 1)) slog('warn', 'procedure', `Action « ${action} » refusée — ${r.message}`, user, { to: user });   // un client obstiné n'inonde pas le journal (l'enregistrement, lui, compte tout)
+  return false;
+}
 /** L'acteur peut-il faire cette action ? Sinon : refus journalisé et enregistré. UNE fonction pour les joueurs, les agents, le monitoring (l'administration : admin.js, même règle). */
 const authorize = (actor, action, opts) => world.mayDo(actor, action) || forbid(actor, action, opts);
 
@@ -488,6 +504,7 @@ function handleClientMessage(conn, msg) {
       break;
     }
     case 'select': {
+      if (!procedureGate(user, conn, 'select', { kind: 'user.select', entity: msg.id, actor: world.actorOf(user.id) })) return;   // lot M2 : procédure imposée
       const o = world.objects.get(msg.id);
       const r = behavior?.handles(msg.id, 'user.select') ? modelRequest('user.select', user, msg.id) : world.select(user.id, msg.id);
       if (r.ok) {
@@ -507,6 +524,7 @@ function handleClientMessage(conn, msg) {
       break;
     }
     case 'deselect': {
+      if (!procedureGate(user, conn, 'deselect', { kind: 'user.deselect', entity: msg.id, actor: world.actorOf(user.id) })) return;   // lot M2 : procédure imposée
       const o = world.objects.get(msg.id);
       const r = behavior?.handles(msg.id, 'user.deselect') ? modelRequest('user.deselect', user, msg.id) : world.deselect(user.id, msg.id);
       if (r.ok) {
@@ -585,6 +603,7 @@ function handleClientMessage(conn, msg) {
     case 'setParam': {
       // paramètre d'expérimentation de l'objet que CE joueur tient (info-bulle interactive)
       if (!takeToken(user, 'paramBucket', 10, 4)) return send(conn, { t: 'deny', id: msg.id ?? null, reason: 'rate-limit', owner: null });
+      if (!procedureGate(user, conn, 'setParam', { kind: 'user.param', entity: clean(msg.id, 40), actor: world.actorOf(user.id), property: clean(msg.key, 40), key: clean(msg.key, 40), value: msg.value })) return;   // lot M2 : procédure imposée
       const r = world.setParam(world.actorOf(user.id), clean(msg.id, 40), clean(msg.key, 40), msg.value);
       if (r.ok) {
         toPlayers({ t: 'objUpdate', obj: r.obj });
@@ -1067,7 +1086,7 @@ httpsServer.listen(HTTPS_PORT, BIND_HOST, () => {
     else if (savedWorld && savedWorld.domain !== domain.id) slog('warn', 'server', `world.json n’a pas été écrit pour ce domaine (${savedWorld.domain ?? 'aucun'}) : ses objets sans classe connue sont de classe Legacy ; relancez avec DOMAIN_RESET=1 (ou changez de domaine dans l’administration, avec l’état « scène ») pour repartir de la scène du domaine`);
   }
   if (activity) {
-    slog('info', 'server', `Procédures : ${[...activity.procs.values()].map((x) => `${x.id} (${x.mode}${x.autoStart ? ', démarrage automatique' : ''})`).join(', ')}`);
+    slog('info', 'server', `Procédures : ${[...activity.procs.values()].map((x) => `${x.id} (${x.mode}${x.autoStart ? ', démarrage automatique' : ''}${x.enforce ? ', imposée' : ''})`).join(', ')}`);
     for (const w of activity.warnings) slog('warn', 'server', `Procédures : ${w}`);
   }
   if (agents && (agents.count || agents.declared.length)) {   // rien dans le journal tant qu'aucun agent n'est déclaré par la scène (comportement d'avant)

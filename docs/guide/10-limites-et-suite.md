@@ -30,7 +30,7 @@ Ce chapitre dit **ce qui n’est pas vérifié**, **ce qui est repoussé**, l’
 | Domaine : chargement, validation, propriétés typées, interfaces générées | stable |
 | Changement de domaine **à chaud**, bibliothèque, sauvegardes, restauration d’une sauvegarde | stable (la restauration n’a été vue que sur ordinateur) |
 | Machines à états (la prise de contrôle des objets) | stable |
-| Procédures et tâches mesurées | stable ; observent sans jamais refuser |
+| Procédures et tâches mesurées | stable ; observent sans jamais refuser, sauf une procédure **imposée** (`enforceSteps`, lot M2 : ce qu’aucune étape active n’attend est refusé ; [chapitre 5](05-environnements-domaines.md)) |
 | Agents | stable (un agent suit une procédure, poursuit un but ou réagit) ; **pas** d’intelligence artificielle ; ajout et messages non rejoués à la main pour ce guide |
 | Générateurs (anneaux, grille, semis) | stable ; reproductibilité entre machines non vérifiée |
 | Droits par rôle (`allowedActions`) | stable ; interface restreinte vue sur ordinateur seulement |
@@ -54,7 +54,7 @@ Ces chantiers sont **volontairement non faits** ; les notes de reprise sont dans
 | Nouvelles actions 3D dans les machines (`move`, `spawn`, `despawn`, `playClip`) | `todo/TODO.md` | à décider |
 | Contraintes de classe imposées par le moteur | `todo/TODO.md` | **réalisé** (lot M1) : une classe à `enforceConstraints: true` fait refuser tout changement qui violerait ses contraintes ([chapitre 5](05-environnements-domaines.md), « Imposer une contrainte ») ; sans cette clé, elles restent observées (banc d’essai) |
 | Droits `allowedActions` qui dépendent de l’appareil | `todo/TODO.md` | **décidé : non** (l’appareil ne fait que restreindre qui tient un rôle, `Role.deviceKinds`) |
-| Procédures qui **refusent** les actions hors procédure | `todo/TODO.md` | à décider (aujourd’hui : observation seule) |
+| Procédures qui **refusent** les actions hors procédure | `todo/TODO.md` | **réalisé** (lot M2 : opt-in `enforceSteps` sur la procédure ; restent l’imposition par étape et le blocage par conjonction avec une contrainte imposée, non détecté par le banc) |
 | `fromTemplate` (générateurs) | `todo/TODO.md` | non réalisé, faible priorité |
 
 ## 4. Problèmes rencontrés en écrivant ce guide

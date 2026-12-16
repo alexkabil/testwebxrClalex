@@ -26,7 +26,7 @@ import { candidateValues } from './agents.js';
 import { World } from './world.js';
 import { hash32 } from '../public/js/prng.js';
 import { declarationFields, recordedDevice, capsFor, simulatedDevice, simulatedLocomotion, kindLabel } from '../public/js/system.js';
-import { getPropValue, setPropValue, ROLE, actionsOf, interactionFor, hasDeviceInteraction, representationFor, hasDeviceRepresentation, missingCaps, stepNeeds, deviceFitness } from '../public/js/metamodel.js';
+import { getPropValue, setPropValue, ROLE, actionsOf, interactionFor, hasDeviceInteraction, representationFor, hasDeviceRepresentation, missingCaps, stepNeeds, deviceFitness, parseStepAction } from '../public/js/metamodel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_ENTRY = path.join(ROOT, 'server', 'index.js');
@@ -413,6 +413,83 @@ async function dynConstraints({ port, L, ctx, admin, helpers }) {
   L.data.dynamic = { ...(L.data.dynamic ?? {}), enforced: rows };
 }
 
+/**
+ * Lot M2 : procédures IMPOSÉES (enforceSteps), jouées sur le serveur éphémère par un joueur du banc qui tient le rôle de l'étape d'entrée :
+ * une action HORS ÉTAPE (sélection d'un objet que l'étape d'entrée n'attend pas) doit être refusée avec la cause « procedure » ; l'action ATTENDUE
+ * (sélection d'un objet de la bonne classe) doit passer. Si l'étape d'entrée exige un appareil, un second joueur à l'appareil inadapté doit être refusé.
+ */
+const KIND_ORDER = ['computer', 'xr-headset', 'smartphone', 'tablet', 'other'];
+async function dynEnforcedSteps({ port, L, ctx, admin, helpers }) {
+  const procs = ctx.model.organisation.procedures.filter((p) => p.enforceSteps).slice(0, 4);
+  if (!procs.length) return;
+  const rows = [];
+  const s0 = await stateOf(port);
+  const chainOf = (o) => ctx.domain.classOf(o.classId)?.chain ?? [o.classId];
+  for (const p of procs) {
+    const where = `procédure imposée ${p.id}`;
+    const entry = p.steps.find((s) => s.id === (p.entry ?? p.steps[0]?.id));
+    if (!entry) continue;
+    const needs = stepNeeds(p, entry);
+    const fits = (k) => deviceFitness(needs, simulatedDevice(k)).ok;
+    const good = needs.length ? KIND_ORDER.find(fits) : null, bad = needs.length ? KIND_ORDER.find((k) => !fits(k)) : null;
+    const row = { procedure: p.id, entry: entry.id, offStep: null, expected: null, ...(needs.length ? { device: { fits: good ?? null, unfit: bad ?? null, refused: null } } : {}) };
+    const c = new SimClient(port, { name: `Banc ${p.id}`.slice(0, 20), ...(good ? { declare: declarationFields(good, simulatedDevice(good).mode) } : {}) });
+    const d = bad ? new SimClient(port, { name: `Banc ${bad}`.slice(0, 20), declare: declarationFields(bad, simulatedDevice(bad).mode) }) : null;
+    try {
+      await c.ready; if (d) await d.ready;
+      let i = c.mark();
+      admin.send({ t: 'a:procedure', op: 'start', id: p.id });
+      const started = await helpers.waitFor(() => c.since(i, 'step').find((m) => m.procedure === p.id && m.status === 'start'), 3000);
+      if (!started) { L.info('enforced-steps-not-started', where, `aucune exécution pour le joueur du banc (il ne tient pas le rôle « ${entry.role} » de l’étape d’entrée, ou une précondition de la procédure est fausse) : refus non joué`); rows.push(row); continue; }
+      const act = parseStepAction(entry.action);
+      const ofClass = (o) => !entry.on || chainOf(o).includes(entry.on);
+      const objs = s0.objects.filter((o) => o.classId && o.selectable !== false);
+      // 1. hors étape : une sélection que l'étape d'entrée n'attend pas
+      const off = act?.kind === 'event' && act.event === 'user.select' ? objs.find((o) => !ofClass(o)) : objs[0];
+      if (!off) L.info('enforced-steps-no-off-step', where, 'aucun objet sélectionnable hors de la classe attendue : la sélection hors étape n’est pas jouée');
+      else {
+        i = c.mark(); c.send({ t: 'select', id: off.id }); await c.barrier();
+        const deny = c.since(i, 'deny').find((m) => m.cause === 'procedure');
+        const sel = c.since(i, 'sel').find((m) => m.id === off.id && m.by === c.id);
+        row.offStep = { object: off.id, refused: !!deny };
+        if (!deny) L.error('enforced-steps-not-refused', `${where} — objet ${off.id}`, `la sélection de ${off.label ?? off.id} n’est attendue par aucune étape active, mais le serveur l’a ${sel ? 'ACCEPTÉE' : 'refusée pour une autre raison'}`, 'pendant une exécution imposée, une action hors étape doit être refusée (cause « procedure »)');
+        if (sel) { c.send({ t: 'deselect', id: off.id }); await c.barrier(); }
+      }
+      // 2. l'appareil inadapté (étape d'entrée qui en exige un) : la sélection attendue est refusée
+      const target = act?.kind === 'event' && act.event === 'user.select' ? objs.filter(ofClass).slice(0, 3) : [];
+      if (d && target.length) {
+        await helpers.waitFor(() => d.since(0, 'step').find((m) => m.procedure === p.id), 1500);   // présent au démarrage : il a son exécution (individuelle) ou participe (partagée)
+        const k = d.mark(); d.send({ t: 'select', id: target[0].id }); await d.barrier();
+        const deny = d.since(k, 'deny').find((m) => m.cause === 'procedure');
+        row.device.refused = !!deny;
+        if (!deny) L.error('enforced-steps-device-not-refused', `${where} — appareil ${kindLabel(bad)}`, `l’étape « ${entry.id} » exige un appareil que ${kindLabel(bad)} ne fournit pas, mais la sélection n’a pas été refusée par la procédure`, 'dans une procédure imposée, un appareil inadapté doit être refusé (cause « procedure »)');
+        if (d.since(k, 'sel').find((m) => m.by === d.id)) { d.send({ t: 'deselect', id: target[0].id }); await d.barrier(); }
+      }
+      // 3. l'action attendue passe
+      if (!target.length) L.info('enforced-steps-expected-not-played', where, `l’étape d’entrée « ${entry.id} » attend « ${entry.action} » : seule une sélection est jouée par le banc`);
+      else {
+        let passed = null;
+        for (const o of target) {
+          i = c.mark(); c.send({ t: 'select', id: o.id }); await c.barrier();
+          if (c.since(i, 'sel').find((m) => m.id === o.id && m.by === c.id)) { passed = o; break; }
+        }
+        row.expected = { passed: !!passed, ...(passed ? { object: passed.id } : {}) };
+        if (!passed) L.error('enforced-steps-expected-refused', where, `la sélection attendue par l’étape d’entrée « ${entry.id} » a été refusée sur ${target.map((o) => o.label ?? o.id).join(', ')}`, 'vérifiez les préconditions de l’étape d’entrée et les droits du rôle');
+      }
+    } finally {
+      admin.send({ t: 'a:procedure', op: 'stop', id: p.id });
+      await helpers.sleep(100);
+      await c.close(); if (d) await d.close();
+      admin.send({ t: 'a:reset' });
+      await helpers.sleep(150);
+    }
+    rows.push(row);
+  }
+  const off = rows.filter((r) => r.offStep), ok = rows.filter((r) => r.expected?.passed);
+  if (rows.length) L.info('enforced-steps-checked', 'procédures imposées', `${plural(rows.length, 'procédure imposée', 'procédures imposées')} jouée(s) : ${off.filter((r) => r.offStep.refused).length}/${off.length} action(s) hors étape refusée(s), ${ok.length}/${rows.filter((r) => r.expected).length} action(s) attendue(s) acceptée(s)${rows.some((r) => r.device) ? `, appareil inadapté refusé : ${rows.filter((r) => r.device?.refused).length}/${rows.filter((r) => r.device && r.device.refused !== null).length}` : ''}`);
+  L.data.dynamic = { ...(L.data.dynamic ?? {}), enforcedSteps: rows };
+}
+
 /** Appareils : des clients qui déclarent chacun une classe d’appareil et un mode ; la même batterie d’actions ; AUCUNE différence ne doit apparaître. */
 const DEVICE_COMBOS = [['computer', 'desktop'], ['smartphone', 'desktop'], ['tablet', 'desktop'], ['xr-headset', 'vr'], ['xr-headset', 'ar'], ['other', 'desktop']];
 async function dynDevices({ port, L, helpers, admin, ctx }) {
@@ -605,6 +682,7 @@ export async function runBench(docs, { layers = LAYER_IDS, onProgress = () => {}
       await run('comportements', 'comportements : protocole réel sur le serveur éphémère', dynBehaviors);
       if (ctx.domain?.enforcing) await run('instanciation-dyn', 'contraintes imposées : réglages refusés par le serveur éphémère', dynConstraints, 'instanciation');
       if (wantsProc && injected) await run('procedures', 'procédures : exécution par des participants simulés', dynProcedures);
+      if (wantsProc && ctx.model.organisation.procedures.some((p) => p.enforceSteps)) await run('procedures-imposees', 'procédures imposées : action hors étape refusée, action attendue acceptée', dynEnforcedSteps, 'procedures');   // lot M2
       await run('agents', 'agents : observation de chaque classe', dynAgents);
       await run('appareils', 'appareils : même batterie d’actions pour chaque classe d’appareil et mode', dynDevices);
       if (wantsProc && !injected) byId.get('procedures').warn('dynamic-skipped', 'procédures', 'procédures non jouées : classe de participant simulé impossible à ajouter');

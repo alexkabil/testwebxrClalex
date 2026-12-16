@@ -201,6 +201,7 @@ export function buildDomainSchema() {
         id: id(), description: text(M_LIMITS.text), mode: enumOf(PROCEDURE_MODES), autoStart: { type: 'boolean' },
         timeLimitSec: { type: ['number', 'null'], minimum: M2_BOUNDS.timeLimitSec[0], maximum: M2_BOUNDS.timeLimitSec[1] }, entry: idOrNull(ref('étape')),
         preconditions: exprList(), postconditions: exprList(), steps: listOf(M_LIMITS.steps, 'step'), deviceKinds: enumList(DEVICE_KINDS), requiresCaps: enumList(DEVICE_CAPS),
+        enforceSteps: { type: 'boolean', description: 'lot M2 : procédure IMPOSÉE ; pendant une exécution, une sélection, une désélection ou un réglage d’un participant que n’attend aucune étape active est refusé (absent ou false : observée seulement)' },
       }, { required: ['id'] }),
       step: object('step', {
         id: id(), role: id(ref('rôle')),

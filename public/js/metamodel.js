@@ -101,7 +101,7 @@ export const M2_KEYS = Object.freeze({
   transition: Object.freeze(['from', 'to', 'on', 'guard', 'effect']),
   organisation: Object.freeze(['roles', 'procedures']),
   role: Object.freeze(['id', 'actorKind', 'allowedActions', 'description', 'deviceKinds']),
-  procedure: Object.freeze(['id', 'description', 'mode', 'autoStart', 'timeLimitSec', 'entry', 'preconditions', 'postconditions', 'steps', 'deviceKinds', 'requiresCaps']),
+  procedure: Object.freeze(['id', 'description', 'mode', 'autoStart', 'timeLimitSec', 'entry', 'preconditions', 'postconditions', 'steps', 'deviceKinds', 'requiresCaps', 'enforceSteps']),
   step: Object.freeze(['id', 'role', 'action', 'on', 'description', 'pre', 'preText', 'post', 'next', 'deviceKinds', 'requiresCaps']),
   device: Object.freeze(['id', 'kind', 'extends', 'capabilities', 'tags', 'description']),
   agent: Object.freeze(['id', 'extends', 'perception', 'goals', 'behavior', 'languages', 'description', 'mode', 'speed', 'locomotion', 'simulates']),
@@ -223,6 +223,14 @@ export function parseStepAction(action) {
   if (m) return { kind: 'property', name: m[2] };
   if (EVENT_KINDS.includes(action) && !['time', 'state.entered', 'signal', 'user.hover', 'user.point'].includes(action)) return { kind: 'event', event: action };
   return null;
+}
+
+/** Lot M2 : les messages de participant qu'une procédure IMPOSÉE (`enforceSteps`) contrôle, et l'événement que chacun produit. Ce sont les seules actions qu'une étape peut permettre. */
+export const ENFORCED_ACTIONS = Object.freeze({ select: 'user.select', deselect: 'user.deselect', setParam: 'user.param' });
+/** Lot M2 : l'action de cette étape est-elle une de celles qu'une procédure imposée contrôle (sélection, désélection, réglage) ? */
+export function isEnforceableStep(step) {
+  const a = parseStepAction(step?.action);
+  return !!a && (a.kind === 'property' || Object.values(ENFORCED_ACTIONS).includes(a.event));
 }
 
 /* ------------------------------------------------------------------- rôles */
@@ -883,6 +891,7 @@ function readOrganisation(x, path, r) {
     const proc = { id: readId(pr.id, `${p}.id`, r), mode: 'individual', autoStart: readBool(pr.autoStart, `${p}.autoStart`, r, false), preconditions: readExprList(pr.preconditions, `${p}.preconditions`, r, { scope: 'procedure' }), postconditions: readExprList(pr.postconditions, `${p}.postconditions`, r, { scope: 'procedure' }) };
     if (pr.description !== undefined) proc.description = readText(pr.description, `${p}.description`, r);
     readDeviceNeeds(pr, p, r, proc);   // lot D : appareil exigé par TOUTES les étapes (facultatif)
+    if (pr.enforceSteps !== undefined && readBool(pr.enforceSteps, `${p}.enforceSteps`, r, false)) proc.enforceSteps = true;   // lot M2 : procédure IMPOSÉE (clé absente ou false : observée, comme avant)
     if (pr.mode !== undefined) { if (PROCEDURE_MODES.includes(pr.mode)) proc.mode = pr.mode; else r.err(`${p}.mode`, `attendu : ${PROCEDURE_MODES.join(', ')}`); }
     if (pr.timeLimitSec !== undefined && pr.timeLimitSec !== null) {
       if (typeof pr.timeLimitSec === 'number' && Number.isFinite(pr.timeLimitSec) && pr.timeLimitSec >= M2_BOUNDS.timeLimitSec[0] && pr.timeLimitSec <= M2_BOUNDS.timeLimitSec[1]) proc.timeLimitSec = pr.timeLimitSec;
@@ -907,6 +916,8 @@ function readOrganisation(x, path, r) {
     const stepIds = new Set(proc.steps.map((s) => s.id));
     proc.steps.forEach((s, i) => s.next.forEach((n, j) => { if (!stepIds.has(n)) r.err(`${p}.steps[${i}].next[${j}]`, `étape inconnue : « ${n} »`); }));
     if (pr.entry !== undefined && pr.entry !== null) { proc.entry = readId(pr.entry, `${p}.entry`, r); if (proc.entry && !stepIds.has(proc.entry)) r.err(`${p}.entry`, `étape inconnue : « ${proc.entry} »`); }
+    // lot M2 : une étape IMPOSÉE dont l'action n'est ni une sélection, ni une désélection, ni un réglage ne permet rien : tant qu'elle est la seule active, tout est refusé aux participants
+    if (proc.enforceSteps) proc.steps.forEach((s, i) => { if (!isEnforceableStep(s)) r.warn(`${p}.steps[${i}].action`, `procédure imposée (enforceSteps) : l’action « ${s.action} » n’est ni user.select, ni user.deselect, ni un réglage (setProperty:<propriété>) ; tant que cette étape est la seule active, toute sélection et tout réglage des participants de l’exécution seront refusés`); });
     return proc;
   }).filter(Boolean);
   noDuplicates(org.procedures, 'id', `${path}.procedures`, r);

@@ -472,11 +472,14 @@ export class AgentRuntime {
     const captured = this.act(a, it.msg);
     this.stats.acts++; a.stats.acts++;
     const deny = captured.find((m) => m.t === 'deny') ?? null;
-    if (it.trace !== false) this.record(a, { a: it.msg.t, ...(it.msg.id ? { obj: it.msg.id } : {}), ...(it.msg.key ? { key: it.msg.key, value: it.msg.value } : {}), ...(deny ? { denied: deny.reason } : {}) });
+    const byProc = deny?.cause === 'procedure';   // lot M2 : refus d'une procédure IMPOSÉE (n'existe qu'avec enforceSteps)
+    if (it.trace !== false) this.record(a, { a: it.msg.t, ...(it.msg.id ? { obj: it.msg.id } : {}), ...(it.msg.key ? { key: it.msg.key, value: it.msg.value } : {}), ...(deny ? { denied: deny.reason } : {}), ...(byProc ? { cause: 'procedure' } : {}) });
     if (deny) this.stats.denied++;
     if (it.msg.t === 'select' || it.msg.t === 'setParam' || it.msg.t === 'deselect') {
       if (a.last.sig === sig) a.last.n++; else a.last = { sig, n: 1 };
-      if (a.last.n >= this.limits.maxFails && it.msg.id) { a.blocked.set(it.msg.id, now + this.limits.blacklistMs); a.last = { sig: null, n: 0 }; }   // la même action 3 fois de suite : on lâche cette cible
+      // la même action 3 fois de suite : on lâche cette cible ; refusée par une procédure imposée : dès la première fois (réessayer ne servirait à rien tant que l'étape attendue n'a pas changé)
+      if ((a.last.n >= this.limits.maxFails || byProc) && it.msg.id) { a.blocked.set(it.msg.id, now + this.limits.blacklistMs); a.last = { sig: null, n: 0 }; }
+      if (byProc) a.plan = a.plan.filter((x) => !(x.op === 'act' && ['select', 'setParam'].includes(x.msg?.t)));   // le reste du plan (prendre, régler) serait refusé aussi : abandonné, l'agent redécide ; lâcher l'objet (deselect) reste tenté
     }
     it.then?.(deny);
   }

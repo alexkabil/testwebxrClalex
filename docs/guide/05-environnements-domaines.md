@@ -21,7 +21,7 @@ Ils sont dans le dossier `domains/` :
 | `domains/monde-agents` | 9 classes · 24 objets · 1 procédure · **3 agents** · 1 générateur | comparer humains et agents ([chapitre 7b](07b-humains-et-agents.md)) |
 | `domains/anneaux-genere` | 5 classes · 24 objets · 1 procédure · 1 générateur | environnement **généré** à partir d’une graine ([chapitre 7c](07c-environnement-reproductible.md)) |
 
-Et, pour ce guide, dans `docs/guide/exemples/` : `labo` (domaine minimal écrit à la main, section 4), `labo-visite` (le même, avec des droits trop restreints : [chapitre 7d](07d-tester-un-domaine.md)), `labo-contraintes` (le même, avec une contrainte **imposée** : section 4, « Imposer une contrainte »).
+Et, pour ce guide, dans `docs/guide/exemples/` : `labo` (domaine minimal écrit à la main, section 4), `labo-visite` (le même, avec des droits trop restreints : [chapitre 7d](07d-tester-un-domaine.md)), `labo-contraintes` (le même, avec une contrainte **imposée** : section 4, « Imposer une contrainte »), `labo-procedure` (le même, avec une procédure **imposée** : section 4, « Imposer une procédure »).
 
 ## 2. Démarrer sur un domaine
 
@@ -212,6 +212,41 @@ Serveur non démarré : l’état initial viole une contrainte imposée (enforce
 ```
 
 Le banc d’essai ([chapitre 7d](07d-tester-un-domaine.md)) le dit avant : `npm run bench -- docs/guide/exemples/labo-contraintes.xrm.json` donne « ✔ OK » et, dans *Instanciation*, « 6 réglages joué(s) sur 1 objet : 4 refusé(s) pour contrainte imposée, exactement ceux que le modèle prévoit » ; une scène fautive y est une erreur « contrainte IMPOSÉE … le serveur refusera de charger cette scène ».
+
+### Imposer une procédure (le serveur refuse ce qu’aucune étape n’attend)
+
+Une procédure (« prendre une lentille, la déclarer réglée, la poser ») est par défaut seulement **observée** : un participant peut faire autre chose, c’est compté comme un détour. Avec `enforceSteps: true`, la procédure demande au serveur de l’**imposer** : pendant une exécution, une sélection, une désélection ou un réglage qu’aucune étape active n’attend est **refusé**, rien n’est appliqué (détail : [docs/10](../10-activites-et-procedures.md) § 11). Exemple livré `docs/guide/exemples/labo-procedure.xrm.json` (le laboratoire, avec un rôle `Operateur` qui prend, règle et pose) :
+
+```json
+{ "id": "Calibrer", "mode": "individual", "enforceSteps": true, "timeLimitSec": 300, "steps": [
+  { "id": "Prendre", "role": "Operateur", "action": "user.select", "on": "Lentille", "post": ["self.holder = actor"], "next": ["Regler"] },
+  { "id": "Regler", "role": "Operateur", "action": "setProperty:regle", "on": "Lentille", "pre": ["self.holder = actor"], "preText": ["tenir la lentille"], "post": ["self.regle"], "next": ["Poser"] },
+  { "id": "Poser", "role": "Operateur", "action": "user.deselect", "on": "Lentille", "pre": ["self.holder = actor"], "next": [] } ] }
+```
+
+Exemple rejoué (serveur démarré sur ce domaine, données temporaires ; l’administration démarre `Calibrer` ; un joueur simulé « Alice ») :
+
+1. Alice vise le *Miroir* et le sélectionne : l’étape attendue est « Prendre » une *lentille* → **refusé**, le miroir reste libre.
+2. Elle prend *Lentille A* : accepté. Elle règle *Température* à 22 : **refusé** (« Regler » attend *Réglée*) ; elle repose la lentille : **refusé** aussi.
+3. Elle coche *Réglée*, puis repose la lentille : accepté ; l’exécution se termine en succès, et plus rien n’est refusé ensuite.
+
+```text
+[info] [server] Procédures : Calibrer (individual, imposée), InspectionVR (individual, imposée)
+[info] [activity] Procédure « Calibrer » démarrée (run-1) : Alice
+[warn] [procedure] <Alice> Action « select » refusée — procédure imposée « Calibrer » : sélectionner Miroir n’est pas permis maintenant ; étape attendue : « Prendre » (user.select sur Lentille, rôle Operateur)
+[info] [interaction] <Alice> Alice sélectionne Lentille A
+[warn] [procedure] <Alice> Action « setParam » refusée — procédure imposée « Calibrer » : régler « temperature » de Lentille A n’est pas permis maintenant ; étape attendue : « Regler » (setProperty:regle sur Lentille, rôle Operateur)
+[warn] [procedure] <Alice> Action « deselect » refusée — procédure imposée « Calibrer » : désélectionner Lentille A n’est pas permis maintenant ; étape attendue : « Regler » (setProperty:regle sur Lentille, rôle Operateur)
+[info] [interaction] <Alice> Alice règle Lentille A : regle = true
+[info] [interaction] <Alice> Alice désélectionne Lentille A
+[info] [activity] Procédure « Calibrer » (run-1) terminée : success, 3 étape(s), 1.9 s, 0 détour(s), 3 action(s) refusée(s) (procédure imposée)
+```
+
+Alice voit le même message dans son journal (et en bulle dans le casque) ; chaque refus est **enregistré** (`deny` avec `cause: "procedure"`, la procédure et les étapes attendues) et l’analyse les compte par procédure, par étape, par appareil (colonne `refusals` de `procedures.csv` et `steps.csv`). Ne sont **pas** concernés : un joueur arrivé après le démarrage (il n’a pas d’exécution), l’administration (`a:set` passe toujours), le MetaAdmin. Un agent suit la même règle qu’un joueur ; celui de l’exemple (`OperateurPoste`, qui suit la procédure) termine `Calibrer` sans aucun refus (empreinte `91789452`, 4 actions : `node docs/guide/exemples/empreinte-agents.mjs docs/guide/exemples/labo-procedure Calibrer poste1 60`). La procédure `InspectionVR` est imposée **et** exige un casque XR : depuis un ordinateur, la prise de la lentille est refusée (« appareil requis : casque XR »), alors qu’une procédure seulement observée l’aurait acceptée et marquée.
+
+**Attention aux blocages.** L’imposition ne fait que **retirer** des possibilités : la contrainte imposée de la lentille (≤ 25 °C une fois réglée, section précédente) s’applique en plus. Si Alice tient une lentille à 27 °C pendant « Regler », cocher *Réglée* est refusé par la contrainte, et la poser par la procédure : seuls le délai (`timeLimitSec`), l’arrêt de la procédure ou l’administration (qui ramène la température) la débloquent. Donnez toujours un délai à une procédure imposée.
+
+Le banc d’essai ([chapitre 7d](07d-tester-un-domaine.md)) : `npm run bench -- docs/guide/exemples/labo-procedure.xrm.json` donne, dans *Procédures*, « 2 procédures imposées jouée(s) : 2/2 action(s) hors étape refusée(s), 2/2 action(s) attendue(s) acceptée(s), appareil inadapté refusé : 1/1 » ; une étape imposée que personne ne peut faire (rôle jamais affecté, droit manquant…) y est une **erreur** (« enforced-dead-end »).
 
 ### Aller plus loin dans l’écriture
 

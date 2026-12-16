@@ -5,8 +5,8 @@
 ## 1. À quoi ça sert
 
 Pour l'**expérimentation** : décrire une tâche (« trouver une cible, la déclarer trouvée, l'étiqueter »), la proposer à des participants — **humains ou agents** — et **mesurer** comment chacun la fait : réussite, durée totale
-et par étape, ordre réel des étapes, détours, blocages. Le moteur **observe** : il ne refuse jamais une action (pas d'*enforcement* en phase 3). Une action que la procédure ne prévoit pas reste possible ; elle est comptée
-comme un **détour**.
+et par étape, ordre réel des étapes, détours, blocages. Par défaut le moteur **observe** : il ne refuse jamais une action. Une action que la procédure ne prévoit pas reste possible ; elle est comptée
+comme un **détour**. Depuis le lot M2, une procédure qui déclare `"enforceSteps": true` est **imposée** : pendant son exécution, ce qu'aucune étape active n'attend est **refusé** (§ 11).
 
 Tout est **donnée** (M1) : une procédure s'écrit dans `organisation.procedures` du fichier `.xrm.json`, sans JavaScript. **Sans `DOMAIN`, ou sans procédure : le moteur n'existe pas** — messages, enregistrements, analyse et CSV sont ceux d'avant.
 
@@ -141,7 +141,7 @@ En tête, le **modèle** des procédures (l'analyse n'en a pas d'autre source) :
 | `step.attempt` | `step`, `actor`, `unchanged?`, `post:{ ok:false, missing }` |
 | `step.detour` | `kind` (`repeat` / `out-of-order` / `off-model` / `role`), `step?`, `actor`, `via`, `property?`, `entity?` |
 | `step.blocked` | `step`, `missing`, `sinceMs` |
-| `procedure.end` | `status`, `actors`, `durationMs`, `steps`, `detours`, `attempts?`, `pending?:[{ step, role, ready, missing?, sinceMs }]` |
+| `procedure.end` | `status`, `actors`, `durationMs`, `steps`, `detours`, `attempts?`, `refusals?` (lot M2 : actions refusées, procédure imposée), `pending?:[{ step, role, ready, missing?, sinceMs }]` |
 
 `ActorRef = { kind: "human" | "agent", id }` partout. Ces événements ne portent pas `uid` : un agent n'est pas ajouté à la liste des joueurs.
 
@@ -179,7 +179,7 @@ qui manque. Le journal et l'analyse conservent `actor.kind`, et `byKind` compare
 
 ## 9. Appareil exigé par une étape (lot D)
 
-Une procédure ou une étape peut **exiger un appareil** : `"deviceKinds": ["xr-headset"]` (classes du vocabulaire fermé) et / ou `"requiresCaps": ["pointer:ray6dof"]` (capacités, toutes exigées). Procédure **et** étape se cumulent (classes : intersection ; capacités : union). **Le moteur n'impose rien** : l'étape reste observée.
+Une procédure ou une étape peut **exiger un appareil** : `"deviceKinds": ["xr-headset"]` (classes du vocabulaire fermé) et / ou `"requiresCaps": ["pointer:ray6dof"]` (capacités, toutes exigées). Procédure **et** étape se cumulent (classes : intersection ; capacités : union). **Le moteur n'impose rien** : l'étape reste observée — sauf dans une procédure **imposée** (lot M2, § 11) : là, l'action de l'étape depuis un appareil qui ne convient pas est **refusée**.
 
 - **Faisabilité** : un appareil qui ne convient pas rend l'étape *non faisable pour cet acteur* (texte « appareil requis : casque XR (appareil de l'acteur : ordinateur / desktop) » dans `missing` du message `step`) ; `baseOk` / `baseMissing` = sans l'appareil. Un agent ne choisit que des étapes faisables : il reste **bloqué**, avec la raison. Un appareil **non déclaré** ne convient jamais (échec fermé).
 - **Accomplie quand même** : si l'acteur fait l'action, l'étape est accomplie et **marquée** : `step.end.device = { ok: false, state, kind, mode, needs, missing }` ; `step.start.device` à l'activation ; événement `step.device` quand l'adéquation change en cours d'étape (ordinateur qui entre en VR) ; `procedure.end.offDevice` = nombre d'étapes faites depuis un appareil qui ne convenait pas. Ces champs n'existent **que** pour une étape qui exige un appareil ; `pre` ne parle pas de l'appareil.
@@ -189,7 +189,59 @@ Une procédure ou une étape peut **exiger un appareil** : `"deviceKinds": ["xr-
 ## 10. Limites
 
 - Une cible par exécution dans l'exemple ; compter « N cibles » demanderait une fonction d'agrégation dans `expr.js`.
-- Observation seulement : pas de refus d'une action hors procédure, `Role.allowedActions` appliqué depuis le lot 2 (hors procédures : [16](16-droits-par-role.md)), règle du propriétaire de `setParam` inchangée.
+- Observation par défaut ; refus des actions hors étape seulement pour une procédure **imposée** (`enforceSteps`, lot M2, § 11). `Role.allowedActions` appliqué depuis le lot 2 (hors procédures : [16](16-droits-par-role.md)), règle du propriétaire de `setParam` inchangée.
 - Les actions de l'administration ne sont pas observées ; les changements faits par les machines ne font pas avancer d'étape.
 - État d'exécution non persisté (redémarrage = repartir de zéro) ; pas d'édition de procédure dans l'administration (le M1 s'écrit par fichiers).
 - Import XMI : les `Activity` UML ne sont pas converties.
+
+## 11. Procédures imposées (lot M2)
+
+### 11.1 Déclarer : `enforceSteps` sur la procédure
+
+```json
+{ "id": "Calibrer", "mode": "individual", "enforceSteps": true, "timeLimitSec": 300, "steps": [ … ] }
+```
+
+**Opt-in**, au niveau de la **procédure** (clé absente ou `false` : observée, comportement identique à avant, aucun champ de plus dans les messages, l'enregistrement, l'analyse ou les CSV). Pourquoi la procédure et pas l'étape : le refus porte sur ce qu'une **exécution** permet à un instant donné (l'ensemble de ses étapes actives) ; une imposition étape par étape laisserait des trous difficiles à lire (« libre pendant l'étape 2, contraint pendant la 3 »). C'est le même choix que `enforceConstraints` (lot M1, [09 § 9](09-comportements-et-contraintes.md)) : **qui déclare la règle décide qu'elle est imposée**, un seul booléen, sans syntaxe nouvelle. Une imposition par étape pourra s'ajouter si un besoin réel apparaît. Les procédures n'ont pas de profil UML ([08](08-profil-uml-et-import-xmi.md)) : la clé reste dans le M1 JSON (pas d'XMI).
+
+### 11.2 Ce qui est refusé, et à qui
+
+**Actions contrôlées** : celles que les étapes savent observer — `select` (`user.select`), `deselect` (`user.deselect`), `setParam` (`user.param` / `setProperty:<propriété>`). Les autres messages (pose, survol, pointage, couleur, pupitre de l'éditeur…) ne sont **jamais** refusés par une procédure : aucune étape ne pourrait les permettre.
+
+**Acteur concerné** : il participe à une exécution **en cours** d'une procédure imposée **et** tient un rôle de cette procédure (rôle d'une de ses étapes). Les autres ne sont pas concernés : un joueur arrivé après le démarrage (sans `autoStart`), un acteur d'une autre procédure, l'**administration** (`a:set`, `a:add`… passent par admin.js, jamais contrôlés) et le **MetaAdmin** (ses messages `a:*` : banc, billets, changement de domaine). En revanche un joueur « jouer en tant que » (billet de test) est un participant comme un autre : il est refusé de la même façon — c'est ainsi que le banc d'essai rejoue le refus. Une exécution **terminée** (succès, délai), **arrêtée** ou **abandonnée** ne bloque plus rien. Un **agent** suit exactement la même règle qu'un joueur (même chemin `handleClientMessage`).
+
+**Action permise** : une étape **active** d'une de ses exécutions imposées l'attend — même action, entité de la classe `on`, **rôle de l'étape** tenu (en mode `shared`, un autre participant peut tenir ce rôle), **préconditions** vraies pour cette entité dans le monde actuel, **appareil** qui convient si l'étape en exige un (lot D). La postcondition n'est **pas** exigée : une tentative ratée reste une tentative (`step.attempt`). Si l'acteur participe à plusieurs exécutions imposées, il suffit qu'**une** étape active de l'une d'elles l'attende.
+
+**Ordre des contrôles** (l'imposition ne fait que **retirer**) : droits du rôle (`allowedActions`, lot 2) → **procédure imposée** → règles du monde (objet inconnu, propriétaire, `writableBy`, valeur, capacité de l'appareil) → contraintes imposées (lot M1, sur l'état d'après). Une action permise par l'étape peut donc encore être refusée par un droit ou une contrainte ; une procédure ne donne jamais un droit. Un identifiant d'objet inconnu n'est pas examiné par la procédure : le monde le refuse avec sa raison habituelle.
+
+**Appareil** (lot D) : dans une procédure imposée, l'action d'une étape qui exige un appareil est **refusée** depuis un appareil qui ne convient pas (ou non déclaré : échec fermé) ; dans une procédure observée, rien ne change (étape accomplie et marquée).
+
+### 11.3 Le refus
+
+Atomique (examiné **avant** d'appliquer : rien n'est appliqué ni diffusé), lisible, journalisé et enregistré comme les autres refus :
+
+```json
+{ "t": "deny", "id": "obj-0", "reason": "forbidden", "owner": null, "action": "setParam", "cause": "procedure", "procedure": "Calibrer",
+  "steps": ["Regler"], "property": "temperature",
+  "message": "procédure imposée « Calibrer » : régler « temperature » de Lentille A n’est pas permis maintenant ; étape attendue : « Regler » (setProperty:regle sur Lentille, rôle Operateur)" }
+```
+
+`steps` : les étapes actives de l'exécution ; `step` (facultatif) : l'étape qui attendait bien cette action mais dont une condition manque — le message le dit (« l’étape « Regler » attend bien cette action, mais : tenir la lentille », « … mais : appareil requis : casque XR (appareil de l’acteur : ordinateur / desktop) »). Le client affiche le message dans son journal (et en bulle dans le casque). Journal du serveur : catégorie `procedure`, avertissement (limité à 10 messages d'affilée par joueur, puis 1 par seconde ; l'enregistrement, lui, compte tout). Enregistrement : `{"e":"deny","uid","obj","reason":"forbidden","action","cause":"procedure","procedure","runId","steps","step?","property?","device?":{kind,mode}}` ; `procedure.end` porte `refusals` (nombre) quand il y en a eu. Monitoring : `activity.procedures[i].enforceSteps`, `activity.runs[i].refusals`.
+
+**Agents** : un agent en mode `procedure` ne choisit que des étapes **faisables** : il n'est pas refusé (vérifié). Un agent à but ou réactif peut l'être : sa cible est alors mise de côté **dès le premier refus** (au lieu de trois) et le reste de son plan (prendre, régler) est abandonné ; lâcher l'objet reste tenté. Il ne boucle pas (au plus un refus par cible et par 20 s).
+
+### 11.4 Analyse
+
+Seulement si une procédure est imposée (définitions de l'en-tête avec `enforceSteps`) : `runs[i].refusals` et `refusalList[]` (`ts, uid, action, obj, steps, step, property, device`), `runs[i].steps[j].refusals` (refus **pendant que** l'étape était active ; un refus compte pour chaque étape alors active), `procedures[i].refusals` (aussi dans `byActor`, `byKind`), `procedures[i].stepStats[j].refusals` et `procedures[i].refusalStats = { total, byStep, byDevice, byAction }` (appareil : la classe déclarée par l'acteur ; `agent` pour un agent sans appareil simulé ; `undeclared` sinon). CSV : colonne `refusals` **à la fin** de `procedures.csv` et `steps.csv`.
+
+### 11.5 Banc d'essai
+
+Statique (couche *Procédures*) : dans une procédure imposée, une étape **sans issue** (rôle inconnu ou jamais affecté, droit manquant, classe inconnue, propriété absente ou non modifiable par le rôle, action non observable) devient une **erreur** `enforced-dead-end` (quand elle est active, tout est refusé aux participants jusqu'au délai) ; procédure imposée sans `timeLimitSec` : avertissement ; étape à l'action non contrôlable (`user.leave`…) : avertissement. Dynamique (serveur éphémère) : un joueur du banc démarre chaque procédure imposée ; une sélection **hors étape** doit être refusée (`cause: "procedure"`), la sélection **attendue** par l'étape d'entrée doit passer ; si l'étape d'entrée exige un appareil, un second joueur à l'appareil inadapté doit être refusé ([17 § 3.5](17-banc-d-essai-metaadmin.md)).
+
+### 11.6 Limites connues
+
+- **Blocage par conjonction** : une procédure imposée et une contrainte imposée (lot M1) peuvent ensemble bloquer un participant (exemple : il tient une lentille à 27 °C ; l'étape « Regler » n'attend que `regle`, la contrainte refuse `regle = true` au-delà de 25 °C, et « Poser » n'est pas encore active). Seuls le délai, l'arrêt de la procédure ou l'administration (qui n'est jamais bloquée) l'en sortent. Le banc d'essai ne prévoit pas ces conjonctions (il joue chaque règle à part).
+- Le contrôle ne porte que sur la sélection, la désélection et le réglage ; les machines à états et l'administration ne sont jamais contrôlées.
+- Un réglage **sans changement** (même valeur) hors étape est refusé aussi (il est examiné avant d'être appliqué).
+- Aucune imposition par étape, ni d'ordre partiel plus fin que les étapes actives.
+- Exemple : `docs/guide/exemples/labo-procedure` ([guide, chapitre 5, « Imposer une procédure »](guide/05-environnements-domaines.md)).

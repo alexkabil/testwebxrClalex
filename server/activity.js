@@ -3,7 +3,9 @@
 //
 // Une procédure (HAVE) est un graphe d'ÉTAPES. Une étape dit QUI (`role`), FAIT QUOI (`action` : un événement du protocole, ou le changement
 // d'une propriété, sur une entité de la classe `on`), à quelles CONDITIONS (`pre`, `post`, expressions de public/js/expr.js) et ce qui vient
-// ensuite (`next`). Le moteur n'EMPÊCHE rien : il OBSERVE (les actions hors procédure restent possibles, elles sont comptées comme des détours).
+// ensuite (`next`). Par défaut le moteur n'EMPÊCHE rien : il OBSERVE (les actions hors procédure restent possibles, elles sont comptées comme des détours).
+// Lot M2 : une procédure qui déclare `enforceSteps: true` est IMPOSÉE : pendant une de ses exécutions, `permits(ev)` refuse AVANT qu'elle soit appliquée
+// une sélection, une désélection ou un réglage d'un participant qu'aucune étape active n'attend (docs/10 § 11).
 //
 // MODÈLE D'EXÉCUTION — une exécution (« run ») :
 //   - `individual` (défaut) : une exécution PAR PARTICIPANT, indépendantes ; c'est ce qui permet de MESURER chaque personne sur la même tâche ;
@@ -88,6 +90,7 @@ export class ActivityEngine {
         timeLimitMs: pr.timeLimitSec ? pr.timeLimitSec * 1000 : null, entry, order: pr.steps.map((s) => s.id), steps,
         pre: compileList(pr.preconditions), post: compileList(pr.postconditions),
         hasDeviceNeeds: [...steps.values()].some((s) => s.needs.length > 0),
+        enforce: !!pr.enforceSteps, roles: [...new Set(pr.steps.map((s) => s.role))],   // lot M2 : procédure IMPOSÉE ; ses rôles (un acteur qui n'en tient aucun n'est pas concerné)
       });
     }
   }
@@ -301,6 +304,68 @@ export class ActivityEngine {
     return { ok: false, missing: details.map((d) => d.text), details, candidates: [], all: false };
   }
 
+  /* ------------------------------------------------------------------- imposition (lot M2) */
+  /** Au moins une procédure IMPOSÉE (`enforceSteps`) ? Sinon `permits` ne refuse jamais rien (le serveur ne l'appelle même pas). */
+  get enforcing() { for (const p of this.procs.values()) if (p.enforce) return true; return false; }
+
+  /**
+   * Lot M2 : l'action `ev` (examinée AVANT d'être appliquée) est-elle permise par les procédures IMPOSÉES ?
+   * CONCERNÉ : un acteur qui participe à une exécution EN COURS d'une procédure imposée ET qui tient un rôle de cette procédure ; sinon `null`
+   * (non concerné : rien ne change pour lui). PERMISE si UNE étape active d'une de ces exécutions l'attend : même action (`matches`), entité de la
+   * classe `on`, rôle de l'étape tenu, préconditions vraies POUR CETTE entité dans le monde actuel, appareil qui convient si l'étape en exige un
+   * (lot D). La postcondition n'est pas exigée : une tentative ratée reste une tentative (`step.attempt`), comme dans une procédure observée.
+   * Les actions contrôlées sont celles que les étapes savent observer : `user.select`, `user.deselect`, `user.param` (voir ENFORCED_ACTIONS).
+   * Ne fait que RETIRER des possibilités : appelée après les droits (allowedActions), elle ne rend jamais permise une action refusée ailleurs.
+   * @param {{kind:string, entity?:string, actor:{kind:string,id:string}, property?:string, key?:string}} ev
+   * @returns {null | {procedure:string, run:string, steps:string[], step?:string, message:string, device?:object}} null = permise ou non concerné
+   */
+  permits(ev) {
+    if (!isObj(ev) || typeof ev.kind !== 'string' || !isActorRef(ev.actor) || !this.enforcing) return null;
+    const runs = [];
+    for (const r of this.runs.values()) if (r.status === 'running' && r.actors.has(ev.actor.id) && this.procs.get(r.procedure).enforce) runs.push(r);
+    if (!runs.length) return null;
+    this.views.sync();
+    const actor = this.resolve(ev.actor);
+    if (!actor) return null;
+    const concerned = runs.filter((r) => this.procs.get(r.procedure).roles.some((x) => actor.roles.includes(x)));
+    if (!concerned.length) return null;
+    const obj = ev.entity ? this.world.objects.get(ev.entity) ?? null : null;
+    let best = null;   // la raison la plus utile : une étape qui attendait bien cette action mais dont une condition manque
+    for (const run of concerned) {
+      const proc = this.procs.get(run.procedure);
+      for (const stepId of proc.order) {
+        if (!run.active.has(stepId)) continue;
+        const st = proc.steps.get(stepId);
+        const why = this.stepRefusal(st, actor, ev, obj);
+        if (!why) return null;
+        if (why.match && !best) best = { run, proc, st, why };
+      }
+    }
+    const { run, proc } = best ?? { run: concerned[0], proc: this.procs.get(concerned[0].procedure) };
+    run.refusals = (run.refusals ?? 0) + 1;
+    const steps = proc.order.filter((id) => run.active.has(id));
+    const expected = steps.map((id) => { const s = proc.steps.get(id); return `« ${id} » (${s.actionText}${s.on ? ` sur ${s.on}` : ''}${s.role ? `, rôle ${s.role}` : ''})`; });
+    const label = this.world.objects.get(ev.entity ?? '')?.label;
+    const what = ev.kind === 'user.select' ? 'sélectionner' : ev.kind === 'user.deselect' ? 'désélectionner' : `régler « ${ev.property ?? ev.key ?? '?'} »`;
+    const message = `procédure imposée « ${proc.id} » : ${what}${label ? `${ev.kind === 'user.param' ? ' de' : ''} ${label}` : ''} n’est pas permis maintenant ; ${steps.length ? `${steps.length > 1 ? 'étapes attendues' : 'étape attendue'} : ${expected.join(', ')}` : 'aucune étape active'}${best ? ` — l’étape « ${best.st.id} » attend bien cette action, mais : ${best.why.text}` : ''}`;
+    return { procedure: proc.id, run: run.id, steps, ...(best ? { step: best.st.id } : {}), message: message.slice(0, 400), ...(best?.why.device ? { device: best.why.device } : {}) };
+  }
+
+  /** Lot M2 : pourquoi cette étape active ne permet-elle pas cette action ? null = elle la permet ; `match` = l'étape attend bien cette action (une condition manque). */
+  stepRefusal(st, actor, ev, obj) {
+    if (!ActivityEngine.matches(st, ev) || !this.classOk(st, ev.entity)) return { match: false };
+    if (!actor.roles.includes(st.role)) return { match: true, text: `rôle « ${st.role} » requis` };
+    if (st.needs.length) {
+      const fit = deviceFitness(st.needs, actor.device);
+      if (!fit.ok) return { match: true, text: ActivityEngine.deviceText(fit), device: ActivityEngine.deviceRecord(fit) };   // lot D + M2 : l'appareil inadapté n'est REFUSÉ que dans une procédure imposée
+    }
+    if (st.pre.length) {
+      const r = this.evalList(st.pre, this.context(actor, st.on ? obj : null), `pre ${st.id}`);
+      if (!r.ok) return { match: true, text: r.failed.map((f) => st.preText[f.i] || f.src).join(' ; ') };
+    }
+    return null;
+  }
+
   /* ------------------------------------------------------------------------------- démarrage */
   /**
    * Démarre une procédure. `individual` : une exécution par acteur éligible (celui qui tient le rôle de l'étape d'entrée), sauf si une
@@ -504,7 +569,7 @@ export class ActivityEngine {
     const proc = this.procs.get(run.procedure);
     run.status = status; run.endedAt = t;
     const pending = [...run.active.values()].map((a) => { const st = proc.steps.get(a.step); return { step: a.step, role: st.role, ready: a.readyAt !== null, ...(a.readyAt === null ? { missing: a.snap.missing } : {}), sinceMs: t - a.since }; });
-    this.emit({ rec: { ts: t, e: 'procedure.end', runId: run.id, procedureId: proc.id, status, actors: [...run.actors.values()], durationMs: t - run.startedAt, steps: run.doneCount, detours: run.detours, ...(run.attempts ? { attempts: run.attempts } : {}), ...(run.offDevice ? { offDevice: run.offDevice } : {}), ...(pending.length ? { pending } : {}) } });
+    this.emit({ rec: { ts: t, e: 'procedure.end', runId: run.id, procedureId: proc.id, status, actors: [...run.actors.values()], durationMs: t - run.startedAt, steps: run.doneCount, detours: run.detours, ...(run.attempts ? { attempts: run.attempts } : {}), ...(run.offDevice ? { offDevice: run.offDevice } : {}), ...(run.refusals ? { refusals: run.refusals } : {}), ...(pending.length ? { pending } : {}) } });
     this.send(run, proc, null, 'end', [], { result: status, durationMs: t - run.startedAt, steps: run.doneCount });
     run.active.clear();
     this.runs.delete(run.id);
@@ -609,7 +674,7 @@ export class ActivityEngine {
   overview() {
     const t = this.now();
     return {
-      procedures: [...this.procs.values()].map((p) => ({ id: p.id, description: p.description, mode: p.mode, autoStart: p.autoStart, steps: p.order.length, timeLimitSec: p.timeLimitMs ? p.timeLimitMs / 1000 : null, running: this.running(p.id).length })),
+      procedures: [...this.procs.values()].map((p) => ({ id: p.id, description: p.description, mode: p.mode, autoStart: p.autoStart, steps: p.order.length, timeLimitSec: p.timeLimitMs ? p.timeLimitMs / 1000 : null, running: this.running(p.id).length, ...(p.enforce ? { enforceSteps: true } : {}) })),
       runs: [...this.runs.values()].map((r) => {
         const proc = this.procs.get(r.procedure);
         return {
@@ -617,6 +682,7 @@ export class ActivityEngine {
           actors: [...r.actors.values()].map((a) => ({ ...a, name: this.nameOf(a) })),
           active: [...r.active.values()].map((a) => ({ step: a.step, role: proc.steps.get(a.step).role, sinceMs: t - a.since, ready: a.readyAt !== null, missing: a.snap.missing, blocked: a.blockedSent, ...(a.snap.device && !a.snap.device.ok ? { device: { state: a.snap.device.state, ...(a.snap.device.kind ? { kind: a.snap.device.kind } : {}) } } : {}) })),
           ...(r.offDevice ? { offDevice: r.offDevice } : {}),
+          ...(r.refusals ? { refusals: r.refusals } : {}),   // lot M2 : actions refusées par la procédure imposée
         };
       }),
       recent: this.finished.slice(-20).reverse().map((f) => ({ ...f, actors: f.actors.map((a) => ({ ...a, name: this.nameOf(a) })) })),
@@ -625,7 +691,7 @@ export class ActivityEngine {
 
   /** Les définitions des procédures, compactes : l'enregistrement les embarque pour que l'analyse sache quel est le modèle. */
   definitions() {
-    return [...this.procs.values()].map((p) => ({ id: p.id, mode: p.mode, entry: p.entry, steps: p.order.map((id) => { const s = p.steps.get(id); return { id, role: s.role, action: s.actionText, ...(s.on ? { on: s.on } : {}), next: s.next.slice(), ...(s.needs.length ? { needs: s.needs.map((c) => ({ ...(c.kinds.length ? { deviceKinds: [...c.kinds] } : {}), ...(c.caps.length ? { requiresCaps: [...c.caps] } : {}), from: c.from })) } : {}) }; }) }));
+    return [...this.procs.values()].map((p) => ({ id: p.id, mode: p.mode, entry: p.entry, ...(p.enforce ? { enforceSteps: true } : {}), steps: p.order.map((id) => { const s = p.steps.get(id); return { id, role: s.role, action: s.actionText, ...(s.on ? { on: s.on } : {}), next: s.next.slice(), ...(s.needs.length ? { needs: s.needs.map((c) => ({ ...(c.kinds.length ? { deviceKinds: [...c.kinds] } : {}), ...(c.caps.length ? { requiresCaps: [...c.caps] } : {}), from: c.from })) } : {}) }; }) }));
   }
 
   /** Ce qu'un enregistrement qui démarre doit savoir des exécutions déjà en cours (comme les joueurs déjà connectés). */

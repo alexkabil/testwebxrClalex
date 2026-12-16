@@ -279,6 +279,9 @@ function playAgent(domain, m, rec, L, seen) {
 /** Ce que l’action d’une étape exige du rôle : l’action de joueur qui produit l’événement. */
 const STEP_NEEDS = { 'user.select': 'select', 'user.deselect': 'deselect', 'user.param': 'setParam' };
 
+/** Lot M2 : constats qui rendent une étape infaisable pour tout participant (dans une procédure imposée, ils deviennent une erreur « enforced-dead-end »). */
+const DEAD_END_CODES = new Set(['step-role-unknown', 'step-role-unassigned', 'step-role-forbidden', 'step-class-unknown', 'step-action-unobservable', 'step-property-missing', 'step-property-not-writable']);
+
 export function checkProcedures(ctx, L, h) {
   const procs = h.rawProcedures(ctx.modelDoc);
   if (!procs.length) { L.info('no-procedure', 'organisation.procedures', 'aucune procédure déclarée : rien à exécuter ni à mesurer'); L.summary = 'aucune procédure'; return L; }
@@ -305,9 +308,12 @@ export function checkProcedures(ctx, L, h) {
       if (!hasPost && !hasLimit) L.error('loop-no-exit', `procédure ${p.id}`, `boucle sans condition de fin : les étapes ${loops.join(', ')} ne mènent jamais à une étape finale, et la procédure n’a ni postcondition ni délai (timeLimitSec) : elle ne se termine jamais`, 'ajoutez une étape finale (sans « next »), une postcondition ou un délai');
       else L.warn('loop-conditional-exit', `procédure ${p.id}`, `les étapes ${loops.join(', ')} bouclent ; la procédure ne se termine que par ${hasPost ? 'ses postconditions' : ''}${hasPost && hasLimit ? ' ou ' : ''}${hasLimit ? 'son délai' : ''}`, 'ajoutez une étape finale pour une fin normale');
     }
+    const enforced = p.enforceSteps === true;   // lot M2 : procédure IMPOSÉE
+    const deadEnds = [];
     for (const s of steps) {
       const where = `procédure ${p.id} étape ${s.id}`;
       const role = typeof s.role === 'string' ? s.role : null;
+      const before = L.findings.length;
       if (!role || !roles.some((r) => r.id === role)) L.error('step-role-unknown', where, `rôle inconnu : « ${role ?? ''} »`, `rôles définis : ${roles.map((r) => r.id).join(', ') || '(aucun)'}`);
       else {
         const got = obtainable.find((o) => o.id === role);
@@ -326,11 +332,22 @@ export function checkProcedures(ctx, L, h) {
           else if (!prop.writableBy.includes(role)) L.warn('step-property-not-writable', where, `la propriété « ${act.name} » n’est pas modifiable par le rôle « ${role} » (writableBy : ${prop.writableBy.join(', ') || 'personne'}) : seul le modèle (une machine) pourrait la changer`, `ajoutez « ${role} » à writableBy de la propriété`);
         }
       }
+      if (enforced) {
+        // lot M2 : dans une procédure imposée, une étape qu'aucun participant ne peut accomplir n'est plus un simple blocage mesuré : tant qu'elle est active,
+        // TOUTE sélection, désélection ou tout réglage des participants de l'exécution est refusé (jusqu'au délai, à l'arrêt ou au départ)
+        const why = L.findings.slice(before).filter((f) => DEAD_END_CODES.has(f.code)).map((f) => f.message.split(' : ')[0]);
+        const act = parseStepAction(s.action);
+        const controllable = !!act && (act.kind === 'property' || ['user.select', 'user.deselect', 'user.param'].includes(act.event));
+        if (act && !controllable) L.warn('enforced-step-uncontrollable', where, `procédure imposée : l’action « ${s.action} » n’est ni une sélection, ni une désélection, ni un réglage ; tant que cette étape est la seule active, tout est refusé aux participants`, 'utilisez user.select, user.deselect ou setProperty:<propriété>, ou retirez enforceSteps');
+        if (why.length && reach.has(s.id)) { deadEnds.push(s.id); L.error('enforced-dead-end', where, `procédure imposée : cette étape ne peut être accomplie par aucun participant (${why.join(' ; ')}) ; quand elle devient active, toute sélection, désélection ou tout réglage des participants de l’exécution est refusé${typeof p.timeLimitSec === 'number' ? ` jusqu’au délai (${p.timeLimitSec} s)` : ', sans fin (aucun délai)'}`, 'corrigez l’étape (rôle affecté, droit, propriété modifiable), ou retirez enforceSteps'); }
+      }
     }
-    data.procedures.push({ id: p.id, mode: p.mode ?? 'individual', entry, steps: steps.length, reachable: reach.size, loops, roles: [...new Set(steps.map((s) => s.role))] });
+    if (enforced && typeof p.timeLimitSec !== 'number') L.warn('enforced-no-time-limit', `procédure ${p.id}`, 'procédure imposée sans délai (timeLimitSec) : un participant bloqué à une étape reste bloqué jusqu’à l’arrêt de la procédure par l’administration ou son départ', 'ajoutez timeLimitSec');
+    data.procedures.push({ id: p.id, mode: p.mode ?? 'individual', entry, steps: steps.length, reachable: reach.size, loops, roles: [...new Set(steps.map((s) => s.role))], ...(enforced ? { enforceSteps: true, deadEnds } : {}) });
   }
   L.data = data;
-  L.summary = `${plural(procs.length, 'procédure')}, ${plural(data.procedures.reduce((n, p) => n + p.steps, 0), 'étape')} analysée(s)`;
+  const nEnf = data.procedures.filter((p) => p.enforceSteps).length;
+  L.summary = `${plural(procs.length, 'procédure')}, ${plural(data.procedures.reduce((n, p) => n + p.steps, 0), 'étape')} analysée(s)${nEnf ? ` dont ${plural(nEnf, 'imposée', 'imposées')}` : ''}`;
   return L;
 }
 
@@ -459,7 +476,7 @@ export function checkDevices(ctx, L) {
       const where = `procédure ${pr.id} étape ${st.id}`, merged = mergeNeeds(needs);
       const txt = [merged.kinds ? `appareil : ${merged.kinds.length ? merged.kinds.map(kindLabel).join(' ou ') : '(aucun)'}` : '', merged.caps.length ? `capacités : ${merged.caps.join(' + ')}` : ''].filter(Boolean).join(' ; ');
       needSteps.push({ procedure: pr.id, step: st.id, kinds: merged.kinds, caps: merged.caps });
-      L.info('step-device-needs', where, `exige ${txt} (observé : le moteur n’impose rien, il marque l’étape faite depuis un appareil qui ne convient pas ; un agent ne la tente pas)`);
+      L.info('step-device-needs', where, `exige ${txt} ${pr.enforceSteps ? '(procédure imposée, lot M2 : depuis un appareil qui ne convient pas, l’action de l’étape est REFUSÉE ; un agent ne la tente pas)' : '(observé : le moteur n’impose rien, il marque l’étape faite depuis un appareil qui ne convient pas ; un agent ne la tente pas)'}`);
       if (merged.kinds && !merged.kinds.length) { L.warn('step-device-incompatible', where, 'les exigences d’appareil de la procédure et de l’étape sont incompatibles (aucune classe commune) : aucun appareil ne peut accomplir cette étape', 'alignez deviceKinds de la procédure et de l’étape'); continue; }
       if (!offer.some((o) => (!merged.kinds || merged.kinds.includes(o.kind)) && merged.caps.every((c) => o.caps.includes(c)))) L.warn('step-device-unsatisfiable', where, `aucun appareil ${devices.length ? 'déclaré (devices)' : 'connu du vocabulaire'} ne peut accomplir cette étape (${txt})${devices.length ? ` ; appareils déclarés : ${devices.map((d) => `${d.id} (${d.kind})`).join(', ')}` : ''}`, devices.length ? 'ajoutez une classe d’appareil qui convient à devices[] (ou relâchez l’exigence)' : 'relâchez l’exigence : aucune classe d’appareil n’a ces capacités');
       const rd = roleDefs.find((x) => x.id === st.role);

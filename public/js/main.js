@@ -427,7 +427,8 @@ net
     // lot C : refus dû à la CAPACITÉ de l'appareil (Property.editableOn) : on dit laquelle manque
     const cap = m.cause === 'capability' && Array.isArray(m.needs) ? `« ${String(m.property ?? '').slice(0, 40)} » exige ${m.needs.slice(0, 8).map((c) => String(c).slice(0, 30)).join(' + ')}, que cet appareil n’a pas` : '';
     // lot M1 : refus dû à une contrainte IMPOSÉE du domaine : le message du serveur dit laquelle (texte borné, affiché tel quel, jamais interprété)
-    const rule = m.cause === 'constraint' && typeof m.message === 'string' ? m.message.slice(0, 300) : '';
+    // lot M2 : refus dû à une procédure IMPOSÉE : le message du serveur dit quelle étape est attendue (même traitement)
+    const rule = (m.cause === 'constraint' || m.cause === 'procedure') && typeof m.message === 'string' ? m.message.slice(0, 300) : '';
     if (rule) log('warn', 'interaction', `Refusé : ${rule}`, { send: false });
     if (device) log('warn', 'interaction', `Action « ${m.action} » refusée : ${device}`, { send: false });
     if (cap) log('warn', 'interaction', `Réglage refusé : ${cap}`, { send: false });
