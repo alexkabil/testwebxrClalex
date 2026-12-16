@@ -1,0 +1,64 @@
+# XR Multi — carte du projet pour Claude Code
+
+Application **WebXR multi-utilisateurs** (Quest, Pico, ordinateur, smartphone) : serveur Node (`server/`) + client three.js (`public/`), plus un **métamodèle d'environnement virtuel XR-VEM** inspiré de MASCARET (domaine M1 `.xrm.json`, scène M0 `.xrs.json`). L'utilisateur est **francophone** : code commenté, documentation et messages en français.
+
+Cette carte sert à **éviter de relire tout le dépôt** (≈ 1,1 Mo de code, 600 Ko de docs). Lis le fichier précis dont tu as besoin ; n'ouvre jamais `docs/06-metamodele-mascaret.md` en entier (130 Ko) : va à la section voulue (voir « Documentation »).
+
+## Commandes
+
+| Besoin | Commande |
+|---|---|
+| Lancer (HTTPS `8443`, HTTP/monitoring `8080`) | `npm start` (`DOMAIN=<fichier>.xrm.json` pour charger un domaine) |
+| Tous les tests (35 suites, plusieurs minutes) | `npm test` — sort en 0 si tout est vert |
+| Une suite | `node test/<nom>.test.mjs` ; scripts `test:*` dans `package.json` |
+| Matrice des droits, banc d'essai, génération, import XMI, dérivation | `npm run roles`, `npm run bench`, `npm run generate`, `npm run xmi`, `npm run derive` |
+| Documentation HTML (hors Git, dans `docs-html/`) | `npm run docs` |
+
+Variables d'environnement utiles : `DATA_DIR` (données ; **toujours un dossier temporaire dans les tests**), `DOMAIN`, `DOMAINS_DIR`, `HTTP_PORT`, `HTTPS_PORT`, `ADMIN_TOKEN`, `BIND_HOST`.
+
+## Carte du code
+
+**Serveur (`server/`)** : `index.js` (HTTP/HTTPS, WebSocket, monitoring, `hello`/`welcome`) · `world.js` (état partagé : objets, joueurs, sélection ; autorité serveur) · `store.js` (persistance `data/`) · `admin.js` (administration, import de modèles) · `recorder.js` (enregistrement JSONL) · `analysis.js` (analyse : fonctions pures) · `domain.js` / `domainhost.js` / `domainlib.js` (charger, recharger à chaud, bibliothèque de domaines) · `behavior.js` (machines à états) · `activity.js` (procédures) · `agents.js` (joueurs virtuels) · `generators.js` (`ring`, `grid`, `scatter`) · `actions.js` (actions et droits par rôle) · `domaincheck.js` + `domaincheck-model.js` + `bench.js` + `testsession.js` (banc d'essai du MetaAdmin, billets « jouer en tant que »).
+
+**Client (`public/js/`)** : `main.js` (point d'entrée, rendu, WebXR, réseau) · `controls.js` (locomotion, rayon, clavier/tactile) · `tooltip.js` (info-bulle), `panel3d.js` (pupitre), `help.js` (aide), `pointalert.js` · `scene.js`, `avatars.js`, `materials.js`, `animation.js` · `admin.js` (interface d'administration 2D, 116 Ko) · `monitor.js`. **Modules purs partagés client + serveur + tests** : `metamodel.js` (M2, validation `validateDomain`/`validateScene`, 106 Ko), `expr.js` (langage d'expressions sans `eval`), `system.js` (appareil de l'utilisateur), `shared.js`, `prng.js`, `sceneparams.js`, `colormix.js`.
+
+**Outils (`tools/`)** : `xmi-lib.mjs` / `xmi-to-xrm.mjs` / `xml-safe.mjs` (import et export XMI, analyseur XML borné) · `derive-*.mjs` · `generate.mjs` · `roles.mjs` · `bench.mjs` · `build-docs.mjs`.
+
+**Exemples versionnés** : `domains/` (`monde-initial`, `monde-agents`, `anneaux-genere`) et `docs/guide/exemples/` (`labo*`, `paillasse.fbx`, `simuler-participants.mjs`). **Tests** : `test/*.test.mjs` (une suite = un fichier ; serveurs éphémères sur port aléatoire, clients WebSocket simulés).
+
+## Règles du projet (à respecter)
+
+- **Sécurité** : tout ce qui vient d'un fichier ou du réseau est relu, **validé et borné** ; **jamais `eval`** ; l'XMI est la seule entrée XML (analyseur maison borné). L'appareil déclaré par un client est **non fiable** : il ne donne **jamais de privilège**, il ne fait que restreindre ou adapter. Les droits ne peuvent que diminuer quand un rôle n'est pas tenu.
+- **Équivalence** : sans domaine qui déclare une nouvelle fonction, le comportement doit rester **identique** à avant (`test/equivalence.test.mjs` et les suites e2e existantes restent vertes sans changer leurs attentes ; toute attente modifiée est justifiée dans la doc).
+- **Reproductibilité** : agents et générateurs sont déterministes par **graine** (`prng.js`) ; l'état d'exécution n'est pas persisté.
+- **Nouveaux tests** : doivent **échouer sans le code qu'ils vérifient** ; les e2e sont relancés 3 fois ; ajouter la suite à `npm test` et un script `test:*`.
+- **Réponses d'erreur et formats** : on **ajoute** des champs, colonnes ou événements seulement quand un domaine les déclare ; on ne casse pas les formats d'enregistrement existants.
+
+## Pièges connus
+
+- **Apostrophes** : dans les chaînes JS en français, utiliser `’` (courbe), **jamais `'`**.
+- **PowerShell** est parfois bloqué par l'antivirus : préférer **Bash** (`/d/Claude/CodeTests/xr-multi`). Les avertissements git LF/CRLF sont sans conséquence ; `test/guide.test.mjs` normalise les CRLF.
+- Un second `npm start` sur des ports pris s'arrête avec un message clair (code 1).
+- Les tests utilisent des **ports aléatoires** et un `DATA_DIR` temporaire : ne jamais écrire dans `data/` réel.
+- Ne pas modifier `docs-html/` à la main (généré, ignoré par Git).
+
+## Flux de travail
+
+- **Un lot = une session = une branche = un commit** (message en français, terminé par la ligne `Co-Authored-By` demandée par l'application) ; **rien n'est poussé ni fusionné sans demande explicite de l'utilisateur**. Les lots s'enchaînent : chaque branche part de la précédente.
+- **Ne jamais toucher** au dossier `xr-multi-backup-2026-12-09/` du dépôt parent (sauvegarde non commitée). Le dépôt de ce projet est `xr-multi/` lui-même (pas le dossier parent).
+- Fin de lot : `npm test` vert, arbre propre, rapport honnête (fait / vérifié / **non vérifié** : casque, téléphone, tablette et vrai modeleur UML n'ont jamais été essayés).
+
+## Documentation (lire seulement la partie utile)
+
+| Besoin | Où |
+|---|---|
+| Utiliser l'application, exemples concrets | `docs/00-guide-utilisateur.md`, chapitres `docs/guide/` (02 démarrer, 05 domaines, 06 rôles et appareils, 09 dépannage, 10 limites) |
+| Comprendre l'architecture et les flux | `docs/01-guide-architecture.md` |
+| Concevoir un domaine, expressions, machines, procédures, agents, générateurs | `docs/07` à `docs/12` |
+| Métamodèle (conception) | `docs/06` §§ 1 à 9 ; **réalisé et écarts par phase/lot** : § 10 (phase 0) à § 24 (lot D) — lire **seulement le § du lot concerné** |
+| Résumé phase par phase | `docs/13-resume-des-phases.md` |
+| Rechargement à chaud, droits, banc d'essai, appareil | `docs/14`, `docs/16`, `docs/17`, `docs/15` |
+| Import XMI et profil UML | `docs/08` |
+| Chantiers repoussés, décisions, dette de vérification | `todo/TODO.md` et ses fiches (`todo/*.md`) |
+
+Index complet : `docs/README.md`.
