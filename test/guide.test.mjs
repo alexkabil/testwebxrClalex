@@ -8,6 +8,7 @@
 //      (validateDomain / validateScene) ET identiques aux fichiers d’exemple livrés ; les exemples de docs/guide/exemples/ sont valides ;
 //   7. le simulateur de participants du guide est un programme syntaxiquement correct.
 //   8. (lot D) les scripts d’appareil et les empreintes citées ;
+//   10. (lot Z3) le guide de l’auteur (docs/auteur/) : six pages, extraits JSON identiques à l’exemple « atelier-securite » qu’ils citent, exemple valide, scripts, renvois ;
 //   9. (lot Z2) le chapitre 7f et son exemple : « serre-complete » = la réponse 3 de la génération assistée + trois ajouts, domaine et scène valides, script du scénario ;
 //      la référence rapide cite TOUS les scripts de package.json, le nombre de suites cité est le vrai, le chapitre 10 consolide les défauts connus.
 // Usage : node test/guide.test.mjs
@@ -27,7 +28,9 @@ const section = (t) => console.log(`\n${t}`);
 
 const GUIDE_DIR = path.join(ROOT, 'docs', 'guide');
 const chapters = existsSync(GUIDE_DIR) ? readdirSync(GUIDE_DIR).filter((f) => f.endsWith('.md')).sort() : [];
-const files = [path.join(ROOT, 'docs', '00-guide-utilisateur.md'), path.join(ROOT, 'docs', 'README.md'), ...chapters.map((f) => path.join(GUIDE_DIR, f))];
+const AUTEUR_DIR = path.join(ROOT, 'docs', 'auteur');
+const auteur = existsSync(AUTEUR_DIR) ? readdirSync(AUTEUR_DIR).filter((f) => f.endsWith('.md')).sort() : [];   // lot Z3 : le guide de l’auteur (non informaticien)
+const files = [path.join(ROOT, 'docs', '00-guide-utilisateur.md'), path.join(ROOT, 'docs', 'README.md'), ...chapters.map((f) => path.join(GUIDE_DIR, f)), ...auteur.map((f) => path.join(AUTEUR_DIR, f))];
 
 /** Texte sans les blocs de code (``` … ```) : sert à repérer les liens et les extraits en ligne. */
 const stripFences = (s) => s.replace(/```[\s\S]*?```/g, '');
@@ -108,7 +111,7 @@ check(heavy.length === 0 && notPng.length === 0, 'les captures sont de vrais PNG
 section('5. Index de la documentation et README racine');
 const index = read(path.join(ROOT, 'docs', 'README.md'));
 const allDocs = readdirSync(path.join(ROOT, 'docs')).filter((f) => f.endsWith('.md') && f !== 'README.md');
-const notIndexed = [...allDocs.map((f) => f), ...chapters.map((f) => `guide/${f}`)].filter((f) => !index.includes(`(${f})`));
+const notIndexed = [...allDocs.map((f) => f), ...chapters.map((f) => `guide/${f}`), ...auteur.map((f) => `auteur/${f}`)].filter((f) => !index.includes(`(${f})`));
 check(allDocs.length >= 18 && notIndexed.length === 0, `docs/README.md liste les ${allDocs.length} documents de docs/ et les ${chapters.length} chapitres`, notIndexed.join(', '));
 check(allDocs.filter((f) => /^\d\d-/.test(f)).map((f) => f.slice(0, 2)).join() === Array.from({ length: 19 }, (_, i) => String(i).padStart(2, '0')).join(), 'les documents 00 à 18 sont tous présents');
 const rootReadme = read(path.join(ROOT, 'README.md'));
@@ -205,6 +208,41 @@ const ch7f = read(path.join(GUIDE_DIR, '07f-de-la-description-a-l-analyse.md'));
   check(/\| Z2 \|/.test(todo) && /liste consolidée au lot Z2/.test(todo), 'todo/TODO.md : le lot Z2 est au tableau et la liste « non vérifié » est consolidée');
   const labels = ['00-guide-utilisateur.md'].concat(chapters.map((f) => `guide/${f}`));
   check(read(path.join(ROOT, 'docs/README.md')).includes('(guide/07f-de-la-description-a-l-analyse.md)') && labels.every((f) => f === '00-guide-utilisateur.md' || guide00.includes(f)), 'docs/README.md et la table des matières du guide listent le chapitre 7f');
+}
+
+section('10. Lot Z3 : le guide de l’auteur (docs/auteur/)');
+{
+  const EXP = ['00-lisez-moi.md', '01-poser-les-objets.md', '02-comportements-simples.md', '03-roles-et-droits.md', '04-evaluer.md', '05-verifier-essayer-lancer.md'];
+  check(JSON.stringify(auteur) === JSON.stringify(EXP), 'le guide de l’auteur a ses six pages, numérotées', JSON.stringify(auteur));
+  const ex = (n) => path.join(ROOT, 'docs/auteur/exemples', n);
+  const m = JSON.parse(read(ex('atelier-securite.xrm.json'))), s = JSON.parse(read(ex('atelier-securite.xrs.json')));
+  const v = validateDomain(m), vs = validateScene(s, v.domain);
+  check(v.ok && v.errors.length === 0 && vs.ok && vs.errors.length === 0, 'exemple « atelier-securite » : domaine et scène valides', JSON.stringify([...v.errors, ...vs.errors].slice(0, 3)));
+  // chaque extrait JSON du guide est un morceau EXACT de l’exemple (formatage mis à part)
+  const sort = (x) => (Array.isArray(x) ? x.map(sort) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sort(x[k])])) : x);
+  const pieces = (doc) => { const set = new Set(); (function walk(x) { if (x && typeof x === 'object') { set.add(JSON.stringify(sort(x))); for (const k of Object.keys(x)) walk(x[k]); } })(doc); return set; };
+  const sets = { xrm: pieces(m), xrs: pieces(s) };
+  let nExtraits = 0; const bad = [];
+  for (const f of auteur) {
+    const text = read(path.join(AUTEUR_DIR, f));
+    const all = [...text.matchAll(/<!-- extrait: atelier-securite\.(xrm|xrs) -->/g)];
+    const blocks = [...text.matchAll(/<!-- extrait: atelier-securite\.(xrm|xrs) -->\s*\n```json\n([\s\S]*?)```/g)];
+    if (all.length !== blocks.length) bad.push(`${f} : marqueur sans bloc JSON`);
+    for (const [, kind, body] of blocks) { nExtraits++; try { if (!sets[kind].has(JSON.stringify(sort(JSON.parse(body))))) bad.push(`${f} : un extrait ${kind} n’est pas dans l’exemple`); } catch (e) { bad.push(`${f} : JSON illisible (${e.message})`); } }
+  }
+  check(nExtraits >= 10 && bad.length === 0, `${nExtraits} extraits JSON du guide de l’auteur, tous identiques à des morceaux de l’exemple `, bad.join(' ; '));
+  const sy = ['essai-atelier.mjs'].map((n) => spawnSync(process.execPath, ['--check', ex(n)], { encoding: 'utf8' }));
+  check(sy.every((x) => x.status === 0) && /PAS des personnes/.test(read(ex('essai-atelier.mjs'))), 'essai-atelier.mjs : syntaxe correcte, et il dit que ses participants ne sont pas des personnes', sy.map((x) => x.stderr).join(''));
+  check(existsSync(ex('atelier-securite-description.txt')) && read(ex('atelier-securite-description.txt')).length < 4000, 'la description à adapter (pour un assistant) est livrée');
+  const all = auteur.map((f) => read(path.join(AUTEUR_DIR, f))).join('\n');
+  check(/pas des personnes/i.test(all) && /jamais avec un vrai assistant/i.test(all) && /Jamais essayé|n’a été essayé dans un casque|Rien de ce qui suit n’a été essayé/i.test(all), 'le guide de l’auteur dit : participants simulés, pas de vrai assistant, pas de casque');
+  const usedCmds = ['derive -- --verify', 'roles --', 'bench --', 'llm-prompt', 'llm-check'];
+  check(usedCmds.every((c) => all.includes(`npm run ${c}`)), 'le guide de l’auteur cite les commandes de vérification (derive --verify, roles, bench, llm-prompt, llm-check)');
+  check(guide00.includes('auteur/00-lisez-moi.md') && read(path.join(ROOT, 'README.md')).split('\n').slice(0, 14).join('\n').includes('docs/auteur/00-lisez-moi.md'), 'le guide d’utilisation et le README racine renvoient vers le guide de l’auteur');
+  const imgs = new Set(); for (const f of auteur) for (const mm of read(path.join(AUTEUR_DIR, f)).matchAll(/!\[[^\]]*\]\(\.\.\/img\/([^)]+)\)/g)) imgs.add(mm[1]);
+  check(['17-auteur-plan-et-position.png', '18-auteur-vue-stagiaire.png'].every((i) => imgs.has(i)), 'le guide de l’auteur utilise ses deux captures (plan et position, vue du stagiaire)');
+  const ch10 = read(path.join(GUIDE_DIR, '10-limites-et-suite.md'));
+  check(/enregistrer le monde actuel comme état de départ/.test(ch10) && /refus de réglage|Certains refus ne sont pas enregistrés|réglage refusé/i.test(ch10), 'le chapitre 10 consigne les deux défauts relevés au lot Z3 (pas de « monde actuel → état de départ », refus de réglage par rôle non enregistrés)');
 }
 
 console.log(`\n${failures ? `${failures} échec(s) sur ${total} vérifications` : `Tout est OK (${total} vérifications)`}`);

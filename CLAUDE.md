@@ -9,7 +9,7 @@ Cette carte sert à **éviter de relire tout le dépôt** (≈ 1,1 Mo de code, 6
 | Besoin | Commande |
 |---|---|
 | Lancer (HTTPS `8443`, HTTP/monitoring `8080`) | `npm start` (`DOMAIN=<fichier>.xrm.json` pour charger un domaine) |
-| Tous les tests (48 suites, plusieurs minutes) | `npm test` — sort en 0 si tout est vert |
+| Tous les tests (49 suites, plusieurs minutes) | `npm test` — sort en 0 si tout est vert |
 | Une suite | `node test/<nom>.test.mjs` ; scripts `test:*` dans `package.json` |
 | Matrice des droits, banc d'essai, génération, import XMI, dérivation | `npm run roles`, `npm run bench`, `npm run generate`, `npm run xmi`, `npm run derive` |
 | Génération assistée par modèle de langage (aucun appel réseau) | `npm run m2-schema` (M2 en JSON Schema), `npm run llm-prompt`, `npm run llm-check`, `npm run llm-eval` |
@@ -53,6 +53,7 @@ Variables d'environnement utiles : `DATA_DIR` (données ; **toujours un dossier 
 
 | Besoin | Où |
 |---|---|
+| **Auteur non informaticien** (poser des objets, comportements simples, rôles, évaluer ; exemple fil rouge `atelier-securite`) | `docs/auteur/00-lisez-moi.md` et pages 01 à 05 ; test de bout en bout `test/guide-auteur-e2e.test.mjs` |
 | Utiliser l'application, exemples concrets | `docs/00-guide-utilisateur.md`, chapitres `docs/guide/` (02 démarrer, 05 domaines, 06 rôles et appareils, 07f scénario de bout en bout, 08 référence, 09 dépannage et causes de refus, 10 limites et défauts connus) |
 | Comprendre l'architecture et les flux | `docs/01-guide-architecture.md` |
 | Concevoir un domaine, expressions, machines, procédures, agents, générateurs | `docs/07` à `docs/12` |

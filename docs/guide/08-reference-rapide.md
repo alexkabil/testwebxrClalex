@@ -42,11 +42,11 @@ Toutes se lancent depuis le dossier du projet. `npm start` et `npm test` n’ont
 |---|---|
 | `npm run docs` | écrit toute la documentation en pages HTML dans `docs-html/` (hors Git) : menu, recherche, diagrammes ; vérifie tous les liens et ancres, sans réseau |
 
-**Tests** — `npm test` lance les **48 suites** à la suite (46 de l’application, plus la vérification de ce guide et celle de la documentation HTML), de plusieurs minutes ; il sort avec le code 0 si tout est vert. Chaque suite se lance seule (`node test/<nom>.test.mjs`) ou par son script :
+**Tests** — `npm test` lance les **49 suites** à la suite (47 de l’application, plus la vérification de ce guide et celle de la documentation HTML), de plusieurs minutes ; il sort avec le code 0 si tout est vert. Chaque suite se lance seule (`node test/<nom>.test.mjs`) ou par son script :
 
 | Commande | Ce qu’elle vérifie |
 |---|---|
-| `npm test` | les 48 suites |
+| `npm test` | les 49 suites |
 | `npm run test:analysis` | l’analyse des enregistrements |
 | `npm run test:metamodel` · `test:domain` · `test:xmi` | le métamodèle, le chargement d’un domaine, l’import XMI (documents hostiles compris) |
 | `npm run test:expr` · `test:behavior` · `test:equivalence` | le langage d’expressions, les machines à états, « même scénario avec et sans domaine » |
@@ -59,7 +59,7 @@ Toutes se lancent depuis le dossier du projet. `npm start` et `npm test` n’ont
 | `npm run test:correctifs` | les sept défauts du lot « correctifs » |
 | `npm run test:m2-schema` · `test:llm` | schéma JSON du métamodèle ; génération assistée (outils, réponses hostiles) |
 | `npm run test:constraints` · `test:procedure-enforce` · `test:actions3d` | contraintes imposées (M1), procédures imposées (M2), actions 3D (M3) |
-| `npm run test:guide` · `test:docs` | ce guide (commandes citées, chemins, liens, images, extraits JSON, exemples) ; la documentation HTML |
+| `npm run test:guide` · `test:guide-auteur` · `test:docs` | ce guide (commandes citées, chemins, liens, images, extraits JSON, exemples) ; l’exemple du [guide de l’auteur](../auteur/00-lisez-moi.md) rejoué sur un vrai serveur (comportements, rôles, mesure) ; la documentation HTML |
 
 Trois suites n’ont pas de script `test:*` : l’administration (`test/admin.test.mjs`), l’enregistrement (`test/recording.test.mjs`) et le confort (`test/qol.test.mjs`) ; `npm test` les lance.
 

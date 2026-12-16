@@ -15,6 +15,19 @@ Ce guide explique **comment s’en servir**, avec des **exemples concrets rejou�
 | **le développeur** qui écrit des environnements | 5, 6, [7c](guide/07c-environnement-reproductible.md), [7d](guide/07d-tester-un-domaine.md), [7e](guide/07e-importer-une-scene-fbx.md), [7f](guide/07f-de-la-description-a-l-analyse.md), 8 |
 | **quelqu’un qui veut tout voir d’un coup** | [7f — De la description en français à l’analyse par appareil](guide/07f-de-la-description-a-l-analyse.md) : générer un domaine, le tester, le charger, le jouer en casque XR, imposer sa procédure, lire l’analyse |
 
+## Vous n’êtes pas informaticien et voulez créer une application ?
+
+Lisez le **[guide de l’auteur](auteur/00-lisez-moi.md)** : six pages, un seul exemple fil rouge (un atelier de sécurité), de l’idée à la séance mesurée.
+
+| Étape | Page |
+|---|---|
+| Présentation, mots simples, exemple fil rouge | [Lisez-moi](auteur/00-lisez-moi.md) |
+| Poser les objets (positions, tailles, sauvegarde) | [1 — Poser les objets](auteur/01-poser-les-objets.md) |
+| Faire réagir les objets (recettes à recopier) | [2 — Comportements simples](auteur/02-comportements-simples.md) |
+| Qui peut faire quoi | [3 — Rôles et droits](auteur/03-roles-et-droits.md) |
+| Mesurer, mener une séance, lire les résultats | [4 — Évaluer](auteur/04-evaluer.md) |
+| Vérifier, essayer, lancer | [5 — Vérifier, essayer, lancer](auteur/05-verifier-essayer-lancer.md) |
+
 ## Table des matières
 
 | | Chapitre | Contenu |

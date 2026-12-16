@@ -1,0 +1,110 @@
+{
+  "format": "xr-vem-domain", "version": 1, "id": "atelier-securite", "name": "Atelier de sécurité",
+  "description": "Atelier de formation : contrôler un extincteur, allumer le voyant de contrôle, passer la porte. Exemple fil rouge du guide de l’auteur : objets, comportements simples, rôles, mesure.",
+  "organisation": {
+    "roles": [
+      { "id": "Participant", "actorKind": "any", "allowedActions": ["hover", "point", "select", "deselect", "setParam", "setColor", "rename", "agent"],
+        "description": "Tout stagiaire : regarder, viser, prendre un objet, régler ce qui est réglable." },
+      { "id": "Formateur", "actorKind": "human",
+        "description": "Le formateur : le joueur à qui l’administrateur a donné le droit d’éditeur. Il peut en plus valider un contrôle (propriété « Validé »)." },
+      { "id": "Editeur", "actorKind": "human" },
+      { "id": "Admin", "actorKind": "human" },
+      { "id": "Moniteur", "actorKind": "human" }
+    ],
+    "procedures": [
+      { "id": "Controle", "description": "Contrôler un extincteur puis allumer le voyant de contrôle.",
+        "mode": "individual", "timeLimitSec": 300,
+        "steps": [
+          { "id": "Prendre", "role": "Participant", "action": "user.select", "on": "Extincteur",
+            "description": "Visez un extincteur et prenez-le.", "post": ["self.holder = actor"], "next": ["Verifier"] },
+          { "id": "Verifier", "role": "Participant", "action": "setProperty:verifie", "on": "Extincteur",
+            "description": "Déclarez l’extincteur « Vérifié » dans l’info-bulle.", "pre": ["self.holder = actor"], "preText": ["tenir l’extincteur"],
+            "post": ["self.verifie"], "next": ["Allumer"] },
+          { "id": "Allumer", "role": "Participant", "action": "user.select", "on": "Voyant",
+            "description": "Visez le voyant et sélectionnez-le pour l’allumer.", "next": [] }
+        ] }
+    ]
+  },
+  "classes": [
+    { "id": "Equipement", "abstract": true, "properties": [
+        { "name": "verifie", "type": "bool", "label": "Vérifié", "default": false, "writableBy": ["Participant", "Admin"] },
+        { "name": "valide", "type": "bool", "label": "Validé par le formateur", "default": false, "writableBy": ["Formateur", "Admin"] } ] },
+    { "id": "Extincteur", "extends": "Equipement", "machine": "Prise",
+      "representation": { "shape": "cylinder", "s": 0.3, "material": { "color": "#d62828" } },
+      "description": "Un extincteur à contrôler." },
+    { "id": "Porte", "machine": "Coulisse",
+      "representation": { "shape": "box", "s": 0.8, "material": { "color": "#8d6e63" } },
+      "description": "Sélectionnez-la : elle coulisse d’un mètre. Sélectionnez-la encore : elle se referme." },
+    { "id": "Voyant", "machine": "Interrupteur",
+      "properties": [ { "name": "allumee", "type": "bool", "label": "Allumé", "default": false, "writableBy": [] } ],
+      "representation": { "shape": "sphere", "s": 0.25, "material": { "color": "#ffd60a" } },
+      "description": "Sélectionnez-le pour l’allumer ; il s’éteint tout seul après 10 secondes." },
+    { "id": "Distributeur", "machine": "Distribue",
+      "properties": [ { "name": "reste", "type": "int", "label": "Gants restants", "range": [0, 3], "default": 3, "writableBy": [] } ],
+      "representation": { "shape": "cylinder", "s": 0.35, "material": { "color": "#7fb3d5" } },
+      "description": "Chaque pression fait apparaître une paire de gants (3 au plus)." },
+    { "id": "Gants", "machine": "Jetable",
+      "representation": { "shape": "sphere", "s": 0.12, "material": { "color": "#f5b041" } },
+      "description": "Une paire de gants distribuée ; la lâcher la jette." }
+  ],
+  "machines": [
+    { "id": "Prise", "initial": "Libre", "status": "active",
+      "description": "Sélection exclusive, avec un rappel au moment de prendre l’extincteur.",
+      "states": [ { "name": "Libre" }, { "name": "Tenu" } ],
+      "transitions": [
+        { "from": "Libre", "to": "Tenu", "on": "user.select", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": "event.user" },
+            { "kind": "notify", "text": "Vérifiez la goupille et le manomètre avant de continuer." } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.select", "guard": "self.holder = event.user", "effect": [ { "kind": "refuse", "reason": "already-selected" } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.select", "effect": [ { "kind": "refuse", "reason": "busy", "owner": "self.holder" } ] },
+        { "from": "Tenu", "to": "Libre", "on": "user.deselect", "guard": "self.holder = event.user", "effect": [ { "kind": "setProperty", "target": "self.holder", "value": null } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-owner", "owner": "self.holder" } ] },
+        { "from": "Libre", "to": "Libre", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-selected" } ] },
+        { "from": "Tenu", "to": "Libre", "on": "user.leave", "guard": "self.holder = event.user", "effect": [ { "kind": "setProperty", "target": "self.holder", "value": null } ] }
+      ] },
+    { "id": "Coulisse", "initial": "Fermee", "status": "active",
+      "description": "Une porte qui s’ouvre et se ferme à chaque sélection.",
+      "states": [ { "name": "Fermee" }, { "name": "Ouverte" } ],
+      "transitions": [
+        { "from": "Fermee", "to": "Ouverte", "on": "user.select", "effect": [ { "kind": "move", "x": 1, "relative": true } ] },
+        { "from": "Ouverte", "to": "Fermee", "on": "user.select", "effect": [ { "kind": "move", "x": -1, "relative": true } ] },
+        { "from": "Fermee", "to": "Fermee", "on": "user.deselect" },
+        { "from": "Ouverte", "to": "Ouverte", "on": "user.deselect" }
+      ] },
+    { "id": "Interrupteur", "initial": "Eteint", "status": "active",
+      "description": "Un voyant qui s’allume à la sélection et s’éteint seul après 10 secondes.",
+      "states": [ { "name": "Eteint" }, { "name": "Allume" } ],
+      "transitions": [
+        { "from": "Eteint", "to": "Allume", "on": "user.select", "effect": [
+            { "kind": "setProperty", "target": "self.allumee", "value": true },
+            { "kind": "notify", "text": "Voyant allumé par {{event.user.name}}." } ] },
+        { "from": "Allume", "to": "Eteint", "on": "user.select", "effect": [ { "kind": "setProperty", "target": "self.allumee", "value": false } ] },
+        { "from": "Allume", "to": "Eteint", "on": "time", "guard": "event.elapsed >= 10", "effect": [ { "kind": "setProperty", "target": "self.allumee", "value": false } ] },
+        { "from": "Eteint", "to": "Eteint", "on": "user.deselect" },
+        { "from": "Allume", "to": "Allume", "on": "user.deselect" }
+      ] },
+    { "id": "Jetable", "initial": "Libre", "status": "active",
+      "description": "Un objet qu’on peut prendre ; le lâcher le fait disparaître.",
+      "states": [ { "name": "Libre" }, { "name": "Tenu" } ],
+      "transitions": [
+        { "from": "Libre", "to": "Tenu", "on": "user.select", "effect": [ { "kind": "setProperty", "target": "self.holder", "value": "event.user" } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.select", "effect": [ { "kind": "refuse", "reason": "busy", "owner": "self.holder" } ] },
+        { "from": "Tenu", "to": "Libre", "on": "user.deselect", "guard": "self.holder = event.user", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": null },
+            { "kind": "despawn" } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-owner", "owner": "self.holder" } ] },
+        { "from": "Libre", "to": "Libre", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-selected" } ] },
+        { "from": "Tenu", "to": "Libre", "on": "user.leave", "guard": "self.holder = event.user", "effect": [ { "kind": "setProperty", "target": "self.holder", "value": null } ] }
+      ] },
+    { "id": "Distribue", "initial": "Pret", "status": "active",
+      "description": "Un distributeur de gants, limité à trois.",
+      "states": [ { "name": "Pret" } ],
+      "transitions": [
+        { "from": "Pret", "to": "Pret", "on": "user.select", "guard": "self.reste > 0", "effect": [
+            { "kind": "setProperty", "target": "self.reste", "value": "{{self.reste - 1}}" },
+            { "kind": "spawn", "class": "Gants", "y": 0.4, "label": "Gants de {{event.user.name}}" } ] },
+        { "from": "Pret", "to": "Pret", "on": "user.select", "effect": [ { "kind": "notify", "text": "Le distributeur est vide." } ] },
+        { "from": "Pret", "to": "Pret", "on": "user.deselect" }
+      ] }
+  ]
+}

@@ -90,6 +90,7 @@ Et une règle qui revient partout : **l’appareil déclaré par un client ne do
 
 ## Où aller ensuite
 
+- **Vous créez une application et vous n’êtes pas informaticien** : le [guide de l’auteur](../auteur/00-lisez-moi.md) (objets, comportements, rôles, évaluation, un exemple fil rouge).
 - Installer et lancer : [chapitre 2](02-demarrer.md).
 - Mener une expérience de bout en bout : [chapitre 7a](07a-experience-recherche-de-cibles.md) ; ou tout enchaîner (génération, banc d’essai, casque XR, procédure imposée, analyse) : [chapitre 7f](07f-de-la-description-a-l-analyse.md).
 - Comprendre l’architecture du code : [docs/01](../01-guide-architecture.md).
