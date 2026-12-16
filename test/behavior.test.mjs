@@ -106,9 +106,9 @@ section('1. Chargement : seules les machines ACTIVES s’exécutent ; actions no
   check(!new BehaviorEngine({ world: new World({ domain: decl }) }).active, 'toutes les machines « declared » : moteur inactif');
 }
 const loadErr = (mut) => { try { const m = JSON.parse(JSON.stringify(MODEL)); mut(m); const w = newWorld(m); newEngine(w); return null; } catch (e) { return e; } };
-let le = loadErr((m) => { m.machines[1].transitions[0].effect = [{ kind: 'playClip', clip: 'x' }]; });
-check(le instanceof DomainError && /machines\[1\]\.transitions\[0\]\.effect\[0\]\.kind : action « playClip » pas encore exécutable/.test(le.message), 'action non exécutable dans une machine active : erreur précise (chemin + action + liste des exécutables)', le?.message);
-le = loadErr((m) => { m.machines[1].states[0].onEnter = [{ kind: 'spawn' }, { kind: 'grant', role: 'Admin' }]; });
+let le = loadErr((m) => { m.machines[1].transitions[0].effect = [{ kind: 'grant', role: 'Admin' }]; });   // lot M3 : playClip est devenue exécutable ; grant ne l'est toujours pas
+check(le instanceof DomainError && /machines\[1\]\.transitions\[0\]\.effect\[0\]\.kind : action « grant » pas encore exécutable/.test(le.message), 'action non exécutable dans une machine active : erreur précise (chemin + action + liste des exécutables)', le?.message);
+le = loadErr((m) => { m.machines[1].states[0].onEnter = [{ kind: 'revoke' }, { kind: 'grant', role: 'Admin' }]; });   // lot M3 : spawn est devenue exécutable
 check(le instanceof DomainError && le.errors.length === 2 && le.errors.every((x) => x.file === 'M1'), 'plusieurs actions non exécutables : toutes signalées (avec le fichier)', J(le?.errors));
 le = loadErr((m) => { m.machines[2].transitions[0].effect = [{ kind: 'opaque', name: 'Inconnue' }]; });
 check(le instanceof DomainError && /action opaque « Inconnue » non enregistrée \(server\/actions\.js\)/.test(le.message), 'action opaque inconnue : refusée (on n’exécute que des noms enregistrés)', le?.message);
@@ -116,13 +116,13 @@ le = loadErr((m) => { m.machines[2].transitions[0].guard = 'self.level >= '; });
 check(le instanceof DomainError && /guard : expression invalide/.test(le.message), 'garde invalide : le modèle n’est pas chargé');
 // le moteur recontrôle lui-même, sans passer par validateDomain
 const raw = (mutate) => { const v = validateDomain(JSON.parse(JSON.stringify(MODEL))).domain; mutate(v); return v; };
-try { compileMachines(raw((v) => { v.machines[1].transitions[0].effect = [{ kind: 'despawn' }]; })); check(false, 'compileMachines contrôle les actions'); }
-catch (e) { check(e instanceof DomainError && /despawn/.test(e.message), 'compileMachines recontrôle les actions (défense en profondeur, même sans validateDomain)'); }
+try { compileMachines(raw((v) => { v.machines[1].transitions[0].effect = [{ kind: 'startStep' }]; })); check(false, 'compileMachines contrôle les actions'); }   // lot M3 : despawn est devenue exécutable
+catch (e) { check(e instanceof DomainError && /startStep/.test(e.message), 'compileMachines recontrôle les actions (défense en profondeur, même sans validateDomain)'); }
 try { compileMachines(raw((v) => { v.machines[1].transitions[0].effect = [{ kind: 'startMachine', machine: 'Fantôme' }]; })); check(false, 'startMachine'); }
 catch (e) { check(e instanceof DomainError && /Fantôme/.test(e.message), 'startMachine d’une machine inconnue : refusé'); }
 try { compileMachines(raw((v) => { v.machines[1].transitions[0].effect = [{ kind: 'setProperty', target: 'self', value: 1 }]; })); check(false, 'cible'); }
 catch (e) { check(e instanceof DomainError && /objet\.propriété/.test(e.message), 'setProperty : la cible doit être « objet.propriété »'); }
-check(IMPLEMENTED_ACTIONS.length === 7 && hasAction('increment') && hasAction('toggle') && hasAction('noop') && listActions().includes('boom'), 'registre d’actions opaques : noop, increment, toggle fournis');
+check(IMPLEMENTED_ACTIONS.length === 11 && hasAction('increment') && hasAction('toggle') && hasAction('noop') && listActions().includes('boom'), 'registre d’actions opaques : noop, increment, toggle fournis');   // lot M3 : 7 + 4 actions 3D exécutables
 
 section('2. La machine de sélection (celle de monde-initial) : mêmes réponses que World.select');
 {

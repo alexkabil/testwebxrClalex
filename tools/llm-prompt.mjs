@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  M_LIMITS, ID, INSTANCE_ID, EVENT_KINDS, IMPLEMENTED_ACTIONS, CONTROLLED_ACTIONS, ROLE, PROPERTY_TYPES, DEVICE_KINDS, DEVICE_CAPS,
+  M_LIMITS, ID, INSTANCE_ID, EVENT_KINDS, IMPLEMENTED_ACTIONS, ACTIONS_3D, CONTROLLED_ACTIONS, ROLE, PROPERTY_TYPES, DEVICE_KINDS, DEVICE_CAPS,
 } from '../public/js/metamodel.js';
 import { ROOTS, FUNCTIONS } from '../public/js/expr.js';
 import { listActions } from '../server/actions.js';
@@ -104,7 +104,7 @@ function rules() {
       opérateurs : = <> < <= > >= and or xor not implies + - * / % ; « == », « && », « || », « ! » et les appels de méthode sont INTERDITS ;
       fonctions (seules permises) :
 ${fn}
-7. Machines à états : événements "on" parmi ${EVENT_KINDS.join(', ')}. Une machine "status": "active" n’utilise que les actions ${IMPLEMENTED_ACTIONS.join(', ')} ; sinon mets "status": "declared". Une action "opaque" ne fait que NOMMER une action enregistrée à l’avance : "name" parmi ${listActions().join(', ')} — jamais un autre nom.
+7. Machines à états : événements "on" parmi ${EVENT_KINDS.join(', ')}. Une machine "status": "active" n’utilise que les actions ${IMPLEMENTED_ACTIONS.join(', ')} ; sinon mets "status": "declared". Une action "opaque" ne fait que NOMMER une action enregistrée à l’avance : "name" parmi ${listActions().join(', ')} — jamais un autre nom. Actions 3D (arguments permis, aucun autre) : ${Object.entries(ACTIONS_3D).map(([k, v]) => `${k} { ${v.join(', ')} }`).join(' ; ')} — move : x, y, z absolus (ou décalages si "relative": true) ; spawn : "class" concrète, apparaît à la position de "at" (par défaut self) décalée de x, y, z ; despawn retire self ou "target" ; playClip : modèle animé seulement.
 8. Procédures : chaque étape a "id", "role", "action" = user.select, user.deselect, user.param, user.leave ou setProperty:<propriété> ; "on" = une classe ; "next" = des identifiants d’étapes de la même procédure.
 9. Appareils (facultatif) : classes ${DEVICE_KINDS.join(', ')} ; capacités ${DEVICE_CAPS.join(', ')}.
 10. Scène : instances "id" = obj-0, obj-1, obj-2… ; "class" = une classe NON abstraite ; "p" = [x, y, z] en mètres (y ≈ 1.2 pour un objet posé sur une table, x et z entre -10 et 10) ; "values" seulement pour des propriétés de la classe. "assignments" : { "role", "who" } avec who parmi any-player, any-agent, admin, monitor.

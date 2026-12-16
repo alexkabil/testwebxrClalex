@@ -35,7 +35,18 @@ export const ACTION_KINDS = ['setProperty', 'sendSignal', 'startMachine', 'playC
  * d'une machine `status: "active"` : une machine active ne contient que des actions qui s'exécutent. `refuse` est ajoutée par la phase 2
  * (rejet motivé d'un événement : `{ kind: 'refuse', reason: 'busy', owner: 'self.holder' }`).
  */
-export const IMPLEMENTED_ACTIONS = ['setProperty', 'notify', 'setPresentation', 'sendSignal', 'startMachine', 'opaque', 'refuse'];
+export const IMPLEMENTED_ACTIONS = ['setProperty', 'notify', 'setPresentation', 'sendSignal', 'startMachine', 'opaque', 'refuse', 'move', 'spawn', 'despawn', 'playClip'];
+/**
+ * Lot M3 : actions 3D exécutables (déplacer, faire apparaître, faire disparaître un objet ; jouer un clip de modèle) et leurs SEULS arguments permis.
+ * Elles n'existent que dans les machines actives qui les déclarent (avant ce lot, une telle machine était refusée au chargement) : un domaine qui ne les
+ * utilise pas se comporte exactement comme avant. Bornes : position dans le monde (LIMITS de shared.js), M3_LIMITS par dispatch, MAX_OBJECTS du monde.
+ */
+export const ACTIONS_3D = Object.freeze({
+  move: Object.freeze(['target', 'x', 'y', 'z', 'relative']),
+  spawn: Object.freeze(['class', 'at', 'x', 'y', 'z', 'label']),
+  despawn: Object.freeze(['target']),
+  playClip: Object.freeze(['target', 'clip', 'once']),
+});
 /** Rôle de chaque argument d'action pour l'évaluateur (voir compileArg dans expr.js) : ref = expression, text = texte à {{expressions}}, value = littéral ou expression, literal = tel quel. */
 export const ARG_MODES = {
   setProperty: { target: 'ref', value: 'value' },
@@ -45,6 +56,10 @@ export const ARG_MODES = {
   startMachine: { machine: 'literal', target: 'ref' },
   refuse: { reason: 'literal', owner: 'ref' },
   opaque: { name: 'literal', '*': 'value' },
+  move: { target: 'ref', x: 'value', y: 'value', z: 'value', relative: 'literal' },          // lot M3
+  spawn: { class: 'literal', at: 'ref', x: 'value', y: 'value', z: 'value', label: 'text' },
+  despawn: { target: 'ref' },
+  playClip: { target: 'ref', clip: 'text', once: 'literal' },
 };
 export const argMode = (kind, key) => ARG_MODES[kind]?.[key] ?? ARG_MODES[kind]?.['*'] ?? 'value';
 /** Évènements qui attendent une RÉPONSE du serveur (un refus est une réponse) : si aucune transition ne s'applique, l'événement est refusé. */
@@ -848,7 +863,22 @@ function checkActiveMachine(m, path, r) {
     s.onEnter.forEach((a, j) => { bad(a, `${path}.states[${i}].onEnter[${j}].kind`); if (a.kind === 'refuse') r.err(`${path}.states[${i}].onEnter[${j}].kind`, '« refuse » n’a de sens que dans l’effet d’une transition'); });
     s.onExit.forEach((a, j) => { bad(a, `${path}.states[${i}].onExit[${j}].kind`); if (a.kind === 'refuse') r.err(`${path}.states[${i}].onExit[${j}].kind`, '« refuse » n’a de sens que dans l’effet d’une transition'); });
   });
+  // lot M3 : les actions 3D n'acceptent que leurs arguments, avec les types attendus (une coquille ne doit pas passer pour un argument ignoré)
+  const check3d = (a, p) => {
+    const allowed = ACTIONS_3D[a.kind];
+    if (!allowed) return;
+    for (const k of Object.keys(a)) if (k !== 'kind' && !allowed.includes(k)) r.err(`${p}.${k}`, `${a.kind} : argument inconnu (permis : ${allowed.join(', ')})`);
+    if (a.kind === 'move' && !['x', 'y', 'z'].some((k) => a[k] !== undefined)) r.err(p, 'move : au moins une coordonnée (x, y ou z) est obligatoire');
+    if (a.kind === 'spawn' && (typeof a.class !== 'string' || !ID.test(a.class))) r.err(`${p}.class`, 'spawn : « class » (identifiant d’une classe concrète du domaine) obligatoire');
+    if (a.kind === 'playClip' && (a.clip === undefined || a.clip === null)) r.err(`${p}.clip`, 'playClip : « clip » obligatoire (nom du clip du modèle, « * » pour le premier, « » pour arrêter)');
+    for (const k of ['relative', 'once']) if (a[k] !== undefined && allowed.includes(k) && typeof a[k] !== 'boolean') r.err(`${p}.${k}`, `${a.kind} : « ${k} » doit être vrai ou faux`);
+  };
+  m.states.forEach((s, i) => {
+    s.onEnter.forEach((a, j) => check3d(a, `${path}.states[${i}].onEnter[${j}]`));
+    s.onExit.forEach((a, j) => check3d(a, `${path}.states[${i}].onExit[${j}]`));
+  });
   m.transitions.forEach((t, i) => {
+    t.effect.forEach((a, j) => check3d(a, `${path}.transitions[${i}].effect[${j}]`));
     t.effect.forEach((a, j) => bad(a, `${path}.transitions[${i}].effect[${j}].kind`));
     if (t.effect.some((a) => a.kind === 'refuse') && (t.effect.length !== 1 || t.from !== t.to)) r.err(`${path}.transitions[${i}].effect`, '« refuse » doit être la seule action de la transition, qui reste dans son état (from = to)');
   });
@@ -1225,6 +1255,18 @@ export function validateDomain(input) {
   d.organisation.procedures.forEach((proc, i) => proc.steps.forEach((st, j) => {
     if (st.on && !byId.has(st.on)) r.err(`organisation.procedures[${i}].steps[${j}].on`, `classe inconnue : « ${st.on} »`);
   }));
+  // lot M3 : `spawn` d'une machine active crée un objet d'une classe CONCRÈTE du domaine
+  d.machines.forEach((m, i) => {
+    if (m.status !== 'active') return;
+    const at = (list, where) => list.forEach((a, j) => {
+      if (a.kind !== 'spawn' || typeof a.class !== 'string' || !ID.test(a.class)) return;
+      const k = byId.get(a.class);
+      if (!k) r.err(`machines[${i}].${where}[${j}].class`, `spawn : classe inconnue : « ${a.class} »`);
+      else if (k.abstract) r.err(`machines[${i}].${where}[${j}].class`, `spawn : la classe « ${a.class} » est abstraite : elle ne s'instancie pas`);
+    });
+    m.states.forEach((s, si) => { at(s.onEnter, `states[${si}].onEnter`); at(s.onExit, `states[${si}].onExit`); });
+    m.transitions.forEach((t, ti) => at(t.effect, `transitions[${ti}].effect`));
+  });
   d.classes.forEach((k, i) => {
     if (k.extends && !byId.has(k.extends)) r.err(`classes[${i}].extends`, `classe parente inconnue : « ${k.extends} »`);
     const seen = [k.id];

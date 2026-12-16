@@ -146,9 +146,10 @@ et les arguments d'actions selon leur rôle (§ 1.7).
 - un champ inconnu d'un acteur (`actor.nom`), d'un événement (`event.bidule`) ou du monde (`world.mode`) ;
 - une propriété de classe qui porte le nom d'un champ prédéfini (`state`, `id`, `holder`…) : elle serait masquée dans les expressions.
 
-**Machines actives** (`status: "active"`) : seules les **actions exécutables** sont admises — `setProperty`, `notify`, `setPresentation`, `sendSignal`, `startMachine`, `opaque`, `refuse`. Les autres
-(`playClip`, `spawn`, `despawn`, `move`, `grant`, `revoke`, `startStep`, `completeStep`) restent décrites par le M2 mais sont **refusées avec leur chemin** :
-`machines[0].transitions[2].effect[0].kind : action « playClip » pas encore exécutable : la machine « Drawer » est active (status: "active") ; actions exécutables : …`. Mettre `status: "declared"` la décrit sans l'exécuter.
+**Machines actives** (`status: "active"`) : seules les **actions exécutables** sont admises — `setProperty`, `notify`, `setPresentation`, `sendSignal`, `startMachine`, `opaque`, `refuse`, et depuis le lot M3 les
+**actions 3D** `move`, `spawn`, `despawn`, `playClip` (§ 10). Les autres (`grant`, `revoke`, `startStep`, `completeStep`) restent décrites par le M2 mais sont **refusées avec leur chemin** :
+`machines[0].transitions[2].effect[0].kind : action « grant » pas encore exécutable : la machine « Drawer » est active (status: "active") ; actions exécutables : …`. Mettre `status: "declared"` la décrit sans l'exécuter.
+Une action 3D d'une machine active n'accepte que **ses** arguments (une coquille est une erreur, pas un argument ignoré) ; la classe d'un `spawn` doit être une classe **concrète** du domaine.
 `startMachine` doit viser une machine **active** ; `refuse` n'est admis que comme **seule** action d'une transition qui reste dans son état (`from = to`).
 Le moteur refait ces contrôles au chargement (`compileMachines`) : il ne se fie pas à la validation, et refuse une action opaque dont le nom n'est pas enregistré.
 
@@ -190,6 +191,10 @@ L'état initial est posé **sans exécuter son `onEnter`** (pas de tempête d'ac
 | `startMachine` | `machine`, `target` (défaut : soi-même) | démarre (ou redémarre) une machine **active** sur une entité : une entité peut en avoir plusieurs |
 | `opaque` | `name` + arguments | appelle l'action NOMMÉE de `server/actions.js` (§ 3.4) |
 | `refuse` | `reason`, `owner` | **rejette** l'événement : `dispatch` répond `{ ok:false, reason, owner }` et **tout est annulé** |
+| `move` (lot M3) | `x`, `y`, `z`, `relative`, `target` (défaut : soi-même) | déplace un objet de la scène (absolu, ou décalage si `relative: true`) — § 10 |
+| `spawn` (lot M3) | `class`, `at` (défaut : soi-même), `x`, `y`, `z`, `label` | fait apparaître un objet d'une classe concrète près de `at` — § 10 |
+| `despawn` (lot M3) | `target` (défaut : soi-même) | retire un objet de la scène — § 10 |
+| `playClip` (lot M3) | `clip`, `once`, `target` (défaut : soi-même) | joue un clip d'un modèle animé, en boucle ou une fois — § 10 |
 
 `refuse` est **un ajout de la phase 2 au M2** (§ 13 de [06](06-metamodele-mascaret.md)) : il fallait un moyen déclaratif d'exprimer `busy`, `not-owner`… que le protocole historique renvoie.
 
@@ -322,7 +327,7 @@ La phase 3 (faite) ajoute aux machines les **procédures** (étapes, rôles, pr�
 
 ## 7. Limites connues
 
-- **Aucune action 3D déclarative** (`playClip`, `spawn`, `despawn`, `move`) : refusées dans une machine active. Un comportement qui en a besoin passe par une action opaque (qui peut `setProperty`, `notify`, `sendSignal`).
+- **Actions 3D** (`move`, `spawn`, `despawn`, `playClip`) : exécutables depuis le lot M3 (§ 10) ; leurs limites sont au § 10.5. `grant`, `revoke`, `startStep`, `completeStep` restent refusées dans une machine active.
 - **Pas de régions parallèles, d'états composites, d'historique** ; plusieurs machines sur une entité sont indépendantes. `doActivity` n'existe pas.
 - **Le moteur ne gère pas le survol ni le pointage** (la logique d'avant reste dans `World`).
 - Si la **classe d'un objet tenu** change (`a:set { classId }`), l'instance est recréée à l'état initial : le propriétaire (`o.sel`) est conservé mais l'état de la machine peut ne plus le refléter.
@@ -429,3 +434,61 @@ Détails : [17](17-banc-d-essai-metaadmin.md) § 3.2 et § 4.
 - **Annuler / rétablir une génération** remet des objets qui existaient : ce n'est pas recontrôlé.
 - Un **agent** ne prévoit pas les contraintes imposées : il essaie, est refusé comme un joueur, puis met l'objet de côté comme pour tout refus.
 - Le client du joueur affiche le message du refus (journal, et bulle en casque) ; l'info-bulle ne prévient pas **avant** l'envoi.
+
+## 10. Actions 3D des machines (lot M3)
+
+Une machine active peut **déplacer**, **faire apparaître**, **faire disparaître** un objet de la scène et **jouer un clip** de son modèle. Avant ce lot, ces quatre actions étaient décrites par le M2 mais **refusées au chargement** d'une machine active : un domaine qui ne les utilise pas se comporte exactement comme avant (c'est la déclaration de l'action dans une machine active qui est l'opt-in). Exemple versionné : `docs/guide/exemples/labo-actions3d` ; guide : [chapitre 5](guide/05-environnements-domaines.md) (« Faire bouger la scène »).
+
+### 10.1 Les quatre actions
+
+| Action | Arguments (aucun autre) | Effet | Diffusé / enregistré |
+|---|---|---|---|
+| `move` | `x`, `y`, `z` (au moins un ; nombre ou expression), `relative` (booléen, défaut faux), `target` (défaut `self`) | position absolue, ou décalage ; arrondie au millimètre | `objUpdate` (les clients **glissent** vers la nouvelle position, comme pour un déplacement par l'administration) ; `scene` `op: "move"` |
+| `spawn` | `class` (classe **concrète**), `at` (défaut `self` : une entité, objet ou personne d'agent, dont la position sert de repère), `x`, `y`, `z` (décalages), `label` (texte à `{{…}}`) | un objet neuf, construit comme l'ajout de l'administration (représentation, interaction, valeurs de la classe) ; **sa machine démarre aussitôt** dans son état initial (sans `state.entered`, comme à l'arrivée d'un objet) | `objAdd` ; `scene` `op: "add"` (avec `classId`, `label`, `p`) |
+| `despawn` | `target` (défaut `self`) | retire l'objet et son instance de machine ; s'il était tenu **avant** l'événement, il est lâché | `objRemove` ; `scene` `op: "remove"` ; `deselect` `cause: "despawn"` pour celui qui le tenait |
+| `playClip` | `clip` (texte : nom du clip, `*` pour le premier, `""` pour arrêter), `once` (booléen), `target` (défaut `self`) | écrit `anim.clip` d'un objet **`kind: "model"`, `category: "animated"`** ; `once: true` ajoute `anim.once` et `anim.clipAt` (heure du serveur, ms) : chaque client joue le clip **une fois depuis cet instant** puis le fige sur sa dernière image ; sans `once`, le clip boucle sur l'horloge commune (comme un clip choisi par l'administration) | `objUpdate` ; `scene` `op: "clip"` (`once`) |
+
+Les enregistrements portent `cause: "model"` et `by` (l'acteur de l'événement, absent pour la minuterie) : ils s'ajoutent au format `scene` existant (l'ajout et le retrait par un éditeur ou l'administration n'ont pas de `cause`). La sauvegarde du monde (`world.json`) garde ce que les machines ont fait, comme pour une propriété.
+
+```json
+{ "from": "Ferme", "to": "Ouvert", "on": "user.select", "effect": [
+    { "kind": "setProperty", "target": "self.holder", "value": "event.user" },
+    { "kind": "move", "z": 0.4, "relative": true } ] }
+{ "from": "Pret", "to": "Presse", "on": "user.select", "effect": [
+    { "kind": "setProperty", "target": "self.holder", "value": "event.user" },
+    { "kind": "spawn", "class": "Echantillon", "y": 0.4, "label": "Échantillon de {{event.user.name}}" } ] }
+{ "from": "Tenu", "to": "Libre", "on": "user.deselect", "guard": "self.holder = event.user", "effect": [
+    { "kind": "setProperty", "target": "self.holder", "value": null }, { "kind": "despawn" } ] }
+{ "from": "Libre", "to": "Ouvert", "on": "user.select", "effect": [ { "kind": "playClip", "clip": "Ouvrir", "once": true } ] }
+```
+
+### 10.2 Tout ou rien, bornes
+
+- Comme toute action, une action 3D qui **échoue** annule le dispatch **entier** (rien n'est diffusé) : coordonnée non numérique, **position hors du monde** (|x|, |z| ≤ 300 m, −5 ≤ y ≤ 100 m : les bornes des objets de l'administration ; la position n'est jamais ramenée en silence), cible qui n'est pas un objet de la scène (un acteur, la personne d'un agent), clip demandé à une primitive, monde plein.
+- **Annulation exacte** : un objet apparu est retiré et son identifiant rendu ; un objet retiré revient **à sa place** dans la scène (même ordre), avec son instance de machine.
+- Bornes : **8 `spawn` et 8 `despawn` par dispatch** (`BEHAVIOR_LIMITS.spawns` / `despawns`, dépassement : `action-limit`), **200 objets** dans le monde (`MAX_OBJECTS`, comme l'administration), et les bornes d'avant (400 actions, 64 événements…).
+- Une entité qui se **retire elle-même** n'a plus d'état : la transition ne diffuse pas son nouvel état et n'émet pas `state.entered` ; une action **après** le `despawn` qui la lit échoue (et annule tout) : mettez `despawn` en dernier.
+
+### 10.3 Avec les autres lots
+
+- **Contraintes imposées (lot M1)** : l'objet apparu est contrôlé (ses contraintes imposées, après le dispatch, comme un objet changé) ; un retrait fait réévaluer les contraintes qui lisent `world`. Une violation annule le dispatch (`cause: "constraint"`).
+- **Droits** : les actions 3D sont des actions du **modèle** (comme `setProperty`) : elles ne demandent aucun droit au joueur dont l'événement les déclenche. Ajouter et retirer **à la main** reste réservé à l'éditeur et à l'administration.
+- **Sélection** : sélectionner un objet que la machine retire aussitôt (une bulle qui éclate) est une requête acceptée sans `sel` (l'objet n'existe plus) et n'est pas enregistré comme une sélection ; seul le retrait l'est.
+- **Procédures (lot M2), agents** : la faisabilité des étapes est recalculée après chaque dispatch ; les agents relisent le monde, un objet retiré disparaît de leurs choix.
+- **Représentation par appareil (lot E)** : `animations: "reduced"` ou `"off"` ne joue pas les clips, y compris `playClip`.
+- **XMI** : les actions sont des lignes `kind clé=valeur` de l'effet (import et export, [08](08-profil-uml-et-import-xmi.md)) : rien de nouveau, l'aller-retour est testé.
+
+### 10.4 Banc d'essai et analyse
+
+- **Statique** (couche Comportements) : `move-out-of-world` (erreur : coordonnée absolue littérale hors du monde, l'action échouera toujours), `spawn-never-removed` (avertissement : des objets apparaissent et aucune machine n'en retire jamais), `spawn-on-time` (avertissement : `spawn` sur `time` sans garde), `clip-not-animated` (avertissement : `playClip` sur `self` d'une classe qui n'est pas un modèle animé), `actions-3d` (information : qui fait quoi).
+- **Dynamique** : le protocole joué sur le serveur éphémère compte ce qu'un joueur **voit** (apparitions, disparitions, objets déplacés, clips changés) ; un objet retiré à la sélection ou au lâcher n'est plus une erreur « le serveur ne répond pas » ; les classes à machine qui n'apparaissent que par `spawn` sont jouées à leur tour.
+- **Analyse** : `modelActions` (seulement quand l'enregistrement en contient) : nombres de `spawn`, `despawn`, `move`, `clip`, apparitions par classe, et par objet (avec la **durée de vie** d'un objet apparu puis retiré).
+
+### 10.5 Limites
+
+- **Pas d'interpolation déclarée** : un `move` est un saut que les clients lissent (même glissement que pour l'administration) ; ni durée ni courbe, et un objet animé (`orbit`, `bob`) bouge autour de sa nouvelle position.
+- **Pas de rotation ni d'échelle** (`move` ne touche que la position).
+- **`spawn` ne rend pas l'objet créé** à l'expression suivante (pas de variable `spawned`) : pour le viser, une machine de sa classe, ou un signal.
+- **`playClip` n'est contrôlé qu'à l'exécution** : le nom du clip n'est pas vérifié contre le modèle (le serveur ne lit pas les fichiers) ; un clip inconnu ne joue rien chez le client. Une modification de l'animation par l'administration retire `once`.
+- **Clip « une fois » après un redémarrage** : `clipAt` est une heure absolue du serveur : après un redémarrage, le clip est montré figé sur sa dernière image.
+- **Jamais vu** dans un casque, sur un téléphone ou une tablette ; le glissement et le clip joué une fois n'ont été vus dans **aucun** navigateur (vérifiés par les messages du protocole) — voir [06 § 29](06-metamodele-mascaret.md).

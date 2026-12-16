@@ -119,6 +119,7 @@ export class SceneObjects {
     this.shapeOf = shapeForUser;                       // userId -> forme prise par l'objet qu'il tient
     this.opts = { colorMix: 'additive', conflictColor: '#ffffff' };   // réglages de la scène (voir applyOptions)
     this.clock = () => performance.now() / 1000;       // remplacé par l'horloge du SERVEUR (main.js) : animations synchronisées
+    this.wallClock = () => Date.now();                 // lot M3 : heure du SERVEUR en ms (main.js) — début d'un clip joué une fois (anim.clipAt)
     this.loader = new GLTFLoader();
     this.modelCache = new Map();                       // id de modèle -> Promise<gltf>
     this._c = new THREE.Color();
@@ -326,8 +327,11 @@ export class SceneObjects {
   /** Clip d'animation du modèle (def.anim.clip) : joué en continu, pilotée par l'horloge partagée (voir update). */
   updateClip(it) {
     const name = it.def?.kind === 'model' && it.def.category === 'animated' ? it.def.anim.clip : '';
-    if (!it.mixer || it.clipKey === name) return;
-    it.clipKey = name;
+    const once = !!name && it.def.anim.once === true && Number.isFinite(it.def.anim.clipAt);   // lot M3 : playClip { once: true }
+    const key = once ? `${name}@${it.def.anim.clipAt}` : name;
+    if (!it.mixer || it.clipKey === key) return;
+    it.clipKey = key;
+    it.clipAt = once ? it.def.anim.clipAt : null;
     it.mixer.stopAllAction();
     it.action = null;
     if (!name) return;
@@ -458,7 +462,14 @@ export class SceneObjects {
       if (anim?.spinAngle) it.root.quaternion.multiply(this._q.setFromAxisAngle(AXES[anim.spinAxis], anim.spinAngle));
       it.k += (((this.morphOn && def.morph !== false && it.sel) ? 1.25 : 1) - it.k) * (1 - Math.exp(-10 * dt));   // grossit en douceur quand il est tenu
       it.root.scale.setScalar(def.s * (anim?.scale ?? 1) * it.k);
-      if (it.action && this.repr.animations === 'full') it.mixer.setTime(T);   // lot E : « reduced » et « off » ne jouent pas les clips ; clip du modèle : position DÉDUITE de l'horloge, donc synchronisée
+      if (it.action && this.repr.animations === 'full') {
+        if (it.clipAt === null || it.clipAt === undefined) it.mixer.setTime(T);
+        else {   // lot M3 : joué UNE fois depuis clipAt, puis figé sur sa dernière image (même instant chez tous les clients)
+          const d = it.action.getClip().duration;
+          it.action.time = Math.min(Math.max(0, (this.wallClock() - it.clipAt) / 1000), Math.max(0, d - 1e-3));
+          it.mixer.update(0);
+        }
+      }   // lot E : « reduced » et « off » ne jouent pas les clips ; clip du modèle : position DÉDUITE de l'horloge, donc synchronisée
       if (it.sel && it.halo?.visible) it.haloMat.opacity = 0.85 + Math.sin(T * 5) * 0.1;
     }
   }

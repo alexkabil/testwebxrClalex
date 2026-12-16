@@ -1,0 +1,66 @@
+{
+  "format": "xr-vem-domain", "version": 1, "id": "labo-actions3d", "name": "Laboratoire (actions 3D)",
+  "description": "Le laboratoire du guide avec des actions 3D (lot M3) : le tiroir glisse quand on tient sa poignée (move), le distributeur fait apparaître un échantillon à chaque pression (spawn), un échantillon lâché est jeté (despawn).",
+  "organisation": {
+    "roles": [
+      { "id": "Participant", "actorKind": "any" },
+      { "id": "Editeur", "actorKind": "human" },
+      { "id": "Admin", "actorKind": "human" },
+      { "id": "Moniteur", "actorKind": "human" }
+    ],
+    "procedures": []
+  },
+  "classes": [
+    { "id": "Tiroir", "machine": "Glisse",
+      "representation": { "shape": "box", "s": 0.4, "material": { "color": "#b08d57" } },
+      "description": "Tenir la poignée ouvre le tiroir de 40 cm ; la lâcher le referme." },
+    { "id": "Distributeur", "machine": "Distribue",
+      "representation": { "shape": "cylinder", "s": 0.3, "material": { "color": "#7fb3d5" } },
+      "description": "Chaque pression fait apparaître un échantillon 40 cm au-dessus." },
+    { "id": "Echantillon", "machine": "Jetable",
+      "representation": { "shape": "sphere", "s": 0.12, "material": { "color": "#f5b041" } },
+      "description": "Un échantillon lâché est jeté : il disparaît de la scène." }
+  ],
+  "machines": [
+    { "id": "Glisse", "initial": "Ferme", "status": "active",
+      "states": [ { "name": "Ferme" }, { "name": "Ouvert" } ],
+      "transitions": [
+        { "from": "Ferme", "to": "Ouvert", "on": "user.select", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": "event.user" },
+            { "kind": "move", "z": 0.4, "relative": true } ] },
+        { "from": "Ouvert", "to": "Ouvert", "on": "user.select", "effect": [ { "kind": "refuse", "reason": "busy", "owner": "self.holder" } ] },
+        { "from": "Ouvert", "to": "Ferme", "on": "user.deselect", "guard": "self.holder = event.user", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": null },
+            { "kind": "move", "z": -0.4, "relative": true } ] },
+        { "from": "Ouvert", "to": "Ouvert", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-owner", "owner": "self.holder" } ] },
+        { "from": "Ferme", "to": "Ferme", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-selected" } ] },
+        { "from": "Ouvert", "to": "Ferme", "on": "user.leave", "guard": "self.holder = event.user", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": null },
+            { "kind": "move", "z": -0.4, "relative": true } ] }
+      ] },
+    { "id": "Distribue", "initial": "Pret", "status": "active",
+      "states": [ { "name": "Pret" }, { "name": "Presse" } ],
+      "transitions": [
+        { "from": "Pret", "to": "Presse", "on": "user.select", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": "event.user" },
+            { "kind": "spawn", "class": "Echantillon", "y": 0.4, "label": "Échantillon de {{event.user.name}}" } ] },
+        { "from": "Presse", "to": "Presse", "on": "user.select", "effect": [ { "kind": "refuse", "reason": "busy", "owner": "self.holder" } ] },
+        { "from": "Presse", "to": "Pret", "on": "user.deselect", "guard": "self.holder = event.user", "effect": [ { "kind": "setProperty", "target": "self.holder", "value": null } ] },
+        { "from": "Presse", "to": "Presse", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-owner", "owner": "self.holder" } ] },
+        { "from": "Pret", "to": "Pret", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-selected" } ] },
+        { "from": "Presse", "to": "Pret", "on": "user.leave", "guard": "self.holder = event.user", "effect": [ { "kind": "setProperty", "target": "self.holder", "value": null } ] }
+      ] },
+    { "id": "Jetable", "initial": "Libre", "status": "active",
+      "states": [ { "name": "Libre" }, { "name": "Tenu" } ],
+      "transitions": [
+        { "from": "Libre", "to": "Tenu", "on": "user.select", "effect": [ { "kind": "setProperty", "target": "self.holder", "value": "event.user" } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.select", "effect": [ { "kind": "refuse", "reason": "busy", "owner": "self.holder" } ] },
+        { "from": "Tenu", "to": "Libre", "on": "user.deselect", "guard": "self.holder = event.user", "effect": [
+            { "kind": "setProperty", "target": "self.holder", "value": null },
+            { "kind": "despawn" } ] },
+        { "from": "Tenu", "to": "Tenu", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-owner", "owner": "self.holder" } ] },
+        { "from": "Libre", "to": "Libre", "on": "user.deselect", "effect": [ { "kind": "refuse", "reason": "not-selected" } ] },
+        { "from": "Tenu", "to": "Libre", "on": "user.leave", "guard": "self.holder = event.user", "effect": [ { "kind": "setProperty", "target": "self.holder", "value": null } ] }
+      ] }
+  ]
+}

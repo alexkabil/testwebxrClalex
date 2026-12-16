@@ -64,6 +64,7 @@ const objects = new SceneObjects(scene);
 const users = new RemoteUsers(scene);
 const net = new Net();
 objects.clock = () => net.animTime();   // animations pilotées par l'horloge du serveur (voir net.js)
+objects.wallClock = () => net.serverNow();   // lot M3 : clip joué une fois (playClip once) depuis un instant du serveur
 const controls = new Controls({ renderer, scene, camera, rig, objects, net, canvas: renderer.domElement });
 const hud = new XRHud(camera);
 controls.userColor = (uid) => users.users.get(uid)?.color;

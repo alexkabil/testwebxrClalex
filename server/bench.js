@@ -304,32 +304,63 @@ async function dynBehaviors({ port, L, ctx, helpers, admin }) {
   const B = new SimClient(port, { name: 'BancB' });
   await Promise.all([A.ready, B.ready]);
   const rows = [];
+  // lot M3 : actions 3D vues par un joueur (objAdd = spawn, objRemove = despawn, objUpdate qui change la position = move)
+  const seen3d = { added: [], removed: [], moved: new Set(), clips: new Set() };
+  const look3d = (msgs, before) => {
+    for (const m of msgs) {
+      if (m.t === 'objAdd' && m.obj?.id) seen3d.added.push({ id: m.obj.id, classId: m.obj.classId ?? null });
+      else if (m.t === 'objRemove') seen3d.removed.push(m.id);
+      else if (m.t === 'objUpdate' && m.obj?.id) {
+        const b = before.get(m.obj.id);
+        if (b && JSON.stringify(b.p) !== JSON.stringify(m.obj.p)) seen3d.moved.add(m.obj.id);
+        if (b && (b.anim?.clip ?? '') !== (m.obj.anim?.clip ?? '')) seen3d.clips.add(m.obj.id);
+        before.set(m.obj.id, m.obj);
+      }
+    }
+  };
+  const before = new Map(s0.objects.map((o) => [o.id, o]));
+  const played = new Set();
+  const playOne = async (cid, oid) => {
+    played.add(cid);
+    const where = `serveur éphémère — classe ${cid}, objet ${oid}`;
+    const start = A.mark();
+    const gone = () => A.since(start).some((m) => m.t === 'objRemove' && m.id === oid);
+    const done = (row) => { look3d(A.since(start), before); rows.push(row); };
+    let i = A.mark();
+    A.send({ t: 'select', id: oid }); await A.barrier();
+    const got = A.since(i);
+    const deny = got.find((m) => m.t === 'deny');
+    if (deny) { L.error('server-select-denied', where, `la sélection d’un objet libre est refusée par le serveur (${deny.reason})`, 'vérifiez les gardes de la machine et les droits du rôle'); return done({ class: cid, select: `deny:${deny.reason}` }); }
+    if (gone()) return done({ class: cid, object: oid, select: 'ok', despawned: 'select' });   // lot M3 : la machine retire l'objet qu'on sélectionne
+    if (!got.some((m) => m.t === 'sel' && m.by === A.id)) L.error('server-select-silent', where, 'la sélection n’a produit ni propriétaire (sel) ni refus (deny) : le serveur ne répond pas');
+    i = B.mark(); B.send({ t: 'select', id: oid }); await B.barrier();
+    i = A.mark(); A.send({ t: 'deselect', id: oid }); await A.barrier();
+    if (gone()) return done({ class: cid, object: oid, select: 'ok', despawned: 'deselect' });   // lot M3 : objet jeté quand on le lâche
+    A.send({ t: 'select', id: oid }); await A.barrier();
+    look3d(A.since(start), before);
+    await A.close();   // le joueur part en tenant l’objet : le serveur doit le libérer
+    const freed = await waitFor(async () => { const s = await stateOf(port); const o = s.objects.find((x) => x.id === oid); return !o || o.sel === null; }, 3000, 100);
+    if (!freed) L.error('server-leave-keeps', where, 'après le départ du joueur qui le tenait, l’objet reste tenu par un absent', 'une transition « user.leave » doit libérer l’objet');
+    rows.push({ class: cid, object: oid, select: 'ok', leaveFrees: !!freed });
+    A = new SimClient(port, { name: 'BancA' }); await A.ready;
+  };
   try {
-    for (const [cid, oid] of withMachine.slice(0, 6)) {
-      const where = `serveur éphémère — classe ${cid}, objet ${oid}`;
-      let i = A.mark();
-      A.send({ t: 'select', id: oid }); await A.barrier();
-      const got = A.since(i);
-      const deny = got.find((m) => m.t === 'deny');
-      if (deny) { L.error('server-select-denied', where, `la sélection d’un objet libre est refusée par le serveur (${deny.reason})`, 'vérifiez les gardes de la machine et les droits du rôle'); rows.push({ class: cid, select: `deny:${deny.reason}` }); continue; }
-      if (!got.some((m) => m.t === 'sel' && m.by === A.id)) L.error('server-select-silent', where, 'la sélection n’a produit ni propriétaire (sel) ni refus (deny) : le serveur ne répond pas');
-      i = B.mark(); B.send({ t: 'select', id: oid }); await B.barrier();
-      i = A.mark(); A.send({ t: 'deselect', id: oid }); await A.barrier();
-      A.send({ t: 'select', id: oid }); await A.barrier();
-      await A.close();   // le joueur part en tenant l’objet : le serveur doit le libérer
-      const freed = await waitFor(async () => { const s = await stateOf(port); const o = s.objects.find((x) => x.id === oid); return o && o.sel === null; }, 3000, 100);
-      if (!freed) L.error('server-leave-keeps', where, 'après le départ du joueur qui le tenait, l’objet reste tenu par un absent', 'une transition « user.leave » doit libérer l’objet');
-      rows.push({ class: cid, object: oid, select: 'ok', leaveFrees: !!freed });
-      A = new SimClient(port, { name: 'BancA' }); await A.ready;
+    for (const [cid, oid] of withMachine.slice(0, 6)) await playOne(cid, oid);
+    // lot M3 : les classes à machine absentes de la scène mais apparues par spawn pendant le banc sont jouées à leur tour
+    for (const a of seen3d.added) {
+      if (played.size >= 8 || !a.classId || played.has(a.classId) || !ctx.domain.classOf(a.classId).machine || seen3d.removed.includes(a.id)) continue;
+      await playOne(a.classId, a.id);
     }
   } finally { await A.close().catch(() => {}); await B.close().catch(() => {}); }
+  const n3d = seen3d.added.length + seen3d.removed.length + seen3d.moved.size + seen3d.clips.size;
+  if (n3d) L.info('actions-3d-observed', 'serveur éphémère', `actions 3D vues par un joueur : ${plural(seen3d.added.length, 'apparition')} (spawn), ${plural(seen3d.removed.length, 'disparition')} (despawn), ${plural(seen3d.moved.size, 'objet')} déplacé(s) (move), ${plural(seen3d.clips.size, 'clip')} changé(s) (playClip)`);
   void admin;
   // ce que le serveur éphémère a journalisé d’anormal pendant le banc
   const s1 = await stateOf(port);
   const logs = (s1.logs ?? []).filter((e) => (e.level === 'error' || e.level === 'warn') && ['behavior', 'activity', 'agent', 'server'].includes(e.cat));
   const seen = new Set();
   for (const e of logs) { if (seen.has(e.msg)) continue; seen.add(e.msg); (e.level === 'error' ? L.error : L.warn).call(L, 'server-log', `journal du serveur éphémère [${e.cat}]`, e.msg.slice(0, 300), 'avertissement émis par le moteur pendant le banc'); }
-  L.data.dynamic = { server: rows, note: `protocole réel joué sur ${plural(rows.length, 'objet')} (une classe à machine chacun)` };
+  L.data.dynamic = { server: rows, note: `protocole réel joué sur ${plural(rows.length, 'objet')} (une classe à machine chacun)`, ...(n3d ? { actions3d: { added: seen3d.added.length, removed: seen3d.removed.length, moved: seen3d.moved.size, clips: seen3d.clips.size } } : {}) };
 }
 
 /**

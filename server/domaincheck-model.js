@@ -13,6 +13,8 @@ import { candidateValues } from './agents.js';
 import { mulberry32, hash32 } from '../public/js/prng.js';
 import { resolveClass, parseStepAction, setPropValue, getPropValue, checkValue, ROLE, resolvedDevices, unreachableRoles, hasDeviceInteraction, INTERACTION_KEYS_BY_DEVICE, REPRESENTATION_KEYS_BY_DEVICE, stepNeeds, mergeNeeds, deviceFitness, heldFromDevice } from '../public/js/metamodel.js';
 import { KINDS as DEVICE_KINDS, capsFor, kindLabel, simulatedDevice, simulatedLocomotion } from '../public/js/system.js';
+import { IMPLEMENTED_ACTIONS, ACTIONS_3D } from '../public/js/metamodel.js';
+import { LIMITS as WORLD_LIMITS } from '../public/js/shared.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -28,6 +30,54 @@ const HARD_REASONS = new Set(['cascade-limit', 'event-limit', 'budget', 'action-
 
 const playerRoleIds = (obtainable) => obtainable.filter((o) => ![ROLE.ADMIN, ROLE.MONITOR, ROLE.METAADMIN].includes(o.id)).map((o) => o.id);
 
+/* ================================================================================================ ACTIONS 3D (lot M3) */
+/** Les classes qu'une machine ACTIVE fait apparaître (spawn). */
+function spawnedClasses(model) {
+  const out = new Set();
+  for (const m of model.machines) if (m.status === 'active') forEachAction(m, (a) => { if (a.kind === 'spawn' && typeof a.class === 'string') out.add(a.class); });
+  return out;
+}
+
+/**
+ * Lot M3 : actions 3D des machines actives (move, spawn, despawn, playClip). Ce que l'on peut savoir SANS exécuter : une coordonnée absolue littérale hors
+ * du monde (l'action échouera toujours : erreur) ; des objets créés que rien ne retire (accumulation jusqu'au maximum du monde) ; un spawn sur le temps sans
+ * garde ; un clip demandé à une classe qui n'est pas un modèle animé (l'action échouera et annulera tout le dispatch).
+ */
+function check3d(model, concrete, L) {
+  const used = new Map();
+  let anyDespawn = false;
+  for (const m of model.machines) {
+    if (m.status !== 'active') continue;
+    const users = concrete.filter((k) => k.machine === m.id);
+    const count = {};
+    const visit = (a, where, on = null, guarded = false) => {
+      if (!ACTIONS_3D[a.kind]) return;
+      count[a.kind] = (count[a.kind] ?? 0) + 1;
+      if (a.kind === 'despawn') anyDespawn = true;
+      if (a.kind === 'move' && a.relative !== true) {
+        ['x', 'y', 'z'].forEach((k, i) => {
+          const v = a[k];
+          if (typeof v !== 'number') return;
+          const out = i === 1 ? v < WORLD_LIMITS.yMin || v > WORLD_LIMITS.yMax : Math.abs(v) > WORLD_LIMITS.xz;
+          if (out) L.error('move-out-of-world', `machine ${m.id} ${where}`, `move : ${k} = ${v} est hors du monde : l’action échouera toujours (et annulera l’événement entier)`, `bornes : |x|, |z| ≤ ${WORLD_LIMITS.xz}, ${WORLD_LIMITS.yMin} ≤ y ≤ ${WORLD_LIMITS.yMax}`);
+        });
+      }
+      if (a.kind === 'spawn' && on === 'time' && !guarded) L.warn('spawn-on-time', `machine ${m.id} ${where}`, 'spawn à chaque événement « time » sans garde : un objet de plus à chaque pas de la minuterie, jusqu’au maximum du monde', 'ajoutez une garde (ex. event.elapsed >= 10) ou un état qui ne reboucle pas');
+      if (a.kind === 'playClip' && a.target === undefined && users.length) {
+        const bad = users.filter((k) => k.representation?.kind !== 'model' || k.representation?.category !== 'animated').map((k) => k.id);
+        if (bad.length) L.warn('clip-not-animated', `machine ${m.id} ${where}`, `playClip sur self, mais ${bad.join(', ')} n’est pas un modèle animé (representation.kind « model », category « animated ») : l’action échouera et annulera l’événement entier`, 'donnez à la classe un modèle animé, ou visez un autre objet (target)');
+      }
+    };
+    m.states.forEach((s) => { s.onEnter.forEach((a, j) => visit(a, `état « ${s.name} » onEnter[${j}]`)); s.onExit.forEach((a, j) => visit(a, `état « ${s.name} » onExit[${j}]`)); });
+    m.transitions.forEach((t, i) => t.effect.forEach((a, j) => visit(a, `transitions[${i}] ${t.from}→${t.to} sur ${t.on} effect[${j}]`, t.on, !!t.guard)));
+    if (Object.keys(count).length) used.set(m.id, count);
+  }
+  if (!used.size) return;
+  const spawned = spawnedClasses(model);
+  if (spawned.size && !anyDespawn) L.warn('spawn-never-removed', `classes ${[...spawned].join(', ')}`, 'des machines font apparaître ces objets (spawn) mais aucune machine ne retire jamais d’objet (despawn) : ils s’accumulent jusqu’au maximum du monde (200 objets), puis spawn échoue', 'ajoutez un despawn (objet jeté, consommé, expiré…) ou bornez le nombre d’apparitions par une garde');
+  L.info('actions-3d', 'machines', `actions 3D (lot M3) : ${[...used].map(([id, c]) => `${id} (${Object.entries(c).map(([k, n]) => `${k} ×${n}`).join(', ')})`).join(' ; ')} — elles modifient la scène pour tous les joueurs ; un échec annule tout l’événement`);
+}
+
 /* ================================================================================================ COMPORTEMENTS */
 export function checkBehaviors(ctx, L, h) {
   if (!ctx.model) return L.skip('non exécutée : la structure est invalide');
@@ -41,8 +91,9 @@ export function checkBehaviors(ctx, L, h) {
   // 1) les machines actives doivent compiler (une machine invalide arrête le serveur au chargement)
   try { compileMachines(model, null); } catch (e) {
     if (!(e instanceof DomainError)) throw e;
-    for (const er of e.errors) L.error('compile-failed', `${er.path ?? ''}`.trim() || 'machines', er.msg, 'une machine active n’accepte que des actions exécutables (setProperty, notify, setPresentation, sendSignal, startMachine, opaque nommée, refuse)');
+    for (const er of e.errors) L.error('compile-failed', `${er.path ?? ''}`.trim() || 'machines', er.msg, `une machine active n’accepte que des actions exécutables (${IMPLEMENTED_ACTIONS.join(', ')} ; opaque : une action nommée)`);
   }
+  check3d(model, concrete, L);   // lot M3
   for (const w of ctx.structureWarnings ?? []) if (/^machines\[/.test(w.path ?? '')) L.warn('reference', `machines ${w.path}`, w.msg, 'coquille probable : vérifiez le nom cité (aussi signalé par la structure)');
 
   // 2) qui utilise quelle machine ; quels signaux peut-on envoyer ?
@@ -138,7 +189,8 @@ function simulateBehaviors(ctx, L, h) {
       const probe = World.candidate(domain, { checkConstraints: false });   // lot M1 : une scène qui viole une contrainte imposée est signalée par la couche « instanciation »
       const pick = [...probe.objects.values()].filter((o) => usedBy.some((k) => (domain.classOf(o.classId).chain ?? []).includes(k.id) || k.id === o.classId)).sort((a, b) => (b.selectable !== false) - (a.selectable !== false)).slice(0, SIM.instances);
       for (const o of pick) { rec.targets.push(o.id); playClass(domain, m, o.id, sentNames, rec, L, seen); }
-      if (!pick.length) L.info('sim-no-instance', `machine ${m.id}`, 'aucune instance de ses classes dans la scène : la machine n’est pas simulée sur un objet (elle n’est jamais exécutée telle quelle)');
+      const spawned = usedBy.filter((k) => spawnedClasses(domain.model).has(k.id)).map((k) => k.id);   // lot M3 : ses objets n'apparaissent que par spawn
+      if (!pick.length) L.info('sim-no-instance', `machine ${m.id}`, spawned.length ? `aucune instance de ses classes dans la scène : ses objets (${spawned.join(', ')}) n’apparaissent que par spawn ; la machine est jouée sur le serveur éphémère` : 'aucune instance de ses classes dans la scène : la machine n’est pas simulée sur un objet (elle n’est jamais exécutée telle quelle)');
     }
     // (b) machine d’agent : entité hébergée, signaux du moteur d’agents
     if (agentBehaviors.has(m.id)) { rec.targets.push('(agent)'); playAgent(domain, m, rec, L, seen); }

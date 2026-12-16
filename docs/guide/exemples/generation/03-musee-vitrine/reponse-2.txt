@@ -1,6 +1,6 @@
 [RÉPONSE ENREGISTRÉE — écrite à la main pendant le lot G pour exercer llm-check ; ce n’est PAS la sortie d’un vrai modèle de langage.]
 
-Version corrigée (garde réécrite, action « playClip » remplacée par l’action enregistrée « increment », état « Ouverte ») :
+Version corrigée (garde réécrite, action « grant » (non exécutable) remplacée par l’action enregistrée « increment », état « Ouverte ») :
 ```json
 {
   "format": "xr-vem-domain", "version": 1, "id": "musee", "name": "Salle de musée",

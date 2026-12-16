@@ -157,6 +157,8 @@ export function sanitizeAnim(input, base = defaultAnim()) {
     pulse: part('pulse', { amp: [0, 0.9], freq: [0, 5] }),
     clip: str(i.clip ?? base.clip, 60),
     phase: clampNum(i.phase ?? base.phase, 0, Math.PI * 2, base.phase),
+    // lot M3 (playClip once) : clip joué UNE fois depuis `clipAt` (ms, horloge du serveur) ; champs présents seulement dans ce cas (format d'avant inchangé)
+    ...(i.once === true && typeof i.clip === 'string' && i.clip && Number.isFinite(i.clipAt) && i.clipAt > 0 && i.clipAt < 1e14 ? { once: true, clipAt: Math.round(i.clipAt) } : {}),
   };
 }
 

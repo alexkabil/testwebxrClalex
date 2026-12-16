@@ -12,7 +12,7 @@
       "description": "Ouvre ou referme la vitrine à chaque sélection.",
       "states": [
         { "name": "Fermee", "onEnter": [ { "kind": "setPresentation", "emphasis": null } ] },
-        { "name": "Ouverte", "onEnter": [ { "kind": "notify", "to": "event.user", "text": "La vitrine est ouverte." }, { "kind": "playClip", "clip": "ouverture" } ] }
+        { "name": "Ouverte", "onEnter": [ { "kind": "notify", "to": "event.user", "text": "La vitrine est ouverte." }, { "kind": "grant", "role": "Visiteur" } ] }
       ],
       "transitions": [
         { "from": "Fermee", "to": "Ouvert", "on": "user.select", "guard": "self.ouvertures >= 0 && event.user != null", "effect": [] },

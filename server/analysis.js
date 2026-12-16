@@ -419,6 +419,37 @@ export function procedureStats(events, defs, endTs, nameOf = (r) => r.id) {
 
 /* ------------------------------------------------------------------ ensemble */
 /** Analyse complète d'un enregistrement (voir parseRecording). */
+/**
+ * Lot M3 : actions 3D exécutées par les machines (événements `scene` de cause « model » : add = spawn, remove = despawn, move, clip = playClip).
+ * @returns {null|{spawn:number, despawn:number, move:number, clip:number, byClass:object, byObject:object[]}} null quand l'enregistrement n'en contient pas
+ */
+export function modelActionStats(events, labelOf = (id) => id) {
+  const list = events.filter((e) => e.e === 'scene' && e.cause === 'model');
+  if (!list.length) return null;
+  const KIND = { add: 'spawn', remove: 'despawn', move: 'move', clip: 'clip' };
+  const out = { spawn: 0, despawn: 0, move: 0, clip: 0, byClass: {}, byObject: [] };
+  const classOf = new Map(), per = new Map();
+  for (const e of list) {
+    const k = KIND[e.op];
+    if (!k || typeof e.id !== 'string') continue;
+    out[k]++;
+    if (e.op === 'add' && e.classId) { classOf.set(e.id, e.classId); out.byClass[e.classId] = (out.byClass[e.classId] ?? 0) + 1; }
+    const o = per.get(e.id) ?? { id: e.id, label: null, spawn: 0, despawn: 0, move: 0, clip: 0 };
+    o[k]++;
+    per.set(e.id, o);
+  }
+  // durée de vie des objets apparus puis retirés pendant la session
+  const born = new Map(list.filter((e) => e.op === 'add').map((e) => [e.id, e.ts]));
+  for (const o of per.values()) {
+    o.label = labelOf(o.id);
+    if (classOf.has(o.id)) o.classId = classOf.get(o.id);
+    const gone = list.find((e) => e.op === 'remove' && e.id === o.id);
+    if (born.has(o.id) && gone) o.lifeSec = round((gone.ts - born.get(o.id)) / 1000, 2);
+  }
+  out.byObject = [...per.values()].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  return out;
+}
+
 export function analyze(rec, opts = {}) {
   let events = rec.events;
   // lot 3 : les sessions de test (billet « jouer en tant que ») portent `test: true` dans leur événement join ; `opts.excludeTest` les écarte de l'analyse
@@ -484,6 +515,7 @@ export function analyze(rec, opts = {}) {
   out.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 
   const objects = selectedObjectsOccurrence(perUserSelections);
+  const modelActions = modelActionStats(events, labelOf);   // lot M3 : null sans action 3D des machines
   const proc = procedureStats(events, rec.procedures, endTs, (r) => (users.get(r.id)?.name ?? r.id));   // phase 3 : null sans procédure
   const byDevice = hasSystem ? deviceStats(out, events, startTs, endTs, proc, opts) : null;   // lot A : null sans information d'appareil
   if (proc) {
@@ -513,6 +545,7 @@ export function analyze(rec, opts = {}) {
     ...(proc ? { procedures: proc } : {}),
     ...(byDevice ? { byDevice } : {}),   // lot A : par classe d'appareil et par mode (absent sans information d'appareil)
     ...(domainChanges.length ? { domainChanges } : {}),   // lot 1 : changements de domaine pendant la session (absent sinon)
+    ...(modelActions ? { modelActions } : {}),   // lot M3 : actions 3D des machines (absent sinon)
     ...(out.some((u) => u.kind === 'agent') ? { agents: agentStats(out, proc, events, endTs, opts) } : {}),
   };
 }

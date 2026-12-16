@@ -21,7 +21,7 @@ Ils sont dans le dossier `domains/` :
 | `domains/monde-agents` | 9 classes · 24 objets · 1 procédure · **3 agents** · 1 générateur | comparer humains et agents ([chapitre 7b](07b-humains-et-agents.md)) |
 | `domains/anneaux-genere` | 5 classes · 24 objets · 1 procédure · 1 générateur | environnement **généré** à partir d’une graine ([chapitre 7c](07c-environnement-reproductible.md)) |
 
-Et, pour ce guide, dans `docs/guide/exemples/` : `labo` (domaine minimal écrit à la main, section 4), `labo-visite` (le même, avec des droits trop restreints : [chapitre 7d](07d-tester-un-domaine.md)), `labo-contraintes` (le même, avec une contrainte **imposée** : section 4, « Imposer une contrainte »), `labo-procedure` (le même, avec une procédure **imposée** : section 4, « Imposer une procédure »).
+Et, pour ce guide, dans `docs/guide/exemples/` : `labo` (domaine minimal écrit à la main, section 4), `labo-visite` (le même, avec des droits trop restreints : [chapitre 7d](07d-tester-un-domaine.md)), `labo-contraintes` (le même, avec une contrainte **imposée** : section 4, « Imposer une contrainte »), `labo-procedure` (le même, avec une procédure **imposée** : section 4, « Imposer une procédure »), `labo-actions3d` (un tiroir qui glisse, un distributeur, des échantillons jetables : section 4, « Faire bouger la scène »).
 
 ## 2. Démarrer sur un domaine
 
@@ -247,6 +247,40 @@ Alice voit le même message dans son journal (et en bulle dans le casque) ; chaq
 **Attention aux blocages.** L’imposition ne fait que **retirer** des possibilités : la contrainte imposée de la lentille (≤ 25 °C une fois réglée, section précédente) s’applique en plus. Si Alice tient une lentille à 27 °C pendant « Regler », cocher *Réglée* est refusé par la contrainte, et la poser par la procédure : seuls le délai (`timeLimitSec`), l’arrêt de la procédure ou l’administration (qui ramène la température) la débloquent. Donnez toujours un délai à une procédure imposée.
 
 Le banc d’essai ([chapitre 7d](07d-tester-un-domaine.md)) : `npm run bench -- docs/guide/exemples/labo-procedure.xrm.json` donne, dans *Procédures*, « 2 procédures imposées jouée(s) : 2/2 action(s) hors étape refusée(s), 2/2 action(s) attendue(s) acceptée(s), appareil inadapté refusé : 1/1 » ; une étape imposée que personne ne peut faire (rôle jamais affecté, droit manquant…) y est une **erreur** (« enforced-dead-end »).
+
+### Faire bouger la scène (actions 3D des machines)
+
+Une machine active peut **déplacer** un objet (`move`), en **faire apparaître** un (`spawn`), en **faire disparaître** un (`despawn`) et **jouer un clip** d’un modèle animé (`playClip`) — lot M3, détail : [docs/09](../09-comportements-et-contraintes.md) § 10. Exemple livré `docs/guide/exemples/labo-actions3d.xrm.json` : tenir la poignée du *Tiroir* le fait glisser de 40 cm, la lâcher le referme ; chaque pression sur le *Distributeur* fait apparaître un *Échantillon* 40 cm au-dessus ; un échantillon lâché est jeté.
+
+```json
+{ "kind": "move", "z": 0.4, "relative": true }
+{ "kind": "spawn", "class": "Echantillon", "y": 0.4, "label": "Échantillon de {{event.user.name}}" }
+{ "kind": "despawn" }
+{ "kind": "playClip", "clip": "Ouvrir", "once": true }
+```
+
+Exemple rejoué (serveur démarré sur ce domaine, données temporaires ; un joueur simulé « Alice » prend et lâche le tiroir, puis le distributeur, puis l’échantillon apparu) :
+
+```text
+[info] [server] Comportements : machine(s) active(s) Glisse, Distribue, Jetable — la sélection est exécutée par le modèle
+[info] [interaction] <Alice> Alice sélectionne Tiroir
+[info] [interaction] <Alice> Alice désélectionne Tiroir
+[info] [behavior] La machine fait apparaître Échantillon de Alice (Echantillon)
+[info] [interaction] <Alice> Alice sélectionne Distributeur
+[info] [interaction] <Alice> Alice désélectionne Distributeur
+[info] [interaction] <Alice> Alice sélectionne Échantillon de Alice
+[info] [behavior] La machine retire Échantillon de Alice
+[info] [interaction] <Alice> Alice désélectionne Échantillon de Alice
+```
+
+Les joueurs reçoivent, dans l’ordre : le tiroir en `[-1, 0.8, -1.6]` puis de nouveau en `[-1, 0.8, -2]` (ils le voient glisser, comme un objet déplacé par l’administration), l’échantillon `obj-2` en `[1, 1.4, -2]`, puis son retrait. Tout est **enregistré** (`scene`, `cause: "model"`) et l’analyse les compte (`modelActions` : apparitions par classe, durée de vie des objets jetés). Le monde sauvegardé garde ce que les machines ont fait.
+
+À savoir :
+
+- Une action 3D qui **échoue** (position hors du monde, cible qui n’est pas un objet, clip demandé à une simple forme, monde plein à 200 objets) annule **tout** l’événement, comme les autres actions ; au plus 8 apparitions et 8 retraits par événement.
+- `playClip` ne vaut que pour un objet **modèle animé** (`representation.kind: "model"`, `category: "animated"`, modèle importé avec ses clips) ; `once: true` le joue une fois chez tous les joueurs au même instant. L’exemple n’en contient pas (il faudrait un modèle importé) : voir la machine de docs/09 § 10.1.
+- Les objets apparus ont **leur machine** dès leur apparition. Une machine qui fait apparaître des objets sans que rien ne les retire les accumule : le banc d’essai le signale (« spawn-never-removed »).
+- Le banc d’essai : `npm run bench -- docs/guide/exemples/labo-actions3d.xrm.json` donne dans *Comportements* « actions 3D vues par un joueur : 2 apparitions (spawn), 1 disparition (despawn), 1 objet déplacé(s) (move), 0 clip changé(s) (playClip) ».
 
 ### Aller plus loin dans l’écriture
 

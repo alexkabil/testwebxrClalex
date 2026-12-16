@@ -253,11 +253,11 @@ w = warnOf(dom({ classes: [{ id: 'C', properties: props }], machines: [machine({
 check(w.length === 0, 'machine qu’aucune classe ne porte : pas de contrôle de self (classes inconnues)');
 
 section('14. Machines actives : actions exécutables seulement');
-r = validateDomain(dom({ machines: [machine({ status: 'active', transitions: [{ from: 'A', to: 'B', on: 'user.select', effect: [{ kind: 'playClip', clip: 'x' }, { kind: 'spawn' }] }] })] }));
-check(!r.ok && err(r, 'machines[0].transitions[0].effect[0].kind', 'pas encore exécutable') && err(r, 'machines[0].transitions[0].effect[1].kind', 'spawn'), 'actions déclarées au M2 mais non exécutables : refusées dans une machine ACTIVE (une erreur par action)', J(r.errors));
+r = validateDomain(dom({ machines: [machine({ status: 'active', transitions: [{ from: 'A', to: 'B', on: 'user.select', effect: [{ kind: 'grant', role: 'x' }, { kind: 'startStep' }] }] })] }));   // lot M3 : playClip et spawn sont devenues exécutables ; grant et startStep ne le sont toujours pas
+check(!r.ok && err(r, 'machines[0].transitions[0].effect[0].kind', 'pas encore exécutable') && err(r, 'machines[0].transitions[0].effect[1].kind', 'startStep'), 'actions déclarées au M2 mais non exécutables : refusées dans une machine ACTIVE (une erreur par action)', J(r.errors));
 r = validateDomain(dom({ machines: [machine({ status: 'declared', transitions: [{ from: 'A', to: 'B', on: 'user.select', effect: [{ kind: 'playClip', clip: 'x' }] }] })] }));
 check(r.ok, 'les mêmes actions dans une machine seulement DÉCLARÉE : acceptées (on décrit, on n’exécute pas)');
-check(J(IMPLEMENTED_ACTIONS) === J(['setProperty', 'notify', 'setPresentation', 'sendSignal', 'startMachine', 'opaque', 'refuse']) && IMPLEMENTED_ACTIONS.every((a) => ACTION_KINDS.includes(a)), 'actions exécutables : setProperty, notify, setPresentation, sendSignal, startMachine, opaque, refuse');
+check(J(IMPLEMENTED_ACTIONS) === J(['setProperty', 'notify', 'setPresentation', 'sendSignal', 'startMachine', 'opaque', 'refuse', 'move', 'spawn', 'despawn', 'playClip']) && IMPLEMENTED_ACTIONS.every((a) => ACTION_KINDS.includes(a)), 'actions exécutables : setProperty, notify, setPresentation, sendSignal, startMachine, opaque, refuse + actions 3D du lot M3 (move, spawn, despawn, playClip)');
 r = validateDomain(dom({ machines: [machine({ status: 'active', transitions: [{ from: 'A', to: 'B', on: 'user.select', effect: [{ kind: 'refuse', reason: 'x' }] }, { from: 'A', to: 'A', on: 'user.deselect', effect: [{ kind: 'refuse', reason: 'x' }, { kind: 'notify', text: 't' }] }] })] }));
 check(err(r, 'machines[0].transitions[0].effect', 'seule action') && err(r, 'machines[0].transitions[1].effect', 'seule action'), '« refuse » : seule action, et reste dans son état (from = to)', J(r.errors));
 r = validateDomain(dom({ machines: [machine({ status: 'active', states: [{ name: 'A', onEnter: [{ kind: 'refuse', reason: 'x' }] }, { name: 'B' }] })] }));

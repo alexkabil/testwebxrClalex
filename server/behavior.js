@@ -18,10 +18,10 @@
 // World.select : { ok:true, changes } | { ok:false, reason, owner? }.
 import { evalExpr, runArg, compileArg, parseExpr, formatError, EXPR_LIMITS } from '../public/js/expr.js';
 import {
-  IMPLEMENTED_ACTIONS, REQUEST_EVENTS, EVENT_KINDS, argMode, checkValue, getPropValue, setPropValue, isActorRef, ID, roleFilterByDevice,
+  ACTIONS_3D, IMPLEMENTED_ACTIONS, REQUEST_EVENTS, EVENT_KINDS, argMode, checkValue, getPropValue, setPropValue, isActorRef, ID, roleFilterByDevice,
 } from '../public/js/metamodel.js';
 import { deviceOf, hasDevice } from '../public/js/system.js';
-import { LEGACY_CLASS } from '../public/js/shared.js';
+import { LEGACY_CLASS, LIMITS as WORLD_LIMITS } from '../public/js/shared.js';
 import { DomainError } from './domain.js';
 import { getAction, hasAction } from './actions.js';
 import { checkConstraints } from './constraints.js';
@@ -36,6 +36,8 @@ export const BEHAVIOR_LIMITS = {
   diagnostics: 50,
   actors: 200,           // acteurs mémorisés (hors utilisateurs connectés)
   payload: 2000,         // taille (JSON) de la charge d'un événement
+  spawns: 8,             // lot M3 : objets créés (spawn) par dispatch — le monde, lui, reste borné par MAX_OBJECTS
+  despawns: 8,           // lot M3 : objets retirés (despawn) par dispatch
 };
 
 /** Événements délivrés à TOUTES les entités qui ont une machine quand on ne vise personne. */
@@ -62,6 +64,7 @@ function compileAction(a, path, errors, ctx) {
   }
   for (const [k, v] of Object.entries(a)) {
     if (k === 'kind') continue;
+    if (ACTIONS_3D[a.kind] && !ACTIONS_3D[a.kind].includes(k)) { bad(`${path}.${k}`, `${a.kind} : argument inconnu (permis : ${ACTIONS_3D[a.kind].join(', ')})`); continue; }   // lot M3
     const mode = argMode(a.kind, k);
     if (mode === 'literal') { out.args[k] = { kind: 'literal', value: v }; continue; }
     if (mode === 'ref' && typeof v !== 'string') { bad(`${path}.${k}`, 'une expression (texte) est attendue, par ex. « self.holder »'); continue; }
@@ -79,6 +82,11 @@ function compileAction(a, path, errors, ctx) {
     case 'sendSignal': need('name', 'nom du signal'); if (typeof a.name !== 'string' || !ID.test(a.name)) bad(`${path}.name`, 'sendSignal : nom de signal invalide (lettre, puis lettres / chiffres / _ / -)'); break;
     case 'startMachine': need('machine', 'identifiant de la machine'); break;
     case 'refuse': need('reason', 'ex. « busy »'); break;
+    // lot M3 : actions 3D
+    case 'move': if (!['x', 'y', 'z'].some((k) => k in out.args)) bad(path, 'move : au moins une coordonnée (x, y ou z) est obligatoire'); break;
+    case 'spawn': need('class', 'classe concrète du domaine'); if (typeof a.class !== 'string' || !ID.test(a.class)) bad(`${path}.class`, 'spawn : identifiant de classe attendu'); else if (ctx.classes && (!ctx.classes.has(a.class) || ctx.classes.get(a.class).abstract)) bad(`${path}.class`, `spawn : « ${a.class} » n’est pas une classe concrète du domaine`); break;
+    case 'playClip': need('clip', 'nom du clip, « * » pour le premier, « » pour arrêter'); break;
+    case 'despawn': break;
     case 'opaque':
       need('name', 'action enregistrée dans server/actions.js');
       if (typeof a.name === 'string' && !hasAction(a.name)) bad(`${path}.name`, `action opaque « ${a.name} » non enregistrée (server/actions.js) : on n’exécute que des actions nommées à l’avance`);
@@ -95,10 +103,11 @@ function compileAction(a, path, errors, ctx) {
 export function compileMachines(model, file = null) {
   const errors = [];
   const out = new Map();
+  const classes = new Map((model?.classes ?? []).map((k) => [k.id, k]));   // lot M3 : la classe d'un spawn est recontrôlée ici (défense en profondeur)
   (model?.machines ?? []).forEach((m, mi) => {
     if (m.status !== 'active') return;
     const base = `machines[${mi}]`;
-    const ctx = { machine: m.id };
+    const ctx = { machine: m.id, classes };
     const states = new Map();
     m.states.forEach((s, si) => states.set(s.name, {
       name: s.name,
@@ -332,7 +341,7 @@ export class BehaviorEngine {
     this.sync();
     if (ev.actor && !known) this.rememberActor(ev.actor);
 
-    const run = { queue: [], undo: [], changes: [], events: 0, steps: 0, actions: 0, refusal: null };
+    const run = { queue: [], undo: [], changes: [], events: 0, steps: 0, actions: 0, refusal: null, spawns: 0, despawns: 0 };
     this.busy = true;
     try {
       const first = this.norm(ev, 0);
@@ -378,8 +387,9 @@ export class BehaviorEngine {
    */
   enforceConstraints(run) {
     if (!this.domain.enforcing) return;
-    const focus = new Set(run.changes.filter((c) => (c.type === 'property' || c.type === 'state') && this.world.objects.has(c.entity)).map((c) => c.entity));
-    if (!focus.size) return;
+    const focus = new Set(run.changes.filter((c) => (c.type === 'property' || c.type === 'state' || c.type === 'spawn') && this.world.objects.has(c.entity)).map((c) => c.entity));
+    const removed = run.changes.some((c) => c.type === 'despawn');   // lot M3 : un retrait ne touche que les contraintes qui lisent `world`
+    if (!focus.size && !removed) return;
     const v = checkConstraints({ enforced: this.domain.enforced, objects: this.world.objects.values(), focus, views: this })[0];
     if (!v) return;
     const err = new Abort('action-failed', v.message);
@@ -478,6 +488,7 @@ export class BehaviorEngine {
     ms.state = tr.to; ms.since = this.now();
     run.undo.push(() => { ms.state = prevState; ms.since = prevSince; });
     for (const a of target.onEnter) this.exec(a, inst, e, ms, run);
+    if (!inst.hosted && !this.world.objects.has(inst.obj.id)) return;   // lot M3 : l'entité s'est retirée elle-même (despawn) : plus d'état à diffuser ni d'événement à livrer
     if (prevState !== tr.to) run.changes.push({ type: 'state', entity: inst.obj.id, machine: mid, from: prevState, to: tr.to, ...(e.actor ? { by: e.actor.id } : {}) });
     run.queue.push(this.norm({ kind: 'state.entered', entity: inst.obj.id, state: tr.to, from: prevState, machine: mid, actor: e.actor }, e.depth + 1));
   }
@@ -532,8 +543,108 @@ export class BehaviorEngine {
         break;
       }
       case 'opaque': this.execOpaque(a, inst, e, ctx, run, val); break;
+      case 'move': this.execMove(a, ctx, e, run, val); break;            // lot M3
+      case 'spawn': this.execSpawn(a, ctx, e, run, val); break;
+      case 'despawn': this.execDespawn(a, ctx, e, run, val); break;
+      case 'playClip': this.execClip(a, ctx, e, run, val); break;
       default: throw new Abort('action-failed', `${a.path} : action « ${a.kind} » non exécutable`);
     }
+  }
+
+  /* --------------------------------------------------------------------------- actions 3D (lot M3) */
+  /** L'objet du MONDE désigné par l'argument `key` (par défaut : self). Une entité hébergée (personne d'un agent) n'est pas un objet de la scène. */
+  worldObjectArg(a, ctx, key, val) {
+    const v = a.args[key] ? val(key) : ctx.self;
+    const o = isObj(v) && typeof v.id === 'string' && !this.hosted.has(v.id) ? this.world.objects.get(v.id) : null;
+    if (!o) throw new Abort('action-failed', `${a.path}.${key} : un objet de la scène est attendu`);
+    return o;
+  }
+
+  /** Position bornée au monde (mêmes bornes que les objets de l'administration), arrondie au millimètre ; hors du monde : l'action échoue. */
+  checkedPos(a, p) {
+    const q = p.map((v) => Math.round(v * 1000) / 1000);
+    const L = WORLD_LIMITS;
+    if (!q.every(Number.isFinite) || Math.abs(q[0]) > L.xz || Math.abs(q[2]) > L.xz || q[1] < L.yMin || q[1] > L.yMax) throw new Abort('action-failed', `${a.path} : position hors du monde (${q.join(', ')}) : |x|, |z| ≤ ${L.xz}, ${L.yMin} ≤ y ≤ ${L.yMax}`);
+    return q;
+  }
+
+  coord(a, k, val) {
+    const v = val(k);
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Abort('action-failed', `${a.path}.${k} : nombre attendu (reçu ${JSON.stringify(v) ?? 'rien'})`);
+    return v;
+  }
+
+  /** `move` : position absolue, ou décalage si `relative: true`. Les clients glissent vers la nouvelle position (comme pour un déplacement par l'administration). */
+  execMove(a, ctx, e, run, val) {
+    const o = this.worldObjectArg(a, ctx, 'target', val);
+    const rel = a.args.relative?.value === true;
+    const p = o.p.slice();
+    ['x', 'y', 'z'].forEach((k, i) => { if (a.args[k]) { const v = this.coord(a, k, val); p[i] = rel ? p[i] + v : v; } });
+    const to = this.checkedPos(a, p);
+    if (sameJson(o.p, to)) return;
+    const old = o.p;
+    o.p = to;
+    run.undo.push(() => { o.p = old; });
+    run.changes.push({ type: 'move', entity: o.id, from: old.slice(), to: to.slice(), ...(e.actor ? { by: e.actor.id } : {}) });
+  }
+
+  /** `spawn` : un objet neuf de la classe CONCRÈTE `class`, à la position de `at` (par défaut self) décalée de x, y, z. Sa machine démarre aussitôt. */
+  execSpawn(a, ctx, e, run, val) {
+    if (++run.spawns > this.limits.spawns) throw new Abort('action-limit', `plus de ${this.limits.spawns} objets créés (spawn) pour un seul dispatch`);
+    const cls = a.args.class.value;
+    const atV = a.args.at ? val('at') : ctx.self;
+    const from = isObj(atV) && typeof atV.id === 'string' ? (this.world.objects.get(atV.id) ?? this.hosted.get(atV.id)) : null;
+    if (!from || !Array.isArray(from.p)) throw new Abort('action-failed', `${a.path}.at : une entité (dont la position sert de repère) est attendue`);
+    const p = from.p.slice();
+    ['x', 'y', 'z'].forEach((k, i) => { if (a.args[k]) p[i] += this.coord(a, k, val); });
+    const pos = this.checkedPos(a, p);
+    const label = a.args.label ? String(val('label') ?? '').trim().slice(0, 60) : '';
+    const n = this.world.nextObj;
+    const r = this.world.addObject({ classId: cls, p: pos, ...(label ? { label } : {}) }, { checkConstraints: false });   // contraintes imposées : contrôlées à la fin du dispatch (enforceConstraints)
+    if (!r.ok) throw new Abort('action-failed', `${a.path} : spawn de « ${cls} » impossible (${r.reason === 'too-many' ? 'le monde a déjà le nombre maximal d’objets' : r.reason})`);
+    const id = r.obj.id, o = this.world.objects.get(id);
+    run.undo.push(() => { this.world.objects.delete(id); if (this.world.nextObj === n + 1) this.world.nextObj = n; });
+    const cm = this.machines.get(this.domain.classOf(cls).machine);
+    if (cm) {
+      this.instances.set(id, { obj: o, classId: cls, machines: new Map([[cm.id, { state: cm.initial, since: this.now() }]]), presentation: {} });
+      run.undo.push(() => { this.instances.delete(id); });
+    }
+    run.changes.push({ type: 'spawn', entity: id, classId: cls, ...(e.actor ? { by: e.actor.id } : {}) });
+  }
+
+  /** `despawn` : retire un objet (par défaut self). Tenu : il est lâché (`heldBy` : qui le tenait AVANT ce dispatch). Les actions suivantes sur lui échouent. */
+  execDespawn(a, ctx, e, run, val) {
+    if (++run.despawns > this.limits.despawns) throw new Abort('action-limit', `plus de ${this.limits.despawns} objets retirés (despawn) pour un seul dispatch`);
+    const o = this.worldObjectArg(a, ctx, 'target', val);
+    const objs = this.world.objects;
+    const idx = [...objs.keys()].indexOf(o.id);
+    const inst = this.instances.get(o.id), view = this.views.get(o.id);
+    const takenNow = run.changes.some((c) => c.type === 'property' && c.property === 'holder' && c.entity === o.id);   // propriétaire changé PENDANT ce dispatch (pris ou lâché) : la sélection est déjà enregistrée par ce changement
+    objs.delete(o.id); this.instances.delete(o.id); this.views.delete(o.id);
+    run.undo.push(() => {
+      const list = [...objs]; list.splice(idx, 0, [o.id, o]); objs.clear();
+      for (const [k, v] of list) objs.set(k, v);   // même ordre qu'avant (la Map est partagée : on la remet en place sans la remplacer)
+      if (inst) this.instances.set(o.id, inst);
+      if (view) this.views.set(o.id, view);
+    });
+    run.changes.push({ type: 'despawn', entity: o.id, label: o.label, ...(o.sel && !takenNow ? { heldBy: o.sel } : {}), ...(e.actor ? { by: e.actor.id } : {}) });
+  }
+
+  /** `playClip` : joue un clip du modèle (objet `kind: model`, `category: animated`) ; `once` : une fois depuis maintenant, sinon en boucle ; « » arrête. */
+  execClip(a, ctx, e, run, val) {
+    const o = this.worldObjectArg(a, ctx, 'target', val);
+    if (o.kind !== 'model' || o.category !== 'animated') throw new Abort('action-failed', `${a.path} : playClip : « ${o.label} » n’est pas un modèle animé (kind « model », category « animated »)`);
+    const v = val('clip');
+    const clip = v === null || v === undefined ? '' : String(v).trim().slice(0, 60);
+    const once = !!clip && a.args.once?.value === true;
+    const before = o.anim;
+    if (!once && before.clip === clip && !before.once) return;
+    const next = { ...before, clip };
+    delete next.once; delete next.clipAt;
+    if (once) { next.once = true; next.clipAt = this.now(); }   // horloge du serveur (ms) : tous les clients jouent le clip depuis le même instant
+    o.anim = next;
+    run.undo.push(() => { o.anim = before; });
+    run.changes.push({ type: 'clip', entity: o.id, clip, ...(once ? { once: true } : {}), ...(e.actor ? { by: e.actor.id } : {}) });
   }
 
   /** Instance « à la demande » pour une entité sans machine de classe (cible d'un startMachine). */

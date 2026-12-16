@@ -146,7 +146,7 @@ Rattachement d'une machine à une classe (premier qui s'applique) : étiquette `
 | `effect`, `entry`, `exit` : `OpaqueBehavior` | `effect[]` / `onEnter[]` / `onExit[]` |
 
 **Convention des actions** (une par ligne du corps de l'`OpaqueBehavior`) : `genre clé=valeur clé=valeur…` où `genre` est une action de XR-VEM (`setProperty`, `notify`, `setPresentation`…),
-les textes sont entre guillemets JSON (`text="bonjour \"monde\""`), les nombres, `true`, `false` et `null` sans guillemets. Exemple :
+les textes sont entre guillemets JSON (`text="bonjour \"monde\""`), les nombres, `true`, `false` et `null` sans guillemets. Les actions 3D du lot M3 suivent la même convention (`move z=0.4 relative=true`, `spawn class="Echantillon" y=0.4`, `despawn`, `playClip clip="Ouvrir" once=true`) : aller-retour identique, testé ([09 § 10](09-comportements-et-contraintes.md)). Exemple :
 
 ```text
 setProperty target="self.etat" value="EnSortie"

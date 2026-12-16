@@ -155,6 +155,26 @@ function onBehaviorChanges(changes) {
         rec.record({ e: 'prop', obj: c.entity, key: c.property, value: c.to });
         dirty = true;
       }
+    } else if (c.type === 'move' || c.type === 'clip') {
+      // lot M3 : la machine déplace un objet ou joue un clip de son modèle → même message qu'une mise à jour par l'administration
+      const o = world.objects.get(c.entity);
+      if (o) toPlayers({ t: 'objUpdate', obj: world.publicObject(o) });
+      rec.record(c.type === 'move' ? { e: 'scene', op: 'move', id: c.entity, p: c.to, cause: 'model', ...(c.by ? { by: c.by } : {}) } : { e: 'scene', op: 'clip', id: c.entity, clip: c.clip, ...(c.once ? { once: true } : {}), cause: 'model', ...(c.by ? { by: c.by } : {}) });
+      dirty = true;
+    } else if (c.type === 'spawn') {
+      const o = world.objects.get(c.entity);
+      if (o) {
+        toPlayers({ t: 'objAdd', obj: world.publicObject(o) });
+        rec.record({ e: 'scene', op: 'add', id: o.id, label: o.label, p: o.p, classId: c.classId, cause: 'model', ...(c.by ? { by: c.by } : {}) });
+        slog('info', 'behavior', `La machine fait apparaître ${o.label} (${c.classId})`);
+      }
+      dirty = true;
+    } else if (c.type === 'despawn') {
+      toPlayers({ t: 'objRemove', id: c.entity });
+      if (c.heldBy) rec.record({ e: 'deselect', uid: c.heldBy, obj: c.entity, cause: 'despawn' });   // l'analyse clôt la sélection de celui qui le tenait
+      rec.record({ e: 'scene', op: 'remove', id: c.entity, cause: 'model', ...(c.by ? { by: c.by } : {}) });
+      slog('info', 'behavior', `La machine retire ${c.label ?? c.entity}`);
+      dirty = true;
     }
   }
   for (const m of estates.values()) toPlayers(m);
@@ -507,7 +527,11 @@ function handleClientMessage(conn, msg) {
       if (!procedureGate(user, conn, 'select', { kind: 'user.select', entity: msg.id, actor: world.actorOf(user.id) })) return;   // lot M2 : procédure imposée
       const o = world.objects.get(msg.id);
       const r = behavior?.handles(msg.id, 'user.select') ? modelRequest('user.select', user, msg.id) : world.select(user.id, msg.id);
-      if (r.ok) {
+      if (r.ok && !world.objects.has(msg.id)) {
+        // lot M3 : la machine a retiré l'objet en réponse à la sélection (despawn) : il n'y a plus rien à tenir (objRemove déjà diffusé)
+        slog('info', 'interaction', `${user.name} sélectionne ${o.label}, que la machine retire`, user, { pub: true });
+        if (activity) track(() => activity.notify({ kind: 'user.select', entity: msg.id, actor: world.actorOf(user.id) }));
+      } else if (r.ok) {
         // `prev` : l'ancien propriétaire (mode « takeover », le dernier qui sélectionne prend l'objet) : son client est prévenu
         broadcast({ t: 'sel', id: msg.id, by: user.id, prev: r.prev });
         if (r.prev) rec.record({ e: 'deselect', uid: r.prev, obj: msg.id, cause: 'takeover', by: user.id });   // l'analyse clôt SA sélection

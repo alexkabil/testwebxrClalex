@@ -1269,3 +1269,37 @@ L'affichage du refus côté joueur (journal, bulle en casque) et le message dans
 ### 28.3 Non vérifié
 
 Le message de refus côté joueur (journal, bulle en casque) et dans le monitoring n'a été vu **ni dans un navigateur ni dans un casque** (vérifié par les messages du protocole seulement). Les refus d'un joueur réel sur une étape exigeant un casque n'ont été joués qu'avec des appareils **déclarés** par des clients simulés. Coût du contrôle sous charge (beaucoup d'exécutions individuelles en parallèle) non mesuré. Agents réactifs (machines `agentSelect`) refusés par une procédure : couverts par la même règle que les agents à but, non testés à part.
+
+## 29. Lot M3 : réalisé et écarts (actions 3D des machines)
+
+**Les actions 3D décrites par le M2 depuis la phase 1 (`move`, `spawn`, `despawn`, `playClip`), refusées jusqu'ici dans une machine active, s'exécutent. L'opt-in est la déclaration de l'action dans une machine active (avant : erreur de chargement) : un domaine qui ne les utilise pas se comporte à l'identique.** Description complète : [09](09-comportements-et-contraintes.md) § 10 ; guide : [chapitre 5](guide/05-environnements-domaines.md) (« Faire bouger la scène »).
+
+### 29.1 Ce qui a été fait
+
+| Élément | Où | Contenu |
+|---|---|---|
+| M2 | `public/js/metamodel.js` | `IMPLEMENTED_ACTIONS` + `move`, `spawn`, `despawn`, `playClip` ; `ACTIONS_3D` (arguments permis de chacune) et `ARG_MODES` ; dans une machine **active** : argument inconnu, coordonnée manquante, `class` absente / inconnue / abstraite, `clip` absent, `relative` / `once` non booléens = erreurs avec chemin ; une machine seulement déclarée reste libre (comme avant) |
+| Moteur | `server/behavior.js` | `execMove` (absolu / relatif, borné aux limites des objets, arrondi au mm), `execSpawn` (`World.addObject` de la classe, à la position de `at` décalée, libellé à gabarit, instance de machine démarrée), `execDespawn` (objet, instance et vue retirés ; `heldBy` si tenu avant l'événement), `execClip` (modèle animé seulement ; `once` + `clipAt`) ; annulation exacte (identifiant rendu, ordre de la scène rétabli) ; bornes `spawns` / `despawns` (8) par dispatch ; une entité qui se retire n'émet plus d'état ; `compileMachines` recontrôle arguments et classe ; contraintes imposées (M1) contrôlées sur l'objet apparu et, après un retrait, celles qui lisent `world` |
+| Serveur | `server/index.js` | `objUpdate` (move, clip), `objAdd` (spawn), `objRemove` (despawn) ; enregistrement `scene` (`op` add / remove / move / clip, `cause: "model"`, `by`) et `deselect` `cause: "despawn"` pour le détenteur ; journal (catégorie `behavior`) ; sauvegarde du monde ; sélection d'un objet retiré par la machine : ni `sel` ni enregistrement de sélection |
+| Client | `public/js/shared.js`, `scene.js`, `main.js` | `sanitizeAnim` garde `once` / `clipAt` valides (absents sinon : format d'avant) ; clip joué une fois depuis `clipAt` (heure du serveur) puis figé ; le glissement d'un `move` est celui qui existait pour l'administration |
+| Analyse | `server/analysis.js` | `modelActionStats` / `modelActions` (seulement si présent) : nombres, apparitions par classe, durée de vie par objet |
+| Banc d'essai | `server/domaincheck-model.js`, `server/bench.js` | statique : `move-out-of-world` (erreur), `spawn-never-removed`, `spawn-on-time`, `clip-not-animated` (avertissements), `actions-3d` (information) ; dynamique : objet retiré pendant le scénario, classes apparues jouées à leur tour, bilan `actions-3d-observed` |
+| Génération assistée | `tools/llm-prompt.mjs` | la consigne liste les arguments permis des actions 3D (le schéma et la liste des actions exécutables en dérivent déjà) |
+| XMI | — | rien à changer : une action est une ligne `kind clé=valeur` ; aller-retour des quatre actions testé |
+| Exemple | `docs/guide/exemples/labo-actions3d.xrm.json` / `.xrs.json` | tiroir qui glisse (`move`), distributeur (`spawn`), échantillon jeté (`despawn`) ; banc ✔ « 2 apparitions (spawn), 1 disparition (despawn), 1 objet déplacé(s) (move) » |
+| Tests | `test/actions3d.test.mjs` (**54**), `test/actions3d-e2e.test.mjs` (**25**, relancé 3 fois) | `npm test` passe à 48 suites ; `npm run test:actions3d` ; sans le code du lot (copie de l'arbre d'avant avec les seuls nouveaux tests et l'exemple) : la suite unitaire s'arrête à l'import ; avec le seul méta-modèle du lot, 20 échecs sur les 35 premières vérifications avant l'exception (les 14 qui passent sont la validation, c'est-à-dire le méta-modèle fourni, plus un refus attendu) ; e2e : 23 échecs sur 25 (passent : tenir un objet, aucune couche du banc en erreur) |
+
+### 29.2 Décisions et écarts
+
+- **Opt-in** : aucune clé nouvelle ; c'est l'usage de l'action dans une machine active, jusqu'ici une erreur de chargement. Aucun domaine qui se chargeait avant ne change.
+- **Trois attentes de tests existants modifiées** (justification : elles affirmaient que ces actions étaient refusées) : `test/behavior.test.mjs` (deux chargements refusés : `playClip`, `spawn`, `despawn` remplacées par `grant`, `revoke`, `startStep`, toujours non exécutables ; le nombre d'actions exécutables passe de 7 à 11) et `test/expr.test.mjs` (§ 14 : même remplacement, liste des actions exécutables). Le jeu d'essai de la génération assistée (`generation/03-musee-vitrine/reponse-1.txt`, écrit à la main) utilisait `playClip` comme exemple d'action non exécutable : remplacée par `grant` (et la phrase de `reponse-2.txt`) ; la mesure `llm-eval` est inchangée (3 erreurs, réparé à l'essai 2).
+- **`move` sans durée** : le saut est lissé par le client comme un déplacement de l'administration ; ni rotation ni échelle.
+- **`spawn` relatif à une entité** (`at`, défaut `self`) plutôt qu'en coordonnées absolues : un distributeur, une graine, un objet qui se divise ; pas de variable pour viser l'objet créé.
+- **Position hors du monde : échec, jamais ramenée** : une coquille se voit (et le banc l'annonce quand la coordonnée est littérale).
+- **`playClip` sur une primitive : échec** (et annulation de l'événement) plutôt qu'ignoré ; le nom du clip n'est pas vérifié (le serveur ne lit pas les modèles).
+- **Sélection d'un objet aussitôt retiré** : requête acceptée sans `sel` ni enregistrement de sélection (rien à tenir) ; seul le retrait est enregistré, avec l'acteur.
+- **Droits** : aucune action de joueur nouvelle ; les actions 3D sont celles du modèle (comme `setProperty`).
+
+### 29.3 Non vérifié
+
+Le **glissement** du tiroir et le **clip joué une fois** n'ont été vus dans **aucun** navigateur ni casque : seuls les messages du protocole sont vérifiés ; aucun modèle importé avec des clips n'a servi (le calcul de l'image d'un clip « une fois » côté client n'est pas testé). Casque, téléphone, tablette jamais essayés. Coût d'une scène remplie par des `spawn` (jusqu'à 200 objets) non mesuré. Un `despawn` pendant une procédure ou par un agent n'a pas été joué à part (même chemin que le retrait par l'administration).
