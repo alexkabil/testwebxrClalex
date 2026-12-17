@@ -801,6 +801,7 @@ const admin = createAdmin({
   get activity() { return activity; },   // les moteurs changent avec le domaine (lot 1) : l'administration les lit à chaque message
   get agents() { return agents; },
   domainHost: () => domainHost,
+  rightsFields: (u) => rightsFields(u),   // droits d'un joueur (actions, rôles inactifs, interaction, rôles effectifs, représentation) : le message `perm` de a:grant les porte comme `welcome`
   sandbox: SANDBOX,
   bench: () => bench,       // lot 3 : banc d'essai (créé plus bas, avec la bibliothèque de domaines)
   tickets: () => tickets,   // lot 3 : billets de session de test

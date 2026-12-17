@@ -187,9 +187,12 @@ export function createAdmin(ctx) {
         if (!u) return err(conn, 'joueur inconnu');
         const r = world.setEditor(msg.uid, !!msg.canEdit);
         if (!r.ok) return err(conn, 'droit impossible (limite de 50 éditeurs ?)');
+        // mêmes champs de droits que `welcome` et que le changement d'appareil (actions, rôles inactifs, interaction, rôles EFFECTIFS, représentation) : sans `effectiveRoles`, l'info-bulle du joueur
+        // ne proposait les propriétés réservées au rôle d'éditeur (`writableBy`) qu'après un rechargement de sa page (défaut trouvé au lot Z3, corrigé ensuite)
         const acts = world.actionsOf(world.actorOf(u.id));   // lot 2 : actions effectives (clé absente = toutes)
         const off = world.inactiveRoles(world.actorOf(u.id));   // lot B : rôles non tenus depuis l'appareil du joueur (absent quand il n'y en a pas)
-        send(u.conn, { t: 'perm', canEdit: world.isEditor(u), roles: world.rolesOf(u), ...(acts ? { actions: acts } : {}), ...(off.length ? { inactiveRoles: off } : {}) });
+        const rights = ctx.rightsFields ? ctx.rightsFields(u) : { ...(acts ? { actions: acts } : {}), ...(off.length ? { inactiveRoles: off } : {}) };
+        send(u.conn, { t: 'perm', canEdit: world.isEditor(u), roles: world.rolesOf(u), ...rights });
         slog('info', 'admin', `${u.name} ${world.isEditor(u) ? 'devient' : 'n’est plus'} éditeur`);
         changed();
         break;

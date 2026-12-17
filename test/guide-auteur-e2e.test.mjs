@@ -67,8 +67,11 @@ try {
   await Promise.all([alex.ready, camille.ready]);
   admin.send(J({ t: 'a:grant', uid: camille.welcome.id, canEdit: true }));
   await sleep(400);
+  const perm = camille.msgs.find((m) => m.t === 'perm');
+  check(perm?.canEdit === true && J(perm.effectiveRoles) === J(['Participant', 'Editeur', 'Formateur']), 'le droit d’éditeur donné EN DIRECT : le message « perm » porte les rôles effectifs (Formateur), l’info-bulle de Camille propose tout de suite « Validé »', J(perm));
+  check(J(alex.msgs.filter((m) => m.t === 'perm')) === '[]', 'Alex, lui, ne reçoit aucun message de droits', J(alex.msgs.filter((m) => m.t === 'perm')));
   check(J(alex.welcome.roles) === J(['Participant']) && alex.welcome.actions.length === 8 && !alex.welcome.actions.includes('addObject'), 'Alex : rôle Participant, 8 actions permises, pas d’ajout d’objet', J(alex.welcome.actions));
-  // le droit d’éditeur est donné EN DIRECT : le serveur accepte tout de suite ce que permet le rôle Formateur ; le client, lui, ne connaît ses rôles effectifs qu’à la (re)connexion (défaut relevé au chapitre 10 du guide)
+  // le droit d’éditeur est mémorisé : à la reconnexion, Camille le retrouve
   camille.close(); await sleep(300);
   const camille2 = new Joueur('Camille'); await camille2.ready;
   check(camille2.welcome.canEdit === true && camille2.welcome.actions === undefined && J(camille2.welcome.effectiveRoles) === J(['Participant', 'Editeur', 'Formateur']), 'Camille, à la reconnexion : droit d’éditeur gardé, rôle Formateur venu de l’affectation « editor », sans liste d’actions (tout permis)', J([camille2.welcome.canEdit, camille2.welcome.actions, camille2.welcome.effectiveRoles]));
