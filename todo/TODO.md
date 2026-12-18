@@ -3,7 +3,7 @@
 Ce dossier garde la trace des développements **volontairement non faits pour l'instant**, avec de quoi les reprendre sans repartir de zéro. Il complète
 [docs/13-resume-des-phases.md](../docs/13-resume-des-phases.md) (ce qui est fait) et [docs/06-metamodele-mascaret.md](../docs/06-metamodele-mascaret.md) (la conception).
 
-Dernière mise à jour : 2026-12-16 (lots A, B, C, D, E, G, M1, M2, M3, 2, 3, Z, « correctifs » et Z2 réalisés).
+Dernière mise à jour : 2026-12-18 (lots A, B, C, D, E, G, M1, M2, M3, 2, 3, Z, « correctifs » et Z2 réalisés ; fiche « relations et scénarios » proposée).
 
 ## 1. Repoussés sur décision de l'utilisateur
 
@@ -56,6 +56,7 @@ Dernière mise à jour : 2026-12-16 (lots A, B, C, D, E, G, M1, M2, M3, 2, 3, Z,
 | ~~**`DOMAIN_RESET`**~~ | **réalisé (lot 1)** : `DOMAIN_RESET=1` repart de l'état initial du domaine (l'ancien `world.json` est sauvegardé d'abord) ; rejoué au lot Z2 (guide chapitre 9) | — |
 | **`fromTemplate`** (générateurs) | non réalisé | Faible priorité. |
 | **Diagrammes dans l’administration** (suite du lot diagrammes) | afficher les diagrammes du domaine chargé dans l’interface d’administration (MetaAdmin, banc d’essai) ? | S à M : `tools/diagrams.mjs` est pur sauf la lecture de fichiers ; il faudrait charger `mermaid` dans le client (≈ 3 Mo) ou servir des SVG produits côté serveur ; textes déjà échappés. |
+| **Relations d'interaction et scénarios parallèles** (inspirés de Xareus #FIVE / #SEVEN) | ajouter des interactions entre plusieurs objets (« l'outil agit sur la pièce »), des procédures avec branches parallèles et synchronisation, un mode guidé, des rôles qui changent pendant la procédure ? | Partie A (relations) M à L ; lots B1 à B5 de S à M. Ordre proposé : B1, B2, A, puis B3, B5, B4. Détail et questions à trancher : [relations-et-scenarios.md](relations-et-scenarios.md). |
 | **Mise en page des diagrammes dans l’export XMI** (suite du lot diagrammes) | l’export XMI (`npm run xmi -- --export`) doit-il porter des diagrammes (UML DI) pour qu’un modeleur les affiche tout faits ? | M : coordonnées à calculer ; dépend du modeleur choisi (Papyrus, Modelio : jamais essayés). Aujourd’hui le modeleur affiche les éléments, sans diagramme. |
 
 ## 5. Non vérifié (dette de vérification) — liste consolidée au lot Z2
