@@ -4,7 +4,9 @@
 //   npm run docs                      → docs-html/ (ouvrir docs-html/index.html dans un navigateur)
 //   node tools/build-docs.mjs --out <dossier>   → écrit ailleurs (utilisé par test/docs-html.test.mjs)
 //
-// Sources : docs/**/*.md (+ les images et exemples de docs/), todo/*.md.
+// Sources : docs/**/*.md (+ les images et exemples de docs/), todo/*.md ; pages GÉNÉRÉES par tools/diagrams.mjs (lot diagrammes) sous diagrammes/ :
+// métamodèle M2 (depuis M2_KEYS), composants (depuis les import), un domaine par exemple versionné (domains/*.xrm.json, docs/guide/exemples/**/*.xrm.json).
+// Ces pages n’existent que dans la sortie : rien de généré n’est écrit dans docs/.
 // Sortie  : même arborescence que docs/ (docs/README.md devient index.html), todo/ sous todo/.
 // Les liens relatifs sont réécrits (.md → .html) et vérifiés : un lien ou une ancre cassés font échouer la génération.
 // Aucun appel réseau : la bibliothèque des diagrammes (mermaid) est copiée depuis node_modules.
@@ -13,6 +15,7 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, copyFileSync, existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { m2Page, componentsPage, domainPage, readDomainFile, exampleDomainFiles } from './diagrams.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -51,6 +54,26 @@ function outputOf(src) {
 }
 const pages = new Map(); // chemin source absolu → { src, out, title, md, headings:Set, html, toc:[] }
 for (const src of mdSources) pages.set(src, { src, out: outputOf(src) });
+
+// Lot diagrammes : pages VIRTUELLES (source = un chemin fictif sous docs/diagrammes/, qui sert à résoudre leurs liens relatifs ; Markdown produit en mémoire)
+const generatedWarnings = [];
+const generated = [];
+const addGenerated = (name, label, md, from) => {
+  const src = path.join(DOCS, 'diagrammes', name + '.md');
+  if (existsSync(src) || pages.has(src)) { generatedWarnings.push(`page générée en double ou masquant un fichier : diagrammes/${name}`); return; }
+  const page = { src, out: `diagrammes/${name}.html`, virtual: { md, from }, label };
+  pages.set(src, page);
+  generated.push(page);
+};
+addGenerated('metamodele-m2', 'Métamodèle M2 (classes)', m2Page().md, 'public/js/metamodel.js (M2_KEYS)');
+addGenerated('composants', 'Composants (modules)', componentsPage(ROOT).md, 'les import de server/, public/js/ et tools/');
+for (const relSrc of exampleDomainFiles(ROOT)) {
+  const base = path.basename(relSrc, '.xrm.json');
+  const f = readDomainFile(path.join(ROOT, relSrc));
+  const p = f.ok ? domainPage(f.raw, { source: relSrc, sourceLink: path.posix.relative('docs/diagrammes', relSrc), guideLink: '../guide/08-reference-rapide.md' }) : f;
+  if (!p.ok) { generatedWarnings.push(`${relSrc} : domaine refusé par validateDomain, aucun diagramme (${p.errors.slice(0, 2).map((e) => `${e.path} : ${e.msg}`).join(' ; ')})`); continue; }
+  addGenerated(`domaine-${base}`, `Domaine ${base}`, p.md, relSrc);
+}
 const assetOut = (src) => path.relative(DOCS, src).replace(/\\/g, '/');
 const assets = new Map(assetSources.map((s) => [s, assetOut(s)]));
 
@@ -141,7 +164,7 @@ function makeRenderer(page) {
 
 function convert(page) {
   current = page;
-  page.md = readFileSync(page.src, 'utf8').replace(/\r\n/g, '\n');
+  page.md = page.virtual ? page.virtual.md : readFileSync(page.src, 'utf8').replace(/\r\n/g, '\n');
   page.title = '';
   page.headings = new Set();
   page.toc = [];
@@ -174,15 +197,16 @@ const byOut = (o) => [...pages.values()].find((p) => p.out === o);
 const rel = (p) => path.relative(DOCS, p.src).replace(/\\/g, '/');
 const all = [...pages.values()];
 const guide = [byOut('00-guide-utilisateur.html'), ...all.filter((p) => p.out.startsWith('guide/')).sort((a, b) => a.out.localeCompare(b.out))].filter(Boolean);
-const conception = all.filter((p) => /^\d\d-/.test(p.out) && p.out !== '00-guide-utilisateur.html').sort((a, b) => a.out.localeCompare(b.out));
+const conception = all.filter((p) => !p.virtual && /^\d\d-/.test(p.out) && p.out !== '00-guide-utilisateur.html').sort((a, b) => a.out.localeCompare(b.out));
 const todo = all.filter((p) => p.out.startsWith('todo/')).sort((a, b) => a.out.localeCompare(b.out));
 const index = byOut('index.html');
 const groups = [
   { name: 'Utiliser l’application', pages: guide },
   { name: 'Comprendre et concevoir', pages: conception },
+  { name: 'Diagrammes générés', pages: generated },
   { name: 'Chantiers repoussés', pages: todo },
 ];
-const sequence = [...guide, ...conception, ...todo];
+const sequence = [...guide, ...conception, ...generated, ...todo];
 // Libellés courts du menu : ceux de l’index (docs/README.md : « 01 — Guide d’architecture »), sinon le titre de la page.
 const shortLabels = new Map();
 if (index) {
@@ -191,7 +215,7 @@ if (index) {
     if (target) shortLabels.set(target, m[1]);
   }
 }
-const labelOf = (p) => (shortLabels.get(p) || p.title).replace(/^\s*(\d+[a-z]?)\s*[—–-]\s*/, '$1 · ');
+const labelOf = (p) => (p.label || shortLabels.get(p) || p.title).replace(/^\s*(\d+[a-z]?)\s*[—–-]\s*/, '$1 · ');
 
 // ---------------------------------------------------------------------------------------------
 // 6. Gabarit de page
@@ -354,7 +378,7 @@ function render(page) {
 <main><article>
 ${page.html.replace(/(<\/h1>\n)/, `$1${tocHtml(page)}`)}
 ${pagerHtml(page)}
-<footer class="site">Source : <code>${esc(page.src.startsWith(DOCS) ? 'docs/' + rel(page) : 'todo/' + path.relative(TODO, page.src).replace(/\\/g, '/'))}</code> — page générée par <code>npm run docs</code>.</footer>
+<footer class="site">${page.virtual ? `Généré par <code>tools/diagrams.mjs</code> depuis <code>${esc(page.virtual.from)}</code> — rien n’est versionné : la source reste le modèle.` : `Source : <code>${esc(page.src.startsWith(DOCS) ? 'docs/' + rel(page) : 'todo/' + path.relative(TODO, page.src).replace(/\\/g, '/'))}</code> — page générée par <code>npm run docs</code>.`}</footer>
 </article></main>
 </div>
 <script src="${assetBase}search-index.js"></script>
@@ -398,7 +422,8 @@ if (usesMermaid) {
 // 8. Bilan
 // ---------------------------------------------------------------------------------------------
 const nMermaid = [...pages.values()].reduce((n, p) => n + (p.md.match(/^```mermaid/gm) || []).length, 0);
-log(`Documentation HTML : ${pages.size} pages, ${assets.size} fichiers joints, ${nMermaid} diagrammes${usesMermaid && !mermaidCopied ? ' (SANS bibliothèque)' : ''}, ${internalLinks.length} liens internes vérifiés.`);
+warnings.push(...generatedWarnings);
+log(`Documentation HTML : ${pages.size} pages (dont ${generated.length} de diagrammes générés), ${assets.size} fichiers joints, ${nMermaid} diagrammes${usesMermaid && !mermaidCopied ? ' (SANS bibliothèque)' : ''}, ${internalLinks.length} liens internes vérifiés.`);
 log(`Sortie : ${OUT}`);
 for (const w of warnings) console.warn('  avertissement : ' + w);
 for (const b of broken) console.error('  ERREUR : ' + b);

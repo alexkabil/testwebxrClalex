@@ -82,6 +82,8 @@ Deux observations utiles pour la suite :
 
 ## 3. Le métamodèle proposé : XR-VEM
 
+> **Note (lot diagrammes)** : les diagrammes de ce § 3 sont ceux de la **conception d’origine** (phase 0), dessinés à la main ; ils sont **périmés** (il leur manque notamment `Device`, `byDevice`, `editableOn`, `enforceConstraints`, `enforceSteps` et toute la scène M0). Le diagramme à jour est **généré** depuis le code : page « Métamodèle M2 (classes) » du groupe « Diagrammes générés » de la documentation HTML (`npm run docs`), ou `npm run diagrams -- --m2` ; voir le § 30.
+
 *XR Virtual Environment Metamodel* — six paquetages, chacun correspondant à un morceau de MASCARET.
 
 ```mermaid
@@ -1303,3 +1305,37 @@ Le message de refus côté joueur (journal, bulle en casque) et dans le monitori
 ### 29.3 Non vérifié
 
 Le **glissement** du tiroir et le **clip joué une fois** n'ont été vus dans **aucun** navigateur ni casque : seuls les messages du protocole sont vérifiés ; aucun modèle importé avec des clips n'a servi (le calcul de l'image d'un clip « une fois » côté client n'est pas testé). Casque, téléphone, tablette jamais essayés. Coût d'une scène remplie par des `spawn` (jusqu'à 200 objets) non mesuré. Un `despawn` pendant une procédure ou par un agent n'a pas été joué à part (même chemin que le retrait par l'administration).
+
+## 30. Lot diagrammes : réalisé et écarts
+
+**Les diagrammes sont désormais GÉNÉRÉS depuis les sources de vérité (le domaine validé, `M2_KEYS`, les `import` du code), jamais dessinés à la main : ils ne peuvent plus diverger.** Les diagrammes de conception du § 3, dessinés à la phase 0, étaient périmés (il leur manquait `Device`, `byDevice`, `editableOn`, `enforceConstraints`, `enforceSteps` et toute la scène M0) ; ils sont gardés pour l’histoire, avec une note. Comme dans MASCARET (et l’article PRISME), l’expert du domaine lit des classes et des machines à états, l’ergonome des activités en couloirs par rôle. Guide : [chapitre 8](guide/08-reference-rapide.md) § 7.
+
+### 30.1 Ce qui a été fait
+
+| Élément | Où | Contenu |
+|---|---|---|
+| Outil | `tools/diagrams.mjs`, `npm run diagrams` | `<domaine.xrm.json>` : lecture bornée (2 Mo), **validation par `validateDomain` d’abord** (refus clair, code 1, aucun diagramme), puis une page Markdown : `classDiagram` (classes, « abstraite », stéréotypes, propriétés `+nom type = défaut unité · min…max`, ✎ `writableBy`, ⌨ `editableOn`, « observable », héritage, relations avec cardinalité et rôle, contraintes en note IMPOSÉES / observées, machine liée, classes d’appareil, agents, générateurs) ; un `stateDiagram-v2` par machine (états, entrée / sortie, transitions `événement · si garde · ⇒ effets`) ; un `flowchart` par procédure avec un sous-graphe par rôle (étapes, `next`, pré / postconditions, `preText`, `deviceKinds`, `requiresCaps`, `enforceSteps`, durée limite). `--m2` et `--components` ; `--out` |
+| M2 | `tools/diagrams.mjs` (`m2Diagram`, `M2_ASSOCIATIONS`) | un `classDiagram` dont les classes sont les concepts de `M2_KEYS` (26), les attributs leurs clés ; une table de 47 associations (composition ou référence, cardinalité) placée **dans l’outil**, pas dans `metamodel.js` ; une association qui cite un concept ou une clé inexistants fait échouer la production ; annotations « M1 » / « M0 » |
+| Composants | `tools/diagrams.mjs` (`componentGraph`) | `import` statiques, `export … from`, `import('…')` littéraux de `server/`, `public/js/`, `tools/` : 62 modules, 4 paquets npm, 186 dépendances ; un cadre par dossier ; `node:…` omis |
+| Documentation HTML | `tools/build-docs.mjs` | pages **virtuelles** (Markdown produit en mémoire, aucun fichier écrit dans `docs/`) : groupe de menu « Diagrammes générés » (M2, composants, un domaine par exemple versionné : `domains/*.xrm.json`, `docs/guide/exemples/**/*.xrm.json`, 12 aujourd’hui), dans la suite précédent / suivant et la recherche ; pied de page « généré depuis … » ; un domaine d’exemple invalide donne un avertissement |
+| Sécurité | `mmText`, `mdText` | tout texte du modèle est borné (80 à 240 caractères) ; les caractères de syntaxe Mermaid, HTML et Markdown sont remplacés par des équivalents typographiques inertes (`"` → ”, `(` → （, `:` → ∶, `<` → ＜, `<=` → ≤…), tout caractère hors liste par « ? » ; sauts de ligne supprimés ; les identifiants Mermaid ne viennent jamais du modèle (`C0`, `S0`, `E0`… dans l’ordre) ; les annotations sont des mots fixes de l’outil ; chaque diagramme sous 45 000 caractères et 400 liens (limites de Mermaid : 50 000 et 500), tronqué proprement et signalé au-delà |
+| Tests | `test/diagrams.test.mjs` (**75**), `test/docs-html.test.mjs` (21, était 17) | `npm test` passe à 50 suites ; `npm run test:diagrams` ; voir 30.3 |
+
+### 30.2 Décisions et écarts
+
+- **Mermaid plutôt que PlantUML ou un format UML** : la documentation HTML embarque déjà `mermaid` (hors ligne) et le rendu se fait sans outil externe. Ce ne sont **pas** des diagrammes UML échangeables : un modeleur UML les ignore (voir l’XMI, chapitre 08, et la suite possible au TODO).
+- **Deux contraintes de Mermaid découvertes à la vérification dans le navigateur** (le premier jet échouait sur 12 diagrammes de classes) : une annotation `<<…>>` n’accepte qu’**un mot ASCII** (« abstraite », « appareil », « agent », « generateur », « M1 », « M0 » ; les stéréotypes du modèle deviennent une ligne « «stéréotypes» … ») et un membre de classe ne peut contenir **aucun deux-points** (`+nom type` et non `+nom : type` ; « : » du modèle → « ∶ », partout, par uniformité).
+- **Résumés, pas des copies** : textes raccourcis, au plus trois arguments par action, six éléments par liste (« … +n ») ; la précondition affichée est le `preText` quand il existe. La référence reste le `.xrm.json`.
+- **Couloirs** : un sous-graphe par rôle des étapes (Mermaid n’a pas de vrais couloirs) ; la première boîte résume la procédure ; entrée = `entry`, sinon les étapes sans prédécesseur.
+- **Attente d’un test existant modifiée** : `test/docs-html.test.mjs` vérifiait « une page HTML par document Markdown » et « autant de diagrammes dans le HTML que dans les Markdown » ; les deux comptent désormais à part les pages générées (justification : ces pages n’ont pas de source dans `docs/`), et quatre vérifications s’ajoutent (pages présentes, rien dans `docs/`, menu, bibliothèque jointe). Nombre de suites cité : 49 → 50 (chapitre 8, README, CLAUDE.md).
+- **Équivalence** : ni `server/` ni `public/` ne changent ; seuls des outils, des tests et la documentation.
+
+### 30.3 Vérification
+
+- **Validité Mermaid** : `mermaid.parse` ne tourne pas en Node (il exige un DOM : `DOMPurify.addHook is not a function`). Vérifiée **dans le navigateur intégré** sur la documentation générée, servie localement : les **34 diagrammes** des 14 pages passent `mermaid.parse` et `mermaid.render` (Mermaid 12.4.1, `securityLevel: 'strict'`) ; deux pages regardées à l’œil (domaine `labo-procedure`, M2). Les diagrammes du domaine **piégé** et du **grand domaine tronqué** du test (5 de plus) passent aussi `parse` et `render`, et leurs SVG ne contiennent ni `<script>`, ni gestionnaire `on…=`, ni lien `javascript:`, ni `<img>`. Le test fait un **contrôle structurel** : chaque ligne produite doit être d’une des seules formes que l’outil sait écrire, sans guillemet, chevron ni deux-points parasite, `subgraph` / `end` équilibrés, tout identifiant lié déclaré.
+- **Le test** : échappement (chaînes hostiles : directive `%%{init}%%`, `click`, `<script>`, lien `javascript:`, guillemets, triple accent grave) ; un domaine **piégé mais valide** (nom de classe, libellé, unité, défaut, descriptions, `preText`, expressions, étape nommée `end`) : formes valides, aucune directive ni balise, page Markdown sans HTML actif après `marked` ; refus d’un domaine invalide (fonction et ligne de commande, JSON cassé, fichier trop gros) ; déterminisme ; couverture de **chaque concept et chaque clé** de `M2_KEYS` (en attribut OU en association), table sans concept ni clé inexistants, concept ajouté visible, concept retiré détecté ; les 12 domaines d’exemple (12 diagrammes de classes, 8 machines, 12 procédures) ; un domaine aux limites (200 classes × 40 propriétés, 120 transitions) tronqué sous les limites ; composants (dépendances connues, seuls des paquets de `package.json`).
+- **Échoue sans le code** : sans `tools/diagrams.mjs`, la suite s’arrête à l’import (code 1) ; avec un `mmText` qui n’échappe plus rien, 25 échecs sur 74. Le contrôle des paquets a trouvé un défaut de l’outil pendant le lot (un `import('…')` cité dans un texte lu comme un paquet « … ») : corrigé (filtre sur la forme d’un nom de paquet npm).
+
+### 30.4 Non vérifié
+
+Aucun diagramme n’a été ouvert dans un **vrai modeleur UML** (ce sont des diagrammes Mermaid, sans lien avec l’export XMI), ni dans un autre afficheur Mermaid (GitHub, éditeur de texte) ; la lisibilité d’un grand domaine (au-delà des exemples) n’a été jugée par personne ; un diagramme tronqué n’a été regardé que par le test. Les diagrammes ne sont pas affichés dans l’administration (suite possible, TODO § 4).

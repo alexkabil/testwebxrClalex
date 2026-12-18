@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node test/analysis.test.mjs && node test/admin.test.mjs && node test/recording.test.mjs && node test/qol.test.mjs && node test/metamodel.test.mjs && node test/domain.test.mjs && node test/xmi.test.mjs && node test/expr.test.mjs && node test/behavior.test.mjs && node test/equivalence.test.mjs && node test/activity.test.mjs && node test/activity-e2e.test.mjs && node test/agents.test.mjs && node test/agents-e2e.test.mjs && node test/generators.test.mjs && node test/generators-e2e.test.mjs && node test/domain-reload.test.mjs && node test/domain-reload-e2e.test.mjs && node test/system.test.mjs && node test/system-e2e.test.mjs && node test/device-model.test.mjs && node test/device-model-e2e.test.mjs && node test/interaction-device.test.mjs && node test/interaction-device-e2e.test.mjs && node test/procedure-device.test.mjs && node test/procedure-device-e2e.test.mjs && node test/permissions.test.mjs && node test/permissions-e2e.test.mjs && node test/domaincheck.test.mjs && node test/bench-e2e.test.mjs && node test/testsession-e2e.test.mjs && node test/correctifs.test.mjs && node test/correctifs-e2e.test.mjs && node test/writableby.test.mjs && node test/writableby-e2e.test.mjs && node test/representation.test.mjs && node test/representation-e2e.test.mjs && node test/m2-schema.test.mjs && node test/llm.test.mjs && node test/llm-e2e.test.mjs && node test/constraints.test.mjs && node test/constraints-e2e.test.mjs && node test/procedure-enforce.test.mjs && node test/procedure-enforce-e2e.test.mjs && node test/actions3d.test.mjs && node test/actions3d-e2e.test.mjs && node test/guide.test.mjs && node test/guide-auteur-e2e.test.mjs && node test/docs-html.test.mjs",
+    "test": "node test/analysis.test.mjs && node test/admin.test.mjs && node test/recording.test.mjs && node test/qol.test.mjs && node test/metamodel.test.mjs && node test/domain.test.mjs && node test/xmi.test.mjs && node test/expr.test.mjs && node test/behavior.test.mjs && node test/equivalence.test.mjs && node test/activity.test.mjs && node test/activity-e2e.test.mjs && node test/agents.test.mjs && node test/agents-e2e.test.mjs && node test/generators.test.mjs && node test/generators-e2e.test.mjs && node test/domain-reload.test.mjs && node test/domain-reload-e2e.test.mjs && node test/system.test.mjs && node test/system-e2e.test.mjs && node test/device-model.test.mjs && node test/device-model-e2e.test.mjs && node test/interaction-device.test.mjs && node test/interaction-device-e2e.test.mjs && node test/procedure-device.test.mjs && node test/procedure-device-e2e.test.mjs && node test/permissions.test.mjs && node test/permissions-e2e.test.mjs && node test/domaincheck.test.mjs && node test/bench-e2e.test.mjs && node test/testsession-e2e.test.mjs && node test/correctifs.test.mjs && node test/correctifs-e2e.test.mjs && node test/writableby.test.mjs && node test/writableby-e2e.test.mjs && node test/representation.test.mjs && node test/representation-e2e.test.mjs && node test/m2-schema.test.mjs && node test/llm.test.mjs && node test/llm-e2e.test.mjs && node test/constraints.test.mjs && node test/constraints-e2e.test.mjs && node test/procedure-enforce.test.mjs && node test/procedure-enforce-e2e.test.mjs && node test/actions3d.test.mjs && node test/actions3d-e2e.test.mjs && node test/diagrams.test.mjs && node test/guide.test.mjs && node test/guide-auteur-e2e.test.mjs && node test/docs-html.test.mjs",
     "test:analysis": "node test/analysis.test.mjs",
     "test:metamodel": "node test/metamodel.test.mjs",
     "test:domain": "node test/domain.test.mjs",
@@ -33,6 +33,7 @@
     "test:constraints": "node test/constraints.test.mjs && node test/constraints-e2e.test.mjs",
     "test:procedure-enforce": "node test/procedure-enforce.test.mjs && node test/procedure-enforce-e2e.test.mjs",
     "test:actions3d": "node test/actions3d.test.mjs && node test/actions3d-e2e.test.mjs",
+    "test:diagrams": "node test/diagrams.test.mjs",
     "test:guide": "node test/guide.test.mjs",
     "test:guide-auteur": "node test/guide-auteur-e2e.test.mjs",
     "bench": "node tools/bench.mjs",
@@ -46,7 +47,8 @@
     "llm-eval": "node tools/llm-eval.mjs",
     "derive:example": "node tools/derive-domain.mjs --default --name monde-initial --out domains",
     "test:docs": "node test/docs-html.test.mjs",
-    "docs": "node tools/build-docs.mjs"
+    "docs": "node tools/build-docs.mjs",
+    "diagrams": "node tools/diagrams.mjs"
   },
   "engines": {
     "node": ">=18"

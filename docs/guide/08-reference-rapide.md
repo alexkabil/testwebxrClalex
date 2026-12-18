@@ -40,13 +40,14 @@ Toutes se lancent depuis le dossier du projet. `npm start` et `npm test` n’ont
 
 | Commande | Ce qu’elle fait |
 |---|---|
-| `npm run docs` | écrit toute la documentation en pages HTML dans `docs-html/` (hors Git) : menu, recherche, diagrammes ; vérifie tous les liens et ancres, sans réseau |
+| `npm run docs` | écrit toute la documentation en pages HTML dans `docs-html/` (hors Git) : menu, recherche, diagrammes ; vérifie tous les liens et ancres, sans réseau ; ajoute les pages de **diagrammes générés** ([§ 7](#7-diagrammes-générés)) |
+| `npm run diagrams -- <domaine.xrm.json>` | écrit les **diagrammes** d’un domaine (classes, machines à états, procédures) en Markdown + Mermaid ; `-- --m2` (métamodèle), `-- --components` (modules du code), `--out <page.md>` ; refuse un domaine invalide ([§ 7](#7-diagrammes-générés)) |
 
-**Tests** — `npm test` lance les **49 suites** à la suite (47 de l’application, plus la vérification de ce guide et celle de la documentation HTML), de plusieurs minutes ; il sort avec le code 0 si tout est vert. Chaque suite se lance seule (`node test/<nom>.test.mjs`) ou par son script :
+**Tests** — `npm test` lance les **50 suites** à la suite (48 de l’application, plus la vérification de ce guide et celle de la documentation HTML), de plusieurs minutes ; il sort avec le code 0 si tout est vert. Chaque suite se lance seule (`node test/<nom>.test.mjs`) ou par son script :
 
 | Commande | Ce qu’elle vérifie |
 |---|---|
-| `npm test` | les 49 suites |
+| `npm test` | les 50 suites |
 | `npm run test:analysis` | l’analyse des enregistrements |
 | `npm run test:metamodel` · `test:domain` · `test:xmi` | le métamodèle, le chargement d’un domaine, l’import XMI (documents hostiles compris) |
 | `npm run test:expr` · `test:behavior` · `test:equivalence` | le langage d’expressions, les machines à états, « même scénario avec et sans domaine » |
@@ -59,6 +60,7 @@ Toutes se lancent depuis le dossier du projet. `npm start` et `npm test` n’ont
 | `npm run test:correctifs` | les sept défauts du lot « correctifs » |
 | `npm run test:m2-schema` · `test:llm` | schéma JSON du métamodèle ; génération assistée (outils, réponses hostiles) |
 | `npm run test:constraints` · `test:procedure-enforce` · `test:actions3d` | contraintes imposées (M1), procédures imposées (M2), actions 3D (M3) |
+| `npm run test:diagrams` | les diagrammes générés : échappement des textes du modèle, déterminisme, couverture du métamodèle, chaque domaine d’exemple dessiné |
 | `npm run test:guide` · `test:guide-auteur` · `test:docs` | ce guide (commandes citées, chemins, liens, images, extraits JSON, exemples) ; l’exemple du [guide de l’auteur](../auteur/00-lisez-moi.md) rejoué sur un vrai serveur (comportements, rôles, mesure) ; la documentation HTML |
 
 Trois suites n’ont pas de script `test:*` : l’administration (`test/admin.test.mjs`), l’enregistrement (`test/recording.test.mjs`) et le confort (`test/qol.test.mjs`) ; `npm test` les lance.
@@ -159,3 +161,24 @@ Détails : [README](../../README.md) (section Architecture), [docs/04](../04-adm
 | appareil | [docs/15](../15-appareil-utilisateur-systeme.md) |
 | droits par rôle | [docs/16](../16-droits-par-role.md) |
 | banc d’essai | [docs/17](../17-banc-d-essai-metaadmin.md) |
+| diagrammes générés (réalisé et écarts) | [docs/06](../06-metamodele-mascaret.md) § 30 |
+
+## 7. Diagrammes générés
+
+Les diagrammes de l’application sont **produits à partir des modèles**, jamais dessinés à la main : ils ne peuvent pas être en retard sur le code. `npm run docs` ajoute au menu de la documentation HTML un groupe **« Diagrammes générés »** :
+
+- **Métamodèle M2** : un diagramme de classes dérivé de la liste des clés permises du code (`M2_KEYS`) ; chaque concept est une classe, chaque clé un attribut ou une association (avec sa cardinalité) ;
+- **Composants** : les modules de `server/`, `public/js/` et `tools/` et leurs dépendances (`import`), un cadre par dossier ;
+- **un domaine par exemple livré** (`domains/` et `docs/guide/exemples/`) : comme dans MASCARET, ce que décrit l’expert du domaine (classes, machines à états) et ce que décrit l’ergonome (activités, un couloir par rôle).
+
+Pour votre propre domaine, sans passer par la documentation :
+
+```
+npm run diagrams -- mon-domaine.xrm.json --out mon-domaine-diagrammes.md
+```
+
+Le fichier écrit est une page Markdown dont les diagrammes sont des blocs `mermaid` : un éditeur qui affiche Mermaid (ou la documentation HTML) les dessine. Le domaine est d’abord **validé** : s’il est invalide, aucun diagramme n’est produit et les erreurs s’affichent comme au chargement.
+
+**Lire les diagrammes d’un domaine.** *Classes* : flèche à pointe creuse = héritage (`extends`) ; losange plein = composition, losange creux = lien physique, flèche simple = « en relation avec », avec la cardinalité et le rôle ; dans une propriété, `+nom type = défaut unité · min…max`, ✎ suivi des rôles qui peuvent l’écrire (`writableBy`), ⌨ suivi des capacités d’appareil exigées pour la modifier (`editableOn`) ; les contraintes sont en note, marquées IMPOSÉES (`enforceConstraints`) ou observées ; les annotations « abstraite », « appareil », « agent » et « generateur » (sans accent : Mermaid n’y accepte qu’un mot sans accent) repèrent les classes abstraites, les classes d’appareil, d’agent et les générateurs. *Machines à états* : chaque transition porte `événement · si garde · ⇒ effets` ; « entrée » et « sortie » résument les actions des états. *Procédures* : un cadre par rôle, une boîte par étape (action, classe visée, consigne, préconditions et postconditions, appareils ou capacités exigés), la première boîte résume la procédure (IMPOSÉE si `enforceSteps`, durée limite, appareils).
+
+Les textes du modèle sont raccourcis et leurs caractères spéciaux remplacés par des équivalents typographiques (par exemple `<=` devient ≤, une parenthèse devient （ ）, les deux-points deviennent ∶) : un diagramme est un résumé ; la référence reste le fichier `.xrm.json`.

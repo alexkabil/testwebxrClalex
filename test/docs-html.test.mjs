@@ -1,6 +1,7 @@
 // Test de la documentation HTML (tools/build-docs.mjs) : on la génère dans un dossier temporaire et on vérifie
 // qu’elle est complète et que ses liens tiennent. Sans réseau ni serveur.
-//   - une page HTML par document Markdown (docs/ et todo/), index.html = docs/README.md ;
+//   - une page HTML par document Markdown (docs/ et todo/), index.html = docs/README.md ; plus les pages de diagrammes GÉNÉRÉES (lot diagrammes) :
+//     métamodèle, composants et une par domaine d’exemple, sous diagrammes/, dans le menu, et rien d’écrit dans docs/ ;
 //   - aucun lien vers un .md de docs/ n’est resté tel quel ; chaque lien relatif et chaque image pointent vers un fichier existant ;
 //   - les diagrammes (blocs mermaid) sont tous présents, avec la bibliothèque jointe ; la recherche et la feuille de style existent ;
 //   - le contenu des documents est échappé (pas de balise <script> venue d’un texte de documentation).
@@ -10,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { exampleDomainFiles } from '../tools/diagrams.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failures = 0, total = 0;
@@ -27,7 +29,14 @@ try {
   const mdDocs = walk(path.join(ROOT, 'docs')).filter((f) => f.endsWith('.md'));
   const mdTodo = existsSync(path.join(ROOT, 'todo')) ? walk(path.join(ROOT, 'todo')).filter((f) => f.endsWith('.md')) : [];
   const htmlPages = walk(OUT).filter((f) => f.endsWith('.html'));
-  check(htmlPages.length === mdDocs.length + mdTodo.length, `une page HTML par document Markdown (${mdDocs.length + mdTodo.length})`, `${htmlPages.length} pages`);
+  // lot diagrammes : attente modifiée (avant : exactement une page par document Markdown) ; s’y ajoutent les pages générées, qui n’ont pas de source dans docs/
+  const generated = ['diagrammes/metamodele-m2.html', 'diagrammes/composants.html', ...exampleDomainFiles(ROOT).map((f) => `diagrammes/domaine-${path.basename(f, '.xrm.json')}.html`)];
+  const isGenerated = (f) => generated.includes(path.relative(OUT, f).replace(/\\/g, '/'));
+  check(htmlPages.filter((f) => !isGenerated(f)).length === mdDocs.length + mdTodo.length, `une page HTML par document Markdown (${mdDocs.length + mdTodo.length})`, `${htmlPages.length} pages`);
+  check(generated.every((g) => existsSync(path.join(OUT, g))) && htmlPages.length === mdDocs.length + mdTodo.length + generated.length, `une page de diagrammes générés par domaine d’exemple, plus le métamodèle et les composants (${generated.length})`, generated.filter((g) => !existsSync(path.join(OUT, g))).join(', '));
+  check(!existsSync(path.join(ROOT, 'docs', 'diagrammes')), 'rien de généré n’est écrit dans docs/ (la source reste le modèle)');
+  const menu = readFileSync(path.join(OUT, 'index.html'), 'utf8');
+  check(/<h4>Diagrammes générés<\/h4>/.test(menu) && generated.every((g) => menu.includes(`href="${g}"`)), 'le menu a un groupe « Diagrammes générés » qui relie chaque page');
   check(existsSync(path.join(OUT, 'index.html')), 'index.html existe (issu de docs/README.md)');
   check(existsSync(path.join(OUT, '00-guide-utilisateur.html')) && existsSync(path.join(OUT, 'guide/02-demarrer.html')), 'le guide d’utilisation et ses chapitres sont générés');
   check(existsSync(path.join(OUT, 'todo/TODO.html')), 'le TODO est généré (todo/TODO.html)');
@@ -54,8 +63,10 @@ try {
   check(bad.length === 0, 'chaque lien et chaque image pointent vers un fichier existant', bad.slice(0, 5).join(' ; '));
   check(mdLeft === 0, 'aucun lien vers un .md de la documentation n’est resté tel quel', String(mdLeft));
   const nMermaidMd = [...mdDocs, ...mdTodo].reduce((n, f) => n + (readFileSync(f, 'utf8').match(/^```mermaid/gm) || []).length, 0);
-  const nMermaidHtml = htmlPages.reduce((n, f) => n + (readFileSync(f, 'utf8').match(/<pre class="mermaid">/g) || []).length, 0);
+  const nMermaidHtml = htmlPages.filter((f) => !isGenerated(f)).reduce((n, f) => n + (readFileSync(f, 'utf8').match(/<pre class="mermaid">/g) || []).length, 0);
   check(nMermaidMd > 0 && nMermaidMd === nMermaidHtml, `les ${nMermaidMd} diagrammes mermaid sont tous présents dans le HTML`, `${nMermaidHtml}`);
+  const noDiagram = htmlPages.filter(isGenerated).filter((f) => !/<pre class="mermaid">(classDiagram|stateDiagram-v2|flowchart )/.test(readFileSync(f, 'utf8')) || !/assets\/mermaid\.min\.js/.test(readFileSync(f, 'utf8')));
+  check(noDiagram.length === 0, 'chaque page générée porte ses diagrammes et la bibliothèque mermaid', noDiagram.map((f) => path.relative(OUT, f)).join(', '));
 
   console.log('\n4. Sûreté du contenu');
   const withScript = htmlPages.filter((f) => (readFileSync(f, 'utf8').match(/<script/g) || []).length > 4);
