@@ -17,7 +17,7 @@ et l'inspecteur d'administration sont **générés** depuis les classes (§ 7 à
 | `test/metamodel.test.mjs` | 141 vérifications : validation, héritage, round-trip, documents hostiles, outil, chargement, monde piloté par le modèle, acteurs, import lié aux classes |
 | `test/domain.test.mjs` | 56 vérifications de bout en bout (serveurs éphémères avec et sans `DOMAIN`) |
 | `tools/xmi-to-xrm.mjs`, `tools/xmi-lib.mjs`, `tools/xml-safe.mjs` | **import XMI** (phase 1b) : un modèle UML devient un domaine — voir [08 — profil UML et import XMI](08-profil-uml-et-import-xmi.md) |
-| `test/xmi.test.mjs` | 244 vérifications : analyseur XML borné, XMI hostiles, conversion, round-trip |
+| `test/xmi.test.mjs` | 245 vérifications : analyseur XML borné, XMI hostiles, conversion, round-trip |
 
 ## 2. Utiliser l'outil
 
@@ -62,8 +62,8 @@ Entite            (abstraite)  found / level / tag            ← les paramètre
   change) ; `properties[]` sont typées (`bool`, `int` + `range`, `float`, `string`, `enum` + `values`, `color`, `ref`).
 - **`legacyPath`** (`exp.found`, `exp.level`, `exp.tag`) relie une propriété du modèle au champ correspondant de l'objet actuel. C'est le **pont** de la
   phase 0 : le modèle décrit des propriétés que le monde stocke encore à l'ancienne.
-- **`machines[]`**, **`organisation`** (rôles, procédures), **`agents[]`**, **`generators[]`** : décrits et **validés** (références, cycles, bornes), mais
-  **pas exécutés** — sauf les **machines `status: "active"`**, exécutées par le serveur depuis la phase 2 ([09](09-comportements-et-contraintes.md)). Les expressions (`guard`, `constraints`, `pre`, `post`, `goals`, arguments d'actions) sont **analysées à la validation** (une erreur de syntaxe est une erreur du modèle, avec sa position ; une référence inconnue est un avertissement) ; les gardes des machines actives sont évaluées par le moteur de comportements ; les contraintes de classe sont **imposées** quand leur classe déclare `enforceConstraints: true` (lot M1, [09](09-comportements-et-contraintes.md) § 9 : tout changement qui en violerait une est refusé), sinon seulement vérifiées par le banc d’essai ; conditions et buts sont suivis par les moteurs d’activités et d’agents.
+- **`machines[]`**, **`organisation`** (rôles, procédures), **`agents[]`**, **`generators[]`** : décrits et **validés** (références, cycles, bornes) ; ils
+  sont **exécutés** depuis les phases suivantes : les **machines `status: "active"`** depuis la phase 2 ([09](09-comportements-et-contraintes.md)), les procédures (observées) depuis la phase 3 ([10](10-activites-et-procedures.md)), les agents depuis la phase 4 ([11](11-agents.md)), les générateurs depuis la phase 5 ([12](12-generateurs.md)). Une machine `status: "declared"` reste une description. Les expressions (`guard`, `constraints`, `pre`, `post`, `goals`, arguments d'actions) sont **analysées à la validation** (une erreur de syntaxe est une erreur du modèle, avec sa position ; une référence inconnue est un avertissement) ; les gardes des machines actives sont évaluées par le moteur de comportements ; les contraintes de classe sont **imposées** quand leur classe déclare `enforceConstraints: true` (lot M1, [09](09-comportements-et-contraintes.md) § 9 : tout changement qui en violerait une est refusé), sinon seulement vérifiées par le banc d’essai ; conditions et buts sont suivis par les moteurs d’activités et d’agents.
 - **Scène `.xrs.json`** : `instances[]` (`id`, `class`, `label`, `p`, `r`, `s`, `values`, `overrides`), `settings`, `assignments`, `meta.nextObj`.
   `values` = valeurs des propriétés de la classe ; `overrides` = écarts de représentation / d'interaction par rapport à la classe.
 
@@ -114,7 +114,7 @@ npm run derive -- --verify labo.xrm.json labo.xrs.json
 - **Beaucoup de classes sur un monde réel** : la signature de regroupement inclut le type de matériau et les animations actives ; un monde aux matériaux variés
   donne plus de classes (19 pour les 35 objets du `data/world.json` du développeur). C'est exact mais bavard ; un regroupement plus fin (par valeur de matériau) viendra avec l'éditeur.
 - **Un seul pont d'attributs historiques** : seuls `exp.found / level / tag` ont un champ (`legacyPath`) ; les autres propriétés vivent dans `values` (phase 1). La couleur, l'échelle, etc. restent dans la représentation.
-- **Générateur « anneaux »** : décrit (paramètres des 3 anneaux) mais pas exécuté ; les instances sont listées dans la scène.
+- **Générateur « anneaux »** : décrit (paramètres des 3 anneaux) mais pas exécuté à la phase 0 ; les instances sont listées dans la scène. (Les générateurs sont exécutés depuis la phase 5 : [12](12-generateurs.md).)
 - **Imports de domaines** (`imports`) : acceptés syntaxiquement, non résolus (avertissement).
 - **Machine, rôles, procédure** : écrits à la main d'après le code (`selectionMachine()`, `organisationTemplate()` dans `tools/derive-lib.mjs`) ; aucun moyen de les déduire automatiquement.
 
@@ -134,9 +134,9 @@ $env:DOMAIN = "domains/monde-initial.xrm.json"; npm start
 | Aspect | Comportement avec un domaine |
 |---|---|
 | **Valeurs** | `setParam` (joueur) et `a:set` (administrateur) vérifient : la propriété existe dans la classe **de l'objet**, l'acteur a un rôle de `writableBy`, la valeur convient (type, `range`, `values`). Sinon refus : `invalid` (avec la cause), `forbidden`, `unknown-property`. L'intervalle est celui de la classe **la plus proche** (une fille peut le resserrer) |
-| **Droits** (`writableBy`) | rôles du modèle : joueur → `Participant` ; joueur ayant le droit du pupitre → `Participant` **et** `Editeur` ; administrateur → `Admin` ; moniteur → `Moniteur`. **Liste vide = personne** (propriété en lecture seule, y compris pour l'administrateur : la valeur vient de la scène M0) |
+| **Droits** (`writableBy`) | rôles du modèle : joueur → `Participant` ; joueur ayant le droit du pupitre → `Participant` **et** `Editeur` ; administrateur → `Admin` ; moniteur → `Moniteur` ; depuis le lot E, s'y ajoutent les rôles que la scène affecte (`assignments`), filtrés par l'appareil (`Role.deviceKinds`) : ce sont les **rôles effectifs** ([16](16-droits-par-role.md) § 11). **Liste vide = personne** (propriété en lecture seule, y compris pour l'administrateur : la valeur vient de la scène M0) |
 | **Acteurs** | un acteur est `{ kind: 'human' \| 'agent', id }` avec ses rôles. Un rôle `actorKind: 'human'` n'est jamais tenu par un agent : un agent à qui l'on a donné `Editeur` ne peut pas écrire une propriété réservée à `Editeur`. Le moteur d'agents lui-même est la phase 4 |
-| **Règle du propriétaire** | inchangée : un joueur ne règle que l'objet **qu'il tient** (`not-owner` sinon). La **sélection** est une machine depuis la phase 2 (`SelectionMachine`) ; la règle du propriétaire de `setParam` reste dans `World.setParam` (la phase 3 observe les procédures sans rien refuser : cette règle n'a pas été migrée, ce serait de l'*enforcement*) |
+| **Règle du propriétaire** | inchangée : un joueur ne règle que l'objet **qu'il tient** (`not-owner` sinon). La **sélection** est une machine depuis la phase 2 (`SelectionMachine`) ; la règle du propriétaire de `setParam` reste dans `World.setParam` (la phase 3 observe les procédures sans rien refuser : cette règle n'a pas été migrée ; l'imposition est venue ensuite, en option : contraintes `enforceConstraints` au lot M1, procédures `enforceSteps` au lot M2) |
 | **Ajout d'objet** | pupitre : `addObject { classId, p }` ; administration : `a:add { classId, … }`. L'objet part des valeurs de la classe (représentation, interaction, valeurs), complétées par la demande. Classe abstraite, inconnue, ou décor (pupitre) : refus |
 | **Changer de classe** | `a:set { classId }` (inspecteur) : les valeurs sont ramenées dans la nouvelle classe (bornées, défauts pour les nouvelles propriétés, retrait des autres) ; la représentation est gardée |
 | **Lecture d'un fichier** | une valeur hors intervalle est ramenée dans la classe ; une classe inconnue devient `Legacy` (avertissement). Un `world.json` écrit avec un domaine se relit sans domaine (objets `Legacy`) |
@@ -180,7 +180,7 @@ Chaise__class=Lentille__selectable=0__temperature=31__etat=Alerte
 
 ## 11. Limites connues de la phase 1
 
-- Pas de rechargement à chaud : redémarrer le serveur après avoir modifié un `.xrm.json` / `.xrs.json`.
+- Pas de rechargement à chaud **à la phase 1** : il fallait redémarrer le serveur après avoir modifié un `.xrm.json` / `.xrs.json`. Depuis le lot 1, un domaine se recharge ou se change sans redémarrer ([14](14-rechargement-et-bibliotheque-de-domaines.md)).
 - `constraints` : **observées** (banc d’essai) ou **imposées** par le serveur si la classe déclare `enforceConstraints: true` (lot M1, [09](09-comportements-et-contraintes.md) § 9) ; agents, générateurs : exécutés depuis les phases 4 et 5 ; gardes et machines : exécutées (phase 2) ; procédures, `pre`, `post` : suivies par le moteur d'activités (phase 3, [10](10-activites-et-procedures.md)). `Role.allowedActions` est **appliqué** depuis le lot 2 : liste vide ou absente = tout permis, liste non vide = seulement ces actions ([16](16-droits-par-role.md)).
 - `tools/derive-domain.mjs` ne rétro-modélise que les trois propriétés historiques (pas `values`).
 - Un domaine à beaucoup de classes (le `world.json` du développeur en donnerait 19) rend le pupitre paginé et la liste de l'en-tête longue.
@@ -188,4 +188,4 @@ Chaise__class=Lentille__selectable=0__temperature=31__etat=Alerte
 
 ## 12. Prochaine étape
 
-Phase 1b (faite) : un domaine peut s'écrire dans un modeleur UML et s'importer (`npm run xmi`, [08](08-profil-uml-et-import-xmi.md)) ; la sortie est vérifiable avec `npm run derive -- --verify` et chargeable par `DOMAIN=`. Phase 2 (faite) : `expr.js` (expressions) et `behavior.js` (machines) — la sélection est la machine `SelectionMachine` de `monde-initial.xrm.json`, exécutée par le serveur ([09](09-comportements-et-contraintes.md)). Phase 3 (faite) : `activity.js` — les procédures sont suivies et mesurées ([10](10-activites-et-procedures.md)). Prochaine : phase 4 (agents).
+Phase 1b (faite) : un domaine peut s'écrire dans un modeleur UML et s'importer (`npm run xmi`, [08](08-profil-uml-et-import-xmi.md)) ; la sortie est vérifiable avec `npm run derive -- --verify` et chargeable par `DOMAIN=`. Phase 2 (faite) : `expr.js` (expressions) et `behavior.js` (machines) — la sélection est la machine `SelectionMachine` de `monde-initial.xrm.json`, exécutée par le serveur ([09](09-comportements-et-contraintes.md)). Phase 3 (faite) : `activity.js` — les procédures sont suivies et mesurées ([10](10-activites-et-procedures.md)). Phases 4 (agents, [11](11-agents.md)) et 5 (générateurs, [12](12-generateurs.md)) faites, puis les lots transverses : voir le [résumé des phases](13-resume-des-phases.md).

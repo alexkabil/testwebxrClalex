@@ -217,6 +217,8 @@ check(['device', 'byDevice', 'scene', 'instance', 'sceneAgent'].every((c) => m2.
 section('6. Domaines d’exemple versionnés');
 const examples = exampleDomainFiles();
 check(examples.length >= 12 && examples.includes('domains/monde-initial.xrm.json') && examples.includes('docs/guide/exemples/labo-procedure.xrm.json'), `les domaines d’exemple sont trouvés (${examples.length})`, examples.join(', '));
+// lot Z4 : l’exemple fil rouge du guide de l’auteur a aussi sa page de diagrammes
+check(examples.includes('docs/auteur/exemples/atelier-securite.xrm.json'), 'l’exemple du guide de l’auteur (atelier-securite) est un domaine d’exemple', examples.join(', '));
 let nState = 0, nProc = 0;
 for (const f of examples) {
   const raw = read(f);

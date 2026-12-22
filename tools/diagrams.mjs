@@ -464,11 +464,11 @@ ${fence(c.mermaid)}${truncNote(c)}`;
 // ---------------------------------------------------------------------------------------------
 // 6. Domaines d’exemple versionnés (pour la documentation HTML et les tests)
 // ---------------------------------------------------------------------------------------------
-/** `domains/*.xrm.json` et `docs/guide/exemples/**\/*.xrm.json`, chemins relatifs à la racine, triés. */
+/** `domains/*.xrm.json`, `docs/guide/exemples/**\/*.xrm.json` et `docs/auteur/exemples/**\/*.xrm.json` (lot Z4 : l’exemple du guide de l’auteur), chemins relatifs à la racine, triés. */
 export function exampleDomainFiles(root = ROOT) {
   const walk = (dir) => (existsSync(dir) ? readdirSync(dir).sort().flatMap((n) => { const p = path.join(dir, n); return statSync(p).isDirectory() ? walk(p) : [p]; }) : []);
   const top = existsSync(path.join(root, 'domains')) ? readdirSync(path.join(root, 'domains')).sort().map((n) => path.join(root, 'domains', n)) : [];
-  return [...top, ...walk(path.join(root, 'docs', 'guide', 'exemples'))]
+  return [...top, ...walk(path.join(root, 'docs', 'guide', 'exemples')), ...walk(path.join(root, 'docs', 'auteur', 'exemples'))]
     .filter((f) => f.endsWith('.xrm.json') && statSync(f).isFile())
     .map((f) => path.relative(root, f).replace(/\\/g, '/'));
 }

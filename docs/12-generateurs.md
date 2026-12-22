@@ -120,7 +120,7 @@ Une graine invalide est ignorée (graine par défaut), un mode inconnu vaut `mer
 
 ## 9. Limites (voir aussi [06](06-metamodele-mascaret.md) § 16)
 
-- Pas de `fromTemplate`, pas d'éditeur graphique de générateur ; les contraintes **de classe** (`constraints` du M1) ne sont **pas** évaluées par les générateurs (seules celles du générateur le sont).
+- Pas de `fromTemplate`, pas d'éditeur graphique de générateur ; les contraintes **de classe** (`constraints` du M1) ne guident **pas** le placement (seules celles du générateur le font) ; mais si la classe les **impose** (`enforceConstraints`, lot M1), l'aperçu et l'application d'une génération dont l'état final en violerait une sont **refusés en entier** (`admin:generate` `op: "error"`, [09](09-comportements-et-contraintes.md) § 9) ; annuler / rétablir une génération n'est pas recontrôlé.
 - Les paramètres déclarés dans un M1 sont limités à ≈ 5 niveaux d'imbrication (borne générale des JSON du M1) : une spec `oneOf` ne peut pas être profondément enfouie dans `representation` (celle d'une requête d'administration peut aller à 7).
 - Le « semis » est un tirage avec rejet, pas un échantillonnage de Poisson : une `minDistance` proche de la densité maximale échoue plutôt que de converger.
 - Un objet généré en mode « ajouter » est vérifié contre les objets **présents au moment de l'exécution** ; deux aperçus successifs d'un monde qui change entre-temps peuvent différer.

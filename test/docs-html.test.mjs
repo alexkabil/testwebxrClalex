@@ -37,6 +37,12 @@ try {
   check(!existsSync(path.join(ROOT, 'docs', 'diagrammes')), 'rien de généré n’est écrit dans docs/ (la source reste le modèle)');
   const menu = readFileSync(path.join(OUT, 'index.html'), 'utf8');
   check(/<h4>Diagrammes générés<\/h4>/.test(menu) && generated.every((g) => menu.includes(`href="${g}"`)), 'le menu a un groupe « Diagrammes générés » qui relie chaque page');
+  // lot Z4 : chaque page (hors l’accueil) doit être reliée par le menu ; le guide de l’auteur (docs/auteur/) en manquait
+  const sideNav = (menu.match(/<nav class="side"[\s\S]*?<\/nav>/) || [''])[0]; // le menu seul (le texte de l’index relie aussi des pages)
+  const notInMenu = htmlPages.map((f) => path.relative(OUT, f).replace(/\\/g, '/')).filter((p) => p !== 'index.html' && !sideNav.includes(`href="${p}"`));
+  check(notInMenu.length === 0, 'chaque page générée (hors l’accueil) figure dans le menu', notInMenu.join(', '));
+  check(/<h4>Guide de l’auteur<\/h4>/.test(menu) && menu.includes('href="auteur/00-lisez-moi.html"'), 'le menu a un groupe « Guide de l’auteur »');
+  check(/href="auteur\/00-lisez-moi\.html">00 · Lisez-moi<\/a>/.test(sideNav), 'l’accueil du guide de l’auteur a un libellé court dans le menu (« 00 · Lisez-moi »)');
   check(existsSync(path.join(OUT, 'index.html')), 'index.html existe (issu de docs/README.md)');
   check(existsSync(path.join(OUT, '00-guide-utilisateur.html')) && existsSync(path.join(OUT, 'guide/02-demarrer.html')), 'le guide d’utilisation et ses chapitres sont générés');
   check(existsSync(path.join(OUT, 'todo/TODO.html')), 'le TODO est généré (todo/TODO.html)');

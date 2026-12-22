@@ -228,7 +228,7 @@ Une action opaque est du code du développeur : le moteur ne peut pas interrompr
 
 Un acteur est un **`ActorRef { kind: 'human' | 'agent', id }`** partout : événements, `event.user`, `holder`, notifications. Le moteur n'a jamais de chemin spécial pour les humains : un agent sélectionne, prend un objet à un humain
 (et reçoit la notification), est libéré par `user.leave`. Un agent ne peut pas usurper l'identifiant d'un joueur connecté (`invalid-actor`). Le propriétaire d'un objet est stocké comme un **identifiant** (`o.sel`) : les
-identifiants d'acteurs doivent donc être **uniques tous genres confondus** (les agents de la phase 4 recevront un préfixe). Le moteur d'agents lui-même reste la phase 4.
+identifiants d'acteurs doivent donc être **uniques tous genres confondus** (les agents de la phase 4 recevront un préfixe). Le moteur d'agents lui-même est venu à la phase 4 ([11](11-agents.md)).
 
 ---
 
@@ -338,7 +338,7 @@ La phase 3 (faite) ajoute aux machines les **procédures** (étapes, rôles, pr�
 
 ## 8. Tests
 
-`npm test` (10 suites) ; pour la phase 2 :
+`npm test` (10 suites à la fin de la phase 2 ; 50 aujourd'hui, liste dans `package.json`) ; pour la phase 2 :
 
 | Suite | Contenu |
 |---|---|

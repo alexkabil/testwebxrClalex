@@ -63,7 +63,7 @@ L’encadré **Joueurs connectés** liste les joueurs (humains et agents, avec u
 
 - **Ctrl+Z** / **Ctrl+Y** (ou les flèches ↶ ↷ au-dessus du plan) annulent et rétablissent les modifications, y compris l’application d’un générateur (rejoué au [chapitre 7c](07c-environnement-reproductible.md) : le monde revient à l’identique).
 - **Sauvegarde automatique** dans `data/` : la pastille « ✓ Sauvegardé hh:mm:ss » en haut l’indique. Au redémarrage, la scène (et les modèles) sont relus.
-- **Réinitialiser** revient aux 24 objets d’origine (la bibliothèque de modèles est conservée).
+- **Réinitialiser** revient aux 24 objets d’origine ; avec un domaine chargé, à l’état initial de sa scène (la bibliothèque de modèles est conservée).
 
 ## Exporter et importer une scène complète
 

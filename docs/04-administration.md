@@ -44,7 +44,8 @@ Ouvrez **`http://localhost:8080/admin`** sur la machine qui exécute le serveur 
 | Animation | onglet **Animation** : catégorie *Statique / Animé*, préréglages, rotation / flottement / orbite / battement, clip du modèle |
 | Sauvegarder | **automatique** (pastille « ✓ Sauvegardé hh:mm:ss » en haut) |
 | Exporter / importer une scène | boutons en haut : un fichier JSON contenant les objets **et** les modèles embarqués |
-| Revenir au départ | **Réinitialiser** (24 objets d'origine ; la bibliothèque de modèles est conservée) |
+| Revenir au départ | **Réinitialiser** (24 objets d'origine, ou, avec un domaine chargé, l'état initial de sa scène ; la bibliothèque de modèles est conservée) |
+| Annuler / rétablir | **Ctrl+Z** / **Ctrl+Y** : historique de cette page d'administration (200 actions ; une suppression annulée recrée l'objet sous un nouvel identifiant) |
 
 Chaque modification est envoyée au serveur, **validée et corrigée par lui**, puis diffusée à tous les joueurs connectés : un casque voit l'objet bouger,
 changer de matière ou démarrer son animation en direct. Un joueur qui arrive plus tard reçoit la scène telle qu'elle est.
@@ -271,11 +272,13 @@ L'administration utilise la WebSocket `/ws?role=admin` (lecture de l'état comme
 | `a:domain` | `op: list | validate | load | reload | none | backups`, `id?`, `state?: scene | keep`, `force?` | **domaines** (lot 1) : liste la bibliothèque (validée, sans charger), valide, charge, recharge ou retire le domaine **à chaud** ; réponse `admin:domain` ([14 — rechargement et bibliothèque de domaines](14-rechargement-et-bibliotheque-de-domaines.md)) |
 | `a:bench` | `op: run | cancel | status | last`, `id?`, `layers?` | **banc d'essai** (lot 3, niveau MetaAdmin seulement : `/ws?role=admin&level=meta`) : vérifie un domaine de la bibliothèque couche par couche, dans un serveur éphémère isolé ; voir [17](17-banc-d-essai-metaadmin.md) |
 | `a:testsession` | `op: create | revoke`, `roles`, `device?`, `ttlSec?` | **billet de session de test** (lot 3, niveau MetaAdmin) : « jouer en tant que » des rôles forcés et un appareil / mode déclarés ; à usage unique, 5 minutes |
-| `a:reset` | — | revient aux 24 objets d'origine |
+| `a:reset` | — | revient aux 24 objets d'origine (avec un domaine : à l'état initial de sa scène) |
+| `a:grant` | `uid`, `canEdit` | donne ou retire le droit « éditeur » (pupitre 3D) à un joueur connecté ; réponse `perm` au joueur, avec ses rôles effectifs (lot Z3b) |
+| `a:procedure` | `op: start | stop`, `id?` | démarre / arrête les exécutions d'une procédure (phase 3, [10](10-activites-et-procedures.md)) |
 | `a:modelDelete` | `id` | supprime un modèle de la bibliothèque (s'il n'est pas utilisé) |
 
 ### Serveur → administrateur
-`admin:init` (objets complets, limite, dernière sauvegarde, et — avec un domaine — `generators`) · `admin:domain` (lot 1 : bibliothèque, validation, résultat d'un changement) · `admin:generate` · `admin:models` (bibliothèque) · `admin:saved` · `admin:error` (`msg`) · plus `state`, `logs`, `log` comme pour le monitoring.
+`admin:init` (objets complets, limite, dernière sauvegarde, et — avec un domaine — `generators`) · `admin:domain` (lot 1 : bibliothèque, validation, résultat d'un changement) · `admin:generate` · `admin:agents` · `admin:bench` et `admin:testsession` (lot 3) · `admin:level` (niveau d'accès) · `admin:models` (bibliothèque) · `admin:saved` · `admin:error` (`msg`) · plus `state`, `logs`, `log` comme pour le monitoring.
 
 ### Serveur → joueurs **et** administrateurs
 | Message | Contenu |
@@ -336,7 +339,7 @@ data/                      (variable DATA_DIR ; ignoré par git)
 
 ## 10. Tests
 
-`npm test` lance trois suites ([analyse](../test/analysis.test.mjs), [administration](../test/admin.test.mjs), [enregistrement](../test/recording.test.mjs) : voir [`05-enregistrement-et-analyse.md`](05-enregistrement-et-analyse.md)). La suite d'administration ([`test/admin.test.mjs`](../test/admin.test.mjs)) lance un serveur éphémère et vérifie, avec des joueurs et administrateurs simulés :
+`npm test` lançait à l'origine trois suites (il en enchaîne aujourd'hui 50 : liste dans `package.json`, [chapitre 8 du guide](guide/08-reference-rapide.md)) ; celles de l'administration sont les trois premières ([analyse](../test/analysis.test.mjs), [administration](../test/admin.test.mjs), [enregistrement](../test/recording.test.mjs) : voir [`05-enregistrement-et-analyse.md`](05-enregistrement-et-analyse.md)). La suite d'administration ([`test/admin.test.mjs`](../test/admin.test.mjs)) lance un serveur éphémère et vérifie, avec des joueurs et administrateurs simulés :
 l'état initial et la synchronisation d'horloge ; l'accès (local, **depuis le réseau : refusé, ou accepté avec le bon jeton**, `Origin`, en-tête anti-CSRF) ; l'impossibilité pour un joueur d'administrer ; ajout / modification / déplacement /
 duplication / suppression diffusés ; l'assainissement de **toutes** les valeurs ; la validation GLSL ; l'import de `.glb` (accepté, texte refusé, tronqué, ressource externe,
 trop gros) ; la sélection d'un modèle ; l'export/import (fusion, remplacement, identifiants conservés) ; la **persistance après redémarrage** ; la réinitialisation ;
@@ -350,8 +353,8 @@ les performances des shaders et des modèles lourds.
 ## 11. Limites et pistes
 
 - **Un seul administrateur à la fois est recommandé** : plusieurs administrateurs fonctionnent (dernier message gagnant), sans verrou ni historique.
-- **Pas d'annulation** (Ctrl+Z) : l'export JSON sert de sauvegarde ; une piste serait un historique côté serveur.
+- **Annulation locale seulement** : Ctrl+Z / Ctrl+Y défont les actions de **cette** page d'administration (historique dans le navigateur, perdu au rechargement) ; pas d'historique côté serveur, l'export JSON et les sauvegardes de domaine ([14](14-rechargement-et-bibliotheque-de-domaines.md)) restent les filets de sécurité.
 - Pas de textures personnalisées (images) ni de modèles compressés (Draco/Meshopt) : à ajouter avec les décodeurs correspondants.
 - Les modèles sont rendus tels quels : pas de simplification (LOD) ; un modèle très lourd pèsera sur tous les casques. Prévoyez quelques dizaines de milliers de triangles par objet au plus.
 - Le déplacement d'un objet par un administrateur **pendant qu'un joueur le tient** est autorisé (l'administrateur a autorité).
-- Idées : groupes d'objets, collisions, déclencheurs (un objet sélectionné démarre l'animation d'un autre), sauvegardes multiples nommées, aperçu de la scène entière en 3D dans l'administration.
+- Idées : groupes d'objets, collisions, sauvegardes multiples nommées, aperçu de la scène entière en 3D dans l'administration. Les **déclencheurs** (un objet sélectionné démarre l'animation d'un autre) s'écrivent désormais dans un domaine, par une machine à états (`startMachine`, `playClip` : [09](09-comportements-et-contraintes.md)).

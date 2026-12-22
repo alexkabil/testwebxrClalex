@@ -1,6 +1,6 @@
 # 8 — Référence rapide
 
-[← Guide](../00-guide-utilisateur.md) · précédent : [7e — Importer une scène FBX](07e-importer-une-scene-fbx.md) · suivant : [9 — Dépannage](09-depannage.md)
+[← Guide](../00-guide-utilisateur.md) · précédent : [7f — De la description à l’analyse](07f-de-la-description-a-l-analyse.md) · suivant : [9 — Dépannage](09-depannage.md)
 
 Tout ce qui suit se trouve dans le code et la documentation ; les commandes ont été exécutées pour ce guide (voir les chapitres) sauf mention contraire.
 
@@ -43,7 +43,7 @@ Toutes se lancent depuis le dossier du projet. `npm start` et `npm test` n’ont
 | `npm run docs` | écrit toute la documentation en pages HTML dans `docs-html/` (hors Git) : menu, recherche, diagrammes ; vérifie tous les liens et ancres, sans réseau ; ajoute les pages de **diagrammes générés** ([§ 7](#7-diagrammes-générés)) |
 | `npm run diagrams -- <domaine.xrm.json>` | écrit les **diagrammes** d’un domaine (classes, machines à états, procédures) en Markdown + Mermaid ; `-- --m2` (métamodèle), `-- --components` (modules du code), `--out <page.md>` ; refuse un domaine invalide ([§ 7](#7-diagrammes-générés)) |
 
-**Tests** — `npm test` lance les **50 suites** à la suite (48 de l’application, plus la vérification de ce guide et celle de la documentation HTML), de plusieurs minutes ; il sort avec le code 0 si tout est vert. Chaque suite se lance seule (`node test/<nom>.test.mjs`) ou par son script :
+**Tests** — `npm test` lance les **50 suites** à la suite (47 pour l’application et ses outils, plus trois pour la documentation : ce guide, l’exemple du guide de l’auteur et la documentation HTML), de plusieurs minutes ; il sort avec le code 0 si tout est vert. Chaque suite se lance seule (`node test/<nom>.test.mjs`) ou par son script :
 
 | Commande | Ce qu’elle vérifie |
 |---|---|
@@ -85,7 +85,7 @@ En PowerShell : `$env:NOM = "valeur"` avant `npm start`. Aucune n’est obligato
 
 (`XR_SANDBOX` est réservée au serveur éphémère du banc d’essai : ne la définissez jamais.)
 
-**Ports.** 8443 (HTTPS) pour les joueurs, 8080 (HTTP) pour l’administration et le monitoring ; au besoin `HTTPS_PORT` / `HTTP_PORT`. Un port déjà pris n’arrête pas le serveur (voir le [dépannage](09-depannage.md)).
+**Ports.** 8443 (HTTPS) pour les joueurs, 8080 (HTTP) pour l’administration et le monitoring ; au besoin `HTTPS_PORT` / `HTTP_PORT`. Un port déjà pris arrête le serveur avec un message qui nomme le port et la variable à changer (code 1 ; voir le [dépannage](09-depannage.md)).
 
 ## 3. Le dossier `data/`
 

@@ -145,7 +145,7 @@ Un enregistrement (monitoring) décrit **un monde** : sa tête contient la scèn
 | Requête | Effet |
 |---|---|
 | `GET /api/admin/domain` | = `a:domain list` |
-| `POST /api/admin/domain` `{ "op": "validate" \| "load" \| "reload" \| "none", "id"?, "state"?, "force"? }` | = le message du même nom ; le statut HTTP suit `reason` |
+| `POST /api/admin/domain` `{ "op": "validate" \| "load" \| "reload" \| "none" \| "restore", "id"?, "state"?, "force"? }` | = le message du même nom ; le statut HTTP suit `reason` |
 
 L'accès reste **réservé à la machine serveur** (ou `ALLOW_REMOTE_ADMIN=1` + `ADMIN_TOKEN`) ; un site web tiers ne peut ni appeler l'API ni ouvrir la WebSocket (en-tête personnalisé, contrôle d'`Origin`).
 

@@ -39,7 +39,7 @@ Un fichier **JSON Lines** (un objet JSON par ligne), écrit toutes les 500 ms. L
 | `objects` | état de la scène au démarrage (id, libellé, position, catégorie, `selectable`) |
 | `join` / `leave` | un joueur arrive (`existing` : déjà là au démarrage) / part (`released` : objets libérés) |
 | `select` / `deselect` | sélection **acceptée par le serveur** : `uid`, `obj` |
-| `deny` | sélection refusée : `reason` (`busy` en mode « propriétaire unique », `not-selectable`…), `action` |
+| `deny` | action refusée : `reason` (`busy` en mode « propriétaire unique », `not-selectable`, `forbidden`…), `action` ; depuis les lots B à M2, une `cause` lisible quand le refus vient du modèle (voir « Refus et actions du modèle » en fin de document) |
 | `select` avec `from` / `deselect` avec `cause: "takeover"` | prise de contrôle : un joueur prend l'objet d'un autre (compté dans `takeovers` / `lostToTakeover`) |
 | `hover` | objets pointés par un joueur (temps de survol dans `hover`) |
 | `point` | un joueur pointe son rayon sur un autre joueur (`target` : identifiant, ou `null`) — enregistré, pas encore analysé |
@@ -174,3 +174,11 @@ Seulement quand l'enregistrement contient une information d'appareil (`kind` sur
 - `procedures.procedures[].byDevice` : chaque procédure comparée par classe d'appareil et par mode (exécutions, réussites, issues `success` / `abandoned` / `stopped` / `timeout` / `interrupted`, durée d'une réussite, détours, `offDevice`) ; `runs[].devices`.
 - Événements ajoutés **seulement** pour une étape qui exige un appareil : `step.start.device`, `step.end.device`, `step.device`, `procedure.end.offDevice`. `join.forced`, `join.simulates`.
 - CSV : `device_forced` et `simulates` (joueurs, avant `test`) ; `device_kinds`, `device_modes`, `off_device_steps` (exécutions) — conditionnels.
+
+## Refus et actions du modèle (lots B à M3)
+
+Seulement avec un domaine qui déclare la fonction correspondante ; sinon rien ne change.
+
+- **Refus avec une cause** : l'événement `deny` porte `cause` quand le refus vient du modèle — `device` (rôle non tenu sur cet appareil, lot B, avec `roles`), `capability` (propriété non modifiable avec les capacités déclarées, lot C, avec `property`), `constraint` (contrainte de classe **imposée**, lot M1, avec `constraint`), `procedure` (procédure **imposée**, lot M2, avec `procedure`, `runId`, `steps`, `step`). `selection.denied` compte tous les refus d'un joueur. Pour un réglage, seuls ces refus-là sont enregistrés : un réglage refusé par `writableBy`, par le propriétaire ou hors limites n'est que dans le journal du serveur ([chapitre 10 du guide](guide/10-limites-et-suite.md) § 5).
+- **Procédures imposées** : `refusals` par exécution et par étape, `refusalList`, `refusalStats` par procédure (par étape, par appareil, par action), et une colonne `refusals` dans les CSV des procédures — [10](10-activites-et-procedures.md) § 11.4.
+- **Actions 3D des machines** (lot M3) : événements `scene` avec `cause: "model"` (`op` : `add`, `remove`, `move`, `clip`) ; l'analyse gagne `modelActions` (nombres par action, apparitions par classe, et par objet avec sa durée de vie) — [09](09-comportements-et-contraintes.md) § 10.4.

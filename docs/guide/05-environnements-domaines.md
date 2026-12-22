@@ -287,6 +287,7 @@ Les joueurs reçoivent, dans l’ordre : le tiroir en `[-1, 0.8, -1.6]` puis de 
 - Types de propriété (`bool`, `int`, `float`, `string`, `enum`, `color`, `ref`), intervalles, `valueLabels`, ce que génère l’interface pour chacun : [docs/07](../07-guide-modelisation-de-domaine.md) § 9.
 - Gardes, contraintes et machines à états : [docs/09](../09-comportements-et-contraintes.md) ; procédures : [docs/10](../10-activites-et-procedures.md) ; agents : [docs/11](../11-agents.md) ; générateurs : [docs/12](../12-generateurs.md).
 - Attacher un modèle 3D à une classe (`class=` dans le nom du nœud) : [7e](07e-importer-une-scene-fbx.md).
+- **Voir un domaine en image** (classes, machines à états, procédures en couloirs par rôle) : `npm run diagrams -- docs/guide/exemples/labo.xrm.json --out labo-diagrammes.md` ; chaque domaine livré a déjà sa page dans la documentation HTML (`npm run docs`, groupe « Diagrammes générés »). Les diagrammes sont **générés** depuis le domaine validé : ils ne peuvent pas diverger du fichier.
 
 ## 5. Décrire un monde existant : `npm run derive`
 

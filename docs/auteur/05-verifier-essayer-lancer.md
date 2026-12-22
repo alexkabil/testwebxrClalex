@@ -38,6 +38,8 @@ Quand il y a une faute, l’outil **dit où**. Trois fautes typiques, provoquée
 
 Toutes les erreurs sont listées, pas seulement la première. Un champ que le programme ne connaît pas est un simple **avertissement**.
 
+**Voir son domaine en image.** Une fois le fichier juste, la documentation HTML (`npm run docs`, groupe « Diagrammes générés » du menu, page « Domaine atelier-securite ») le dessine : les classes avec leurs propriétés et qui peut les modifier, une machine à états par comportement, la procédure en couloirs par rôle. Ces dessins sont **produits depuis le fichier**, jamais à la main : ils montrent ce que le programme a compris. Pour votre propre domaine : `npm run diagrams -- mon-domaine.xrm.json --out mon-domaine-diagrammes.md`.
+
 ## 2. Le banc d’essai : tout fonctionne-t-il quand on joue ?
 
 Le **banc d’essai** vérifie votre domaine **couche par couche**, puis le fait **jouer** par des participants simulés dans un serveur jetable (le monde en cours n’est jamais touché).

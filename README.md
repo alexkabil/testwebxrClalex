@@ -132,7 +132,7 @@ Le serveur n'accepte que du **glTF binaire (.glb)**, format autonome et vérifia
 - Autres formats (.obj, .gltf, .dae, .blend…) : les exporter en .glb depuis le logiciel d'origine. L'export/import **JSON de scène** (objets + modèles + tous leurs paramètres) reste le moyen de sauvegarder / transférer une scène complète.
 - Exemple de fichier : `test/fixtures/scene-exemple.fbx` (trois cubes avec paramètres dans leurs noms).
 
-## Modèle de domaine (MASCARET) — phases 0, 1, 1b, 2, 3, 4, 5, lots 1, A et 2
+## Modèle de domaine (MASCARET) — phases 0, 1, 1b, 2, 3, 4, 5, lots 1, A, B, 2, 3 et suivants
 
 Le monde est décrit par un **modèle de domaine** (M1, `.xrm.json` : classes, propriétés typées, rôles) et une **scène** (M0, `.xrs.json` : les instances). Un outil
 (`npm run derive`) en déduit un du monde actuel et prouve qu'ils le reconstruisent **exactement**. Depuis la phase 1, le **serveur peut le charger** :
@@ -179,7 +179,7 @@ identique** — c'est ce que vérifie `test/equivalence.test.mjs`. Détails : [d
 
 ### Procédures et tâches mesurées — phase 3
 
-Le domaine peut déclarer des **procédures** (`organisation.procedures`) : des étapes (rôle, action observée, préconditions, postconditions, suite). Le serveur (`server/activity.js`) les **suit** sans jamais refuser une action :
+Le domaine peut déclarer des **procédures** (`organisation.procedures`) : des étapes (rôle, action observée, préconditions, postconditions, suite). Le serveur (`server/activity.js`) les **suit** sans refuser une action (sauf procédure **imposée**, `enforceSteps`, lot M2) :
 c'est un instrument de **mesure** pour l'expérimentation. Par défaut **une exécution par participant** (chacun est mesuré sur la même tâche) ; une exécution **partagée** est possible. Un participant peut être un
 humain **ou un agent** (`actor.kind`), toujours distingué dans les journaux et l'analyse.
 
@@ -289,12 +289,14 @@ Codes de sortie : 0 (aucune couche en échec), 1 (échec), 2 (usage ou fichier).
 
 Guide : [docs/07](docs/07-guide-modelisation-de-domaine.md) ; conception et statut : [docs/06](docs/06-metamodele-mascaret.md).
 
-### Lots suivants — C à M3 (en une ligne chacun ; détail dans le guide et dans `docs/`)
+### Lots suivants — C à M3, guides et diagrammes (en une ligne chacun ; détail dans le guide et dans `docs/`)
 
 - **C, D, E — l'appareil, suite** : l'interaction s'adapte à l'appareil déclaré (`interaction.byDevice`, `Property.editableOn`), les procédures peuvent exiger un appareil et les agents en simuler un, la session de test peut **forcer** un appareil (« jouer en tant que casque XR »), le rendu s'adapte (`representation.byDevice`), `writableBy` lit les rôles effectifs. L'appareil **ne donne jamais un droit**. [docs/15](docs/15-appareil-utilisateur-systeme.md), [guide ch. 6](docs/guide/06-roles-droits-appareils.md).
 - **G — génération assistée** (sans aucun appel réseau) : `npm run m2-schema`, `npm run llm-prompt`, `npm run llm-check`, `npm run llm-eval`. [docs/18](docs/18-generation-assistee.md).
 - **M1, M2, M3 — imposé par le moteur** : contraintes de classe (`enforceConstraints`), procédures (`enforceSteps`), actions 3D des machines (`move`, `spawn`, `despawn`, `playClip`) ; un refus porte une `cause` lisible. [docs/09](docs/09-comportements-et-contraintes.md), [docs/10](docs/10-activites-et-procedures.md).
 - **Z, Z2 — le guide** : [docs/00-guide-utilisateur.md](docs/00-guide-utilisateur.md), dont le scénario de bout en bout du [chapitre 7f](docs/guide/07f-de-la-description-a-l-analyse.md) ; `npm run docs` pour la version HTML.
+- **Z3, Z3b — le guide de l'auteur** (pour qui n'est pas informaticien, exemple fil rouge de l'atelier de sécurité) : [docs/auteur/00-lisez-moi.md](docs/auteur/00-lisez-moi.md) ; Z3b corrige le droit d'éditeur donné en direct (`a:grant`).
+- **Diagrammes générés** (jamais dessinés à la main) : `npm run diagrams -- <domaine.xrm.json>` (classes, machines à états, procédures), `-- --m2`, `-- --components` ; pages du groupe « Diagrammes générés » de la doc HTML. [docs/06](docs/06-metamodele-mascaret.md) § 30.
 
 ## Tests
 

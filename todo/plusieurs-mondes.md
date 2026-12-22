@@ -30,7 +30,7 @@ Tout ce qui suit est donc à rendre « par salle » :
 
 ## Découpage proposé si on s'y remet
 
-1. **Extraire `Room`** sans changer le comportement (une seule salle « default ») : refactoring couvert par les 16 suites existantes.
+1. **Extraire `Room`** sans changer le comportement (une seule salle « default ») : refactoring couvert par les suites existantes (16 quand cette fiche a été écrite, 50 aujourd'hui).
 2. Persistance par salle + migration de `data/` actuel vers `rooms/default/`.
 3. Routage WebSocket et diffusions par salle ; API HTTP avec la salle en paramètre.
 4. Administration / monitoring avec sélecteur ; création de salles depuis un domaine de la bibliothèque (lot 1).

@@ -17,7 +17,7 @@ Point d’entrée pour utiliser l’application : **[00 — Guide d’utilisatio
 | [10 — Activités et procédures](10-activites-et-procedures.md) | procédures en étapes observées et mesurées, détours, blocages, analyse par procédure |
 | [11 — Agents](11-agents.md) | agents virtuels : perception, procédure, but, messages, graine, comparaison humains / agents |
 | [12 — Générateurs](12-generateurs.md) | générateurs d’environnement déterministes (anneaux, grille, semis) et contraintes de placement |
-| [13 — Résumé des phases](13-resume-des-phases.md) | ce qu’apporte chaque phase (0 à 5) et chaque lot transverse (1, 2, 3, A à E, G, M1 à M3), et ce qui reste constant |
+| [13 — Résumé des phases](13-resume-des-phases.md) | ce qu’apporte chaque phase (0 à 5) et chaque lot transverse (1, 2, 3, A à E, G, M1 à M3, correctifs, documentation HTML, diagrammes, guides Z à Z4), et ce qui reste constant |
 | [14 — Rechargement et bibliothèque de domaines](14-rechargement-et-bibliotheque-de-domaines.md) | charger, recharger et changer de domaine à chaud, sauvegardes du monde |
 | [15 — Appareil de l’utilisateur-système](15-appareil-utilisateur-systeme.md) | classe d’appareil et mode déclarés par le client, enregistrés et analysés ; classes d’appareil et rôles limités à un appareil dans le modèle (lot B) ; interaction par appareil, propriétés modifiables selon les capacités, aide par classe et mode (lot C) ; procédures qui exigent un appareil, agents qui simulent un appareil, analyse par appareil, « jouer en tant que casque XR » (lot D) ; qualité du rendu par appareil (lot E) |
 | [16 — Droits par rôle](16-droits-par-role.md) | application de `allowedActions` aux joueurs, agents, administration et monitoring ; `writableBy` sur les rôles effectifs, session et scène (lot E) |
@@ -28,7 +28,9 @@ Point d’entrée pour utiliser l’application : **[00 — Guide d’utilisatio
 
 Chapitres du guide d’utilisation (`guide/`) : [1 Vue d’ensemble](guide/01-vue-d-ensemble.md) · [2 Démarrer](guide/02-demarrer.md) · [3 Jouer](guide/03-jouer.md) · [4 Administrer](guide/04-administrer-la-scene.md) · [5 Domaines](guide/05-environnements-domaines.md) · [6 Rôles et appareils](guide/06-roles-droits-appareils.md) · [7a](guide/07a-experience-recherche-de-cibles.md) · [7b](guide/07b-humains-et-agents.md) · [7c](guide/07c-environnement-reproductible.md) · [7d](guide/07d-tester-un-domaine.md) · [7e](guide/07e-importer-une-scene-fbx.md) · [7f De la description à l’analyse](guide/07f-de-la-description-a-l-analyse.md) · [8 Référence](guide/08-reference-rapide.md) · [9 Dépannage](guide/09-depannage.md) · [10 Limites](guide/10-limites-et-suite.md).
 
-Chantiers repoussés : [`../todo/TODO.md`](../todo/TODO.md).
+Chantiers repoussés : [`../todo/TODO.md`](../todo/TODO.md) et ses fiches ([plusieurs mondes](../todo/plusieurs-mondes.md), [génération assistée](../todo/generation-assistee.md), [stéréotype utilisateur-système](../todo/stereotype-utilisateur-systeme.md), [relations et scénarios](../todo/relations-et-scenarios.md)).
+
+**Diagrammes générés** (jamais dessinés à la main, donc toujours à jour) : métamodèle M2, composants du code et un diagramme par domaine d’exemple (classes, machines à états, procédures en couloirs par rôle). Ils n’existent pas en Markdown : ils sont ajoutés à la version HTML (groupe « Diagrammes générés » du menu) ou produits à la demande par `npm run diagrams` ([06](06-metamodele-mascaret.md) § 30).
 
 ## Lire cette documentation au format HTML
 

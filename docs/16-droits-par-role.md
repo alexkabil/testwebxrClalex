@@ -129,7 +129,7 @@ Le vocabulaire gagne deux actions, groupe `meta` (`META_ACTIONS`) : **`a:bench`*
 ## 9. Limites (hors périmètre du lot)
 
 - **Appareil** : `allowedActions` ne dépend **pas** de l'appareil (décision : pas d'`allowedActions` par classe d'appareil). Depuis le lot B, `Role.deviceKinds` limite seulement **qui tient** un rôle (§ 10) ; il ne donne jamais un droit de plus.
-- **Procédures** : toujours observées sans jamais refuser (enforcement bloquant : à décider).
+- **Procédures** : observées sans jamais refuser, sauf une procédure **imposée** (`enforceSteps: true`, lot M2 : [docs/10](10-activites-et-procedures.md) § 11), qui refuse ce qu’aucune étape active n’attend ; l’ordre des contrôles est : droits du rôle (`allowedActions`), puis procédure imposée, puis règles du monde.
 - **Granularité** : pas de droit par objet ni par classe autre que `writableBy` ; pas de nom du type `setProperty:found` (utiliser `writableBy`).
 - **Actions des agents** : un agent n'a pas d'action propre (`a:*`) ; ses actions sont celles du protocole.
 - **Interface** : la mise en lecture seule ou le masquage n'a été vérifié que dans le navigateur de bureau (état du client) ; jamais vu dans un casque.

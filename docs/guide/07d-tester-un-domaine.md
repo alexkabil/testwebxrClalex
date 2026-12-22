@@ -21,7 +21,7 @@ Les huit couches :
 | Procédures | chaque étape est **faisable** par son rôle ; une procédure est jouée par un participant simulé |
 | Agents | chaque classe d’agent est observée en action |
 | Interfaces | l’info-bulle et le pupitre offrent ce que les rôles peuvent faire |
-| Appareils | ordinateur, smartphone, tablette, casque obtiennent les mêmes droits et résultats (aujourd’hui rien ne dépend de l’appareil) |
+| Appareils | ordinateur, smartphone, tablette, casque obtiennent les mêmes droits et résultats quand le modèle ne dépend pas de l’appareil ; sinon, les droits servis sont ceux que le modèle calcule pour chaque appareil, et jamais plus que sans filtre d’appareil ([chapitre 6](06-roles-droits-appareils.md)) |
 
 ## Préparation : un domaine volontairement défectueux
 

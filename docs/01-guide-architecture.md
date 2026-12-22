@@ -9,6 +9,8 @@ puis une référence détaillée de chaque fonction.
 > (extension « Markdown Preview Mermaid Support »). Les valeurs chiffrées citées (15 Hz, 30°, 2,4 m/s…)
 > sont celles du code actuel.
 
+> **Portée (relu au lot Z4)** : ce guide décrit le **cœur** de l’application tel qu’il a été écrit d’abord (serveur, monde, sélection, poses, journal, monitoring) ; ce cœur est toujours celui du code. Tout ce qui s’y est ajouté depuis — administration et persistance ([04](04-administration.md)), enregistrement ([05](05-enregistrement-et-analyse.md)), métamodèle et domaines ([06](06-metamodele-mascaret.md), [07](07-guide-modelisation-de-domaine.md) à [12](12-generateurs.md)), rechargement ([14](14-rechargement-et-bibliotheque-de-domaines.md)), appareil ([15](15-appareil-utilisateur-systeme.md)), droits ([16](16-droits-par-role.md)), banc d’essai ([17](17-banc-d-essai-metaadmin.md)) — est décrit dans ces documents. La liste complète des modules et de leurs dépendances est **générée** depuis le code : page « Composants (modules) » du groupe « Diagrammes générés » de la documentation HTML (`npm run docs`).
+
 Sommaire
 1. [Les notions de base](#1-les-notions-de-base)
 2. [Vue d'ensemble](#2-vue-densemble)
@@ -143,6 +145,8 @@ xr-multi/
       └─ monitor.js        logique de la page de monitoring
 ```
 
+Cette carte est celle du cœur. S’y sont ajoutés depuis, entre autres : `server/` `store.js` (persistance), `admin.js`, `recorder.js` / `analysis.js`, `domain.js` / `domainhost.js` / `domainlib.js`, `behavior.js`, `constraints.js`, `activity.js`, `agents.js`, `generators.js`, `actions.js`, `domaincheck*.js` / `bench.js` / `testsession.js` ; `public/` `admin.html` et, dans `js/`, `admin.js`, `metamodel.js`, `expr.js`, `system.js`, `tooltip.js`, `panel3d.js`, `help.js`, `menu.js`, `audio.js`, `fade.js`, `materials.js`, `animation.js`… ; et le dossier `tools/`. Carte à jour : page générée « Composants (modules) » (voir l’encadré en tête).
+
 Le dossier `node_modules/three` est lui aussi servi au navigateur (URL `/vendor/three/…`), ce qui permet
 de fonctionner **sans Internet** sur le réseau local.
 
@@ -214,7 +218,7 @@ sequenceDiagram
 
 À retenir :
 - Le serveur **ne fait rien tant que personne ne se connecte**, hormis ses 4 minuteries.
-- Le « monde » (les 24 objets) existe **en mémoire** : arrêter le serveur le réinitialise, rien n'est sauvegardé.
+- Le « monde » (les 24 objets) vit **en mémoire** pendant la session ; depuis l'interface d'administration, il est aussi **sauvegardé** dans `data/world.json` (`server/store.js`) et relu au démarrage ([04](04-administration.md)). Sans ce fichier, le serveur repart des 24 objets d'origine.
 - `await ensureCert(...)` au niveau supérieur du fichier est autorisé dans un module ES : le démarrage
   attend que le certificat soit prêt avant d'écouter.
 
@@ -617,8 +621,8 @@ Pistes classiques : pas de bouton VR → vérifier `https://` ; « Connexion per
 (le serveur ne met pas en cache) ; modification de `server/` → **redémarrez** le serveur (ou lancez `npm run dev` qui le relance automatiquement).
 
 ## 12. Limites connues
-- Aucun stockage : redémarrer le serveur remet les 24 objets à zéro.
-- Pas d'authentification (ni joueurs, ni monitoring distant).
+- Stockage : le monde est sauvegardé dans `data/world.json` (ajout de l'administration) ; les sélections, elles, ne survivent pas à un redémarrage.
+- Pas d'authentification des joueurs ni du monitoring distant ; l'administration distante exige un jeton (`ALLOW_REMOTE_ADMIN` + `ADMIN_TOKEN`).
 - JSON/TCP : adapté à quelques joueurs sur wifi local ; pas de compensation de latence.
 - Un seul processus serveur, une seule « salle ».
-- Pas de voix, pas de saisie/déplacement d'objets (voir `docs/02-exercices.md`).
+- Pas de voix ; un joueur ne déplace pas un objet à la main (l'administration et, depuis le lot M3, les machines d'un domaine le peuvent ; voir aussi `docs/02-exercices.md`).

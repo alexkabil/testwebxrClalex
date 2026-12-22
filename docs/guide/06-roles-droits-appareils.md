@@ -503,7 +503,7 @@ Ce sont des réglages de **rendu local** : l’état partagé, les droits et l�
 
 Le domaine `docs/guide/exemples/labo-casque` (variante de `labo-appareils`) pousse l’appareil jusqu’au bout : une **procédure qui exige un appareil**, des **agents qui simulent un appareil**, et un banc d’essai qui sait **jouer en tant que casque XR**. Tout ce qui suit est rejoué avec des **participants simulés : ce ne sont pas des personnes**, et aucun casque réel n’a été utilisé.
 
-> **La règle ne change pas.** L’appareil est **déclaré** (ou, pour un agent, **simulé** par le modèle) : il retire un rôle, adapte, **marque** — il ne donne **jamais** un droit. Une étape qui « exige » un appareil est **observée**, pas imposée.
+> **La règle ne change pas.** L’appareil est **déclaré** (ou, pour un agent, **simulé** par le modèle) : il retire un rôle, adapte, **marque** — il ne donne **jamais** un droit. Une étape qui « exige » un appareil est **observée**, pas imposée — sauf si la procédure est elle-même **imposée** (`enforceSteps`, lot M2) : l’action est alors refusée depuis un appareil qui ne convient pas ([chapitre 5](05-environnements-domaines.md), « Imposer une procédure »).
 
 **1. Exiger un appareil dans une procédure** (extrait de `labo-casque.xrm.json`) :
 

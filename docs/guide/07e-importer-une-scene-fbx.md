@@ -1,6 +1,6 @@
 # 7e — Importer une scène depuis un FBX et lui donner des classes et des paramètres
 
-[← Guide](../00-guide-utilisateur.md) · précédent : [7d — Tester un domaine](07d-tester-un-domaine.md) · suivant : [8 — Référence rapide](08-reference-rapide.md)
+[← Guide](../00-guide-utilisateur.md) · précédent : [7d — Tester un domaine](07d-tester-un-domaine.md) · suivant : [7f — De la description à l’analyse](07f-de-la-description-a-l-analyse.md)
 
 **Public** : l’expérimentateur, le graphiste qui prépare un environnement dans un logiciel 3D, le développeur.
 

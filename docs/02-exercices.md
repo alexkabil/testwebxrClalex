@@ -7,6 +7,8 @@ adapter, pas des solutions toutes cuites) et des **critères de réussite** pour
 Lisez d'abord [`01-guide-architecture.md`](01-guide-architecture.md) : les noms de fonctions et de messages
 y sont décrits.
 
+> **Point de départ (relu au lot Z4)** : ces exercices ont été écrits pour la **première version** de l'application (commit `1e2cea3`), à laquelle leurs explications et leurs extraits se rapportent (« aujourd'hui, un objet n'appartient qu'à un joueur »…). L'application actuelle contient depuis **ses propres versions** de plusieurs d'entre eux : mélange des couleurs avec plusieurs modes et prise de contrôle par défaut (`public/js/colormix.js`, exercice 2), menu de réglages sur la manette (`menu.js`, exercice 3), pupitre 3D réservé aux éditeurs (`panel3d.js`, exercice 4), persistance (`server/store.js`, bonus 5.2), fondu à la téléportation (`fade.js`, 5.3), retours sonores (`audio.js`, 5.4), joueurs virtuels (`server/agents.js`, 5.9). Pour faire un exercice tel qu'il est écrit, partez de cette première version : `git switch -c exercice-1 1e2cea3`. Les corrections, écrites elles aussi à partir de `1e2cea3`, sont dans [`corrections/`](../corrections/README.md).
+
 | # | Exercice | Difficulté | Touche… |
 |---|---|---|---|
 | 1 | Changer la forme / l'échelle d'un objet sélectionné | ★☆☆ | client |

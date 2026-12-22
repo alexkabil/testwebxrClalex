@@ -44,6 +44,7 @@ Ce chapitre dit **ce qui n’est pas vérifié**, **ce qui est repoussé**, l’
 | Appareil de l’utilisateur (étapes 1 à 4 : déclaration, rôles par appareil, interaction par appareil, procédures / agents / « jouer en tant que casque XR ») | stable ; **ne donne jamais un droit** (il retire un rôle, adapte l’interface, exige une capacité d’écriture, marque une étape) ; **jamais essayé** sur un vrai casque, téléphone ou tablette |
 | Banc d’essai et sessions de test | stable ; horloge non accélérée ; pas de client « humain » scripté dans les procédures |
 | Import XMI (UML) | **non vérifié** sur de vrais exports ; sûr face aux fichiers piégés |
+| Diagrammes générés (`npm run diagrams`, groupe « Diagrammes générés » de la doc HTML, lot diagrammes) | stable (test structurel ; les diagrammes ont été analysés et rendus par Mermaid dans le navigateur intégré) ; jamais ouverts dans un modeleur UML ni un autre afficheur Mermaid ; non affichés dans l’administration |
 | Import FBX / `.glb` | stable ; FBX réel non vérifié |
 | Connexion en casque, manettes | **non vérifié** |
 
@@ -63,6 +64,8 @@ Ces chantiers sont **volontairement non faits** ; les notes de reprise sont dans
 | Droits `allowedActions` qui dépendent de l’appareil | `todo/TODO.md` | **décidé : non** (l’appareil ne fait que restreindre qui tient un rôle, `Role.deviceKinds`) |
 | Procédures qui **refusent** les actions hors procédure | `todo/TODO.md` | **réalisé** (lot M2 : opt-in `enforceSteps` sur la procédure ; restent l’imposition par étape et le blocage par conjonction avec une contrainte imposée, non détecté par le banc) |
 | `fromTemplate` (générateurs) | `todo/TODO.md` | non réalisé, faible priorité |
+| Relations d’interaction entre objets et scénarios parallèles (branches, synchronisation, mode guidé) | [`todo/relations-et-scenarios.md`](../../todo/relations-et-scenarios.md) | proposé, à décider |
+| Diagrammes dans l’administration ; diagrammes dans l’export XMI | `todo/TODO.md` § 4 | à décider (suites du lot diagrammes) |
 
 ## 4. Problèmes rencontrés en écrivant ce guide
 
@@ -86,7 +89,7 @@ Ces sept défauts ont été **reproduits** en écrivant le guide, puis traités 
 
 ## 5. Défauts et limites connus, non corrigés (tous lots)
 
-Consolidation de ce que les lots B à M3 et la mise à jour Z2 ont **relevé sans le corriger** (détail et reprises : [`todo/TODO.md`](../../todo/TODO.md), sections de chaque lot dans [docs/06](../06-metamodele-mascaret.md) §§ 19 à 29). Un défaut est une erreur du programme ou de sa documentation ; une limite est un choix ou un manque assumé.
+Consolidation de ce que les lots B à M3, la mise à jour Z2 et le guide de l’auteur (Z3) ont **relevé sans le corriger** (détail et reprises : [`todo/TODO.md`](../../todo/TODO.md) §§ 7 et 8, sections de chaque lot dans [docs/06](../06-metamodele-mascaret.md) §§ 19 à 30) ; la ligne 16, corrigée depuis (Z3b), est gardée pour mémoire. Un défaut est une erreur du programme ou de sa documentation ; une limite est un choix ou un manque assumé.
 
 | # | Quoi | Où | Statut |
 |---|---|---|---|

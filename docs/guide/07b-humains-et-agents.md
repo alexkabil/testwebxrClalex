@@ -67,8 +67,7 @@ Le domaine d’exemple `domains/monde-agents` déclare trois classes d’agent e
    [ 14.2 s] Alice   procédure terminée : success, 11.2 s
    ```
 
-   Le même moment vu depuis l’agent, dans le fichier d’enregistrement brut (`data
-ecordings<session>.jsonl` ; temps écoulé depuis le démarrage de la procédure) :
+   Le même moment vu depuis l’agent, dans le fichier d’enregistrement brut (`data\recordings\<session>.jsonl` ; temps écoulé depuis le démarrage de la procédure) :
 
    ```text
      2.1 s ag-chercheur1 select obj-0

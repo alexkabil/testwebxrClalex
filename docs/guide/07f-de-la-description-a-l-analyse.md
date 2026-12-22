@@ -137,7 +137,7 @@ $env:DATA_DIR = "$env:TEMP\xr-guide-7f"; $env:DOMAIN = "docs/guide/exemples/serr
 [info] [server] Agents : classe(s) JardinierVirtuel ; 1 agent(s) démarré(s) Jardinier [JardinierVirtuel, mode procedure, graine 1334786952]
 ```
 
-(Depuis un serveur déjà en marche, **Domaines…** dans l’administration charge le même domaine à chaud, après l’avoir copié dans un dossier de la bibliothèque : [chapitre 5](05-environnements-domaines.md) § 3.) La **graine de l’agent** (`1334786952`) est calculée à partir de la graine de la scène (11) et de la classe de l’agent : deux démarrages donnent le même agent. Empreinte de son exécution, sans serveur ni réseau :
+(Depuis un serveur déjà en marche, **Domaines…** dans l’administration charge le même domaine à chaud, après l’avoir copié dans un dossier de la bibliothèque : [chapitre 5](05-environnements-domaines.md) § 3.) La **graine de l’agent** (`1334786952`) est calculée à partir de la graine de la scène (11) et de l’identifiant de l’agent dans la scène (`jardinier1`) : deux démarrages donnent le même agent. Empreinte de son exécution, sans serveur ni réseau :
 
 ```powershell
 node docs/guide/exemples/empreinte-agents.mjs docs/guide/exemples/serre-complete Arroser jardinier1 60

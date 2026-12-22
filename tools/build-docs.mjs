@@ -198,15 +198,20 @@ const rel = (p) => path.relative(DOCS, p.src).replace(/\\/g, '/');
 const all = [...pages.values()];
 const guide = [byOut('00-guide-utilisateur.html'), ...all.filter((p) => p.out.startsWith('guide/')).sort((a, b) => a.out.localeCompare(b.out))].filter(Boolean);
 const conception = all.filter((p) => !p.virtual && /^\d\d-/.test(p.out) && p.out !== '00-guide-utilisateur.html').sort((a, b) => a.out.localeCompare(b.out));
+// lot Z4 : le guide de l’auteur (docs/auteur/, lot Z3) n’entrait dans aucun groupe, donc ni dans le menu ni dans précédent / suivant
+const auteur = all.filter((p) => p.out.startsWith('auteur/')).sort((a, b) => a.out.localeCompare(b.out));
+// libellé court de l’accueil du guide de l’auteur (son titre entier, une phrase, encombrait le menu et les liens précédent / suivant)
+for (const p of auteur) if (p.out === 'auteur/00-lisez-moi.html' && !p.label) p.label = '00 — Lisez-moi';
 const todo = all.filter((p) => p.out.startsWith('todo/')).sort((a, b) => a.out.localeCompare(b.out));
 const index = byOut('index.html');
 const groups = [
   { name: 'Utiliser l’application', pages: guide },
+  { name: 'Guide de l’auteur', pages: auteur },
   { name: 'Comprendre et concevoir', pages: conception },
   { name: 'Diagrammes générés', pages: generated },
   { name: 'Chantiers repoussés', pages: todo },
 ];
-const sequence = [...guide, ...conception, ...generated, ...todo];
+const sequence = [...guide, ...auteur, ...conception, ...generated, ...todo];
 // Libellés courts du menu : ceux de l’index (docs/README.md : « 01 — Guide d’architecture »), sinon le titre de la page.
 const shortLabels = new Map();
 if (index) {
@@ -275,6 +280,7 @@ footer.site{margin-top:3em;color:var(--muted);font-size:13px}
 @media (max-width:900px){.layout{grid-template-columns:1fr}button#menu{display:inline-block}
 nav.side{position:fixed;inset:57px 0 0 0;width:min(320px,86vw);z-index:15;transform:translateX(-100%);transition:transform .2s;box-shadow:4px 0 20px rgba(0,0,0,.25)}
 body.open nav.side{transform:none}}
+@media (max-width:600px){header.top{gap:8px;padding:8px 10px}header.top .brand{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 auto}header.top .spacer{display:none}header.top input{width:auto;flex:1 1 90px;min-width:90px}}
 @media print{header.top,nav.side,.pager,.copy,.anchor,#results{display:none!important}.layout{display:block}main{padding:0}article{max-width:none}pre{white-space:pre-wrap}a{color:inherit}}
 `;
 

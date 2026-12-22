@@ -10,6 +10,8 @@ en Unity et *ce que nous écrivons à la main* ici.
 > vérifiez les signatures exactes dans la documentation de votre version (en particulier l'attribut `[Rpc]` unifié de NGO 2.x,
 > qui remplace `[ServerRpc]` / `[ClientRpc]` de NGO 1.x).
 
+> **Portée (relu au lot Z4)** : la comparaison porte sur le **cœur réseau** de l'application (connexion, poses, sélection, journal), celui du [guide d'architecture](01-guide-architecture.md). Les ajouts ultérieurs — administration, enregistrement, métamodèle et domaines, agents, droits par rôle — n'ont pas d'équivalent direct dans NGO et ne sont pas traités ici ; le décompte « ~10 types de messages » est celui de ce cœur.
+
 Sommaire
 1. [En une phrase](#1-en-une-phrase)
 2. [Table de correspondance générale](#2-table-de-correspondance-générale)
@@ -112,7 +114,7 @@ le *player prefab*, le taux de tick (`TickRate`, **30 Hz par défaut**), les cli
 ### 4.2 `NetworkObject`
 Composant qui rend un `GameObject` **répliqué**. Il porte un identifiant réseau, un **propriétaire** (`OwnerClientId`), et l'état *spawné/non spawné*.
 Un objet est créé **par le serveur** via `Instantiate` puis `networkObject.Spawn()` : tous les clients (présents ou futurs) reçoivent alors automatiquement une copie.
-Pour supprimer : `Despawn()`. L'équivalent chez nous : `world.addObject()` + diffusion `objAdd` (exercice 4) — qui n'existe pas dans le code actuel — et le `welcome` pour les arrivants tardifs.
+Pour supprimer : `Despawn()`. L'équivalent chez nous : `world.addObject()` + diffusion `objAdd` (exercice 4 ; fait depuis : pupitre 3D des éditeurs et administration) et le `welcome` pour les arrivants tardifs.
 Les prefabs doivent être enregistrés dans la liste **NetworkPrefabs**.
 
 ### 4.3 `NetworkBehaviour`

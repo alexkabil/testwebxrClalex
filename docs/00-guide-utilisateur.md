@@ -78,4 +78,4 @@ et suivez le [chapitre 7a](guide/07a-experience-recherche-de-cibles.md).
 - **« Non vérifié »** : ne jamais lire cela comme « acquis » ; c’est une dette de vérification.
 - **« À venir »** : ce qui figure dans `todo/` n’existe pas encore.
 - **Exemples livrés** : `docs/guide/exemples/` (une dizaine de domaines `labo*` et `serre-complete`, scène FBX `paillasse.fbx`, jeu d’essai de la génération assistée, simulateurs de participants). Ils sont vérifiés par `npm run test:guide`.
-- **Version HTML** : `npm run docs` écrit ce guide et toute la documentation en pages HTML (menu, recherche, diagrammes) dans `docs-html/` ; les sources restent les fichiers `.md`.
+- **Version HTML** : `npm run docs` écrit ce guide et toute la documentation en pages HTML (menu, recherche, diagrammes) dans `docs-html/`, avec les pages de **diagrammes générés** (métamodèle, composants, domaines d’exemple) ; les sources restent les fichiers `.md`.
